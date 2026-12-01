@@ -1,0 +1,80 @@
+name: Publish Windows x64 Lite 0.1.2
+
+on:
+  push:
+    branches:
+      - codex/publish-windows-lite-0.1.2
+    paths:
+      - .github/workflows/publish-windows-lite-0.1.2.yml
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: dedalosl/bde_xbrl_editor
+      RELEASE_COMMIT: 34233f9bd67d50ab58c8180afce0f20d863336de
+      BASE_COMMIT: f077042132e8ebb816ce204534495a78104d754c
+      RELEASE_TAG: v0.1.2-windows-lite
+      RELEASE_ASSET: bde-xbrl-editor-windows-amd64-lite-0.1.2.zip
+    steps:
+      - name: Verify the tested source and download the Windows build
+        run: |
+          set -euo pipefail
+          for run in 46707137329 46707137277; do
+            result=$(gh run view "$run" --json conclusion,headSha --jq '.conclusion + " " + .headSha')
+            test "$result" = "success $RELEASE_COMMIT"
+          done
+          test "$(gh api "repos/$GH_REPO/git/ref/heads/codex/tfm" --jq .object.sha)" = "$BASE_COMMIT"
+          test "$(gh api "repos/$GH_REPO/commits/$RELEASE_COMMIT" --jq '.parents[0].sha')" = "$BASE_COMMIT"
+          gh run download 46707137329 --name bde-xbrl-editor-windows-amd64-lite
+          mv bde-xbrl-editor-windows-amd64-lite.zip "$RELEASE_ASSET"
+      - name: Validate the Windows executable and included catalog
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import struct
+          import zipfile
+          with zipfile.ZipFile(os.environ["RELEASE_ASSET"]) as package:
+              assert package.testzip() is None
+              exe = next(name for name in package.namelist() if name.endswith("/BDE XBRL Editor.exe"))
+              with package.open(exe) as binary:
+                  header = binary.read(64)
+                  assert header[:2] == b"MZ"
+                  binary.seek(struct.unpack_from("<I", header, 60)[0])
+                  assert binary.read(6) == b"PE\x00\x00\x64\x86"
+              catalog = next(name for name in package.namelist() if name.endswith("/bde_taxonomies_scraper/data/taxonomies.json"))
+              taxonomies = json.loads(package.read(catalog))["taxonomies"]
+              bsi = next(t for t in taxonomies if "(es-be-bsi-mar-2026)" in t["name"])
+              assert {f["url"].rsplit("/", 1)[-1] for f in bsi["reportingFiles"]} == {
+                  "UEM_Informacion_a_remitir.xlsx", "UEM_Cuadres.pdf", "UEM_Plantillas.xlsx",
+              }
+          PY
+      - name: Upload, verify and publish the release
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'EOF'
+          ## Windows x64 Lite
+
+          - Conserva los prefijos y el XML original cuando una edición permite aplicar cambios localizados.
+          - Los hechos nuevos usan decimals=-3 para monetarios y decimals=4 para porcentajes y decimales. El editor respeta la precisión declarada por el esquema.
+          - El catálogo incluye la documentación oficial de los estados UEM para es-be-bsi-mar-2026 y corrige otras asociaciones.
+
+          Extrae el ZIP completo y ejecuta BDE XBRL Editor.exe en windows-amd64\BDE XBRL Editor. Para actualizar el catálogo desde la aplicación necesitas Node.js 20 o posterior, npm y conexión a Internet.
+
+          Compilado a partir del commit f077042 de codex/tfm, con la versión actualizada a 0.1.2.
+          EOF
+          gh release create "$RELEASE_TAG" "$RELEASE_ASSET" --draft \
+            --target "$RELEASE_COMMIT" --title "BDE XBRL Editor 0.1.2 — Windows x64 (Lite)" --notes-file notes.md
+          local_digest="sha256:$(sha256sum "$RELEASE_ASSET" | cut -d ' ' -f1)"
+          remote_digest=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .digest')
+          test "$local_digest" = "$remote_digest"
+          gh release edit "$RELEASE_TAG" --draft=false --latest
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" --jq .object.sha)" = "$RELEASE_COMMIT"
+          test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = false
