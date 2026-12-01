@@ -1,4 +1,9 @@
-import { ModuleFile, ReportingModule, Taxonomy } from './types';
+import { ReportingModule, Taxonomy } from './types';
+
+// null suppresses a known unrelated match when the correct module is unavailable.
+export const reportingModuleOverrides = new Map<string, string | null>(
+  Object.entries(require('../data/reportingModuleOverrides.json'))
+);
 
 const HISTORIC_URL_PATTERN =
   /historico|no-vigente|no-vigentes|archivo|obsoleto|impresos-no-vigentes|versiones-anteriores/;
@@ -172,6 +177,9 @@ function matchScore(taxonomy: Taxonomy, module: ReportingModule): number {
     }
   }
 
+  // Status and category only rank modules with a match on the taxonomy itself.
+  if (score === 0) return 0;
+
   if (taxonomy.category && module.category === taxonomy.category) {
     score += 1;
   }
@@ -182,10 +190,6 @@ function matchScore(taxonomy: Taxonomy, module: ReportingModule): number {
 
   if (taxonomy.status === 'no-vigente' && isHistoricModuleUrl(moduleUrl)) {
     score += 8;
-  }
-
-  if (taxonomy.status === 'vigente' && isHistoricModuleUrl(moduleUrl)) {
-    score -= 50;
   }
 
   return score;
@@ -215,40 +219,41 @@ function preferModule(
   return candidate.name.length < current.name.length;
 }
 
-export function attachReportingFiles(
-  taxonomies: Taxonomy[],
+function findReportingModule(
+  taxonomy: Taxonomy,
   modules: ReportingModule[]
-): void {
-  for (const taxonomy of taxonomies) {
-    taxonomy.reportingFiles = [];
-    taxonomy.reportingModuleUrl = undefined;
-    taxonomy.hasReportingFileUpdates = false;
+): ReportingModule | undefined {
+  for (const [, code] of taxonomy.name.toLowerCase().matchAll(/\(([a-z0-9_.-]+)\)/g)) {
+    const overrideUrl = reportingModuleOverrides.get(code);
+    if (overrideUrl !== undefined) {
+      return modules.find((module) => module.sourceUrl.replace(/\/+$/, '') === overrideUrl);
+    }
   }
 
-  for (const taxonomy of taxonomies) {
-    let bestModule: ReportingModule | null = null;
-    let bestScore = 0;
-
-    for (const module of modules) {
-      const score = matchScore(taxonomy, module);
-      if (score < MIN_MATCH_SCORE) continue;
-      if (
-        !bestModule ||
-        score > bestScore ||
-        (score === bestScore && preferModule(module, bestModule, taxonomy))
-      ) {
-        bestModule = module;
-        bestScore = score;
-      }
+  let bestModule: ReportingModule | undefined;
+  let bestScore = 0;
+  for (const module of modules) {
+    const score = matchScore(taxonomy, module);
+    if (score < MIN_MATCH_SCORE) continue;
+    if (
+      !bestModule ||
+      score > bestScore ||
+      (score === bestScore && preferModule(module, bestModule, taxonomy))
+    ) {
+      bestModule = module;
+      bestScore = score;
     }
+  }
+  return bestModule;
+}
 
-    if (!bestModule) continue;
-
-    taxonomy.reportingFiles = [...bestModule.files];
-    taxonomy.reportingModuleUrl = bestModule.sourceUrl;
-    taxonomy.hasReportingFileUpdates = bestModule.files.some(
-      (f) => f.isUpdatedSinceLastCheck
+export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingModule[]): void {
+  for (const taxonomy of taxonomies) {
+    const module = findReportingModule(taxonomy, modules);
+    taxonomy.reportingFiles = module ? [...module.files] : [];
+    taxonomy.reportingModuleUrl = taxonomy.reportingFiles.length ? module?.sourceUrl : undefined;
+    taxonomy.hasReportingFileUpdates = taxonomy.reportingFiles.some(
+      (file) => file.isUpdatedSinceLastCheck
     );
   }
-
 }

@@ -366,6 +366,19 @@ class EditOperation:
     timestamp: datetime = field(default_factory=datetime.now)
 
 
+@dataclass(frozen=True)
+class InstanceSource:
+    """Original document and the parsed state needed to identify XML changes."""
+
+    xml: bytes
+    contexts: dict[ContextId, XbrlContext]
+    units: dict[UnitId, XbrlUnit]
+    fact_positions: frozenset[tuple[int, ...]]
+    orphaned_xml: dict[tuple[int, ...], bytes]
+    filing_indicators: list[FilingIndicator]
+    bde_preambulo: BdePreambulo | None
+
+
 # ---------------------------------------------------------------------------
 # Root instance object
 # ---------------------------------------------------------------------------
@@ -395,6 +408,7 @@ class XbrlInstance:
     source_path: Path | None = None
     instance_linkbase_refs: tuple[Path, ...] = field(default_factory=tuple)
     _dirty: bool = field(default=True, repr=False)
+    _source: InstanceSource | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     # Unsaved-change tracking

@@ -4,10 +4,12 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from lxml import etree
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QLineEdit, QStyleOptionViewItem, QWidget
 
 from bde_xbrl_editor.instance.models import Fact
+from bde_xbrl_editor.instance.serializer import InstanceSerializer
 from bde_xbrl_editor.table_renderer.models import BodyCell, CellCoordinate
 from bde_xbrl_editor.taxonomy.models import QName
 from bde_xbrl_editor.ui.instance_editor_adapter import InstanceEditorAdapter
@@ -61,6 +63,7 @@ def test_new_floating_fact_has_unit_and_preserves_scientific_lexical(qtbot, base
     delegate.setModelData(widget, model, model.index(0, 0))
     assert document.facts[0].value == "1.2300E+04"
     assert document.facts[0].unit_ref == "u"
+    assert document.facts[0].decimals == "4"
 
 
 def test_custom_namespace_decimal_name_remains_string_editor(qtbot):
@@ -72,6 +75,7 @@ def test_custom_namespace_decimal_name_remains_string_editor(qtbot):
     delegate.setModelData(widget, model, model.index(0, 0))
     assert document.facts[0].value == "1234,5600"
     assert document.facts[0].unit_ref is None
+    assert document.facts[0].decimals is None
 
 
 @pytest.mark.parametrize("submitted", ["12.9", "12,9", "-1.5"])
@@ -87,11 +91,11 @@ def test_derived_integer_editor_rejects_fraction_without_mutation(qtbot, submitt
     assert document.edit_history == []
 
 
-@pytest.mark.parametrize("family", ["monetary", "shares", "pure"])
+@pytest.mark.parametrize("family,decimals", [("monetary", "-3"), ("shares", "4"), ("pure", "4")])
 @pytest.mark.parametrize("derived", [False, True])
 @pytest.mark.parametrize("compatible_present", [False, True])
 def test_new_standard_family_chooses_or_creates_compatible_unit(
-    qtbot, family, derived, compatible_present
+    qtbot, family, decimals, derived, compatible_present
 ):
     from bde_xbrl_editor.instance.models import XbrlUnit
     from tests.unit.taxonomy.test_type_traits import XBRLI
@@ -116,17 +120,49 @@ def test_new_standard_family_chooses_or_creates_compatible_unit(
     delegate.setModelData(widget, model, model.index(0, 0))
     fact = document.facts[0]
     assert fact.value == "1234.5600"
+    assert fact.decimals == decimals
     assert document.units[fact.unit_ref].measure_qname == measure
     if compatible_present:
         assert fact.unit_ref == "compatible"
         assert len(document.units) == 2
 
 
-def test_existing_derived_fact_update_keeps_original_unit(qtbot):
+@pytest.mark.parametrize(
+    "declaration,submitted,value,decimals",
+    [
+        (concept(), "164000,00", "164000.00", "-3"),
+        (
+            concept("percentItemType", (), "http://www.xbrl.org/dtr/type/numeric"),
+            "0,123456",
+            "0.123456",
+            "4",
+        ),
+        (concept("Decimal", (QName(XSD, "decimal"),)), "42,123456", "42.123456", "4"),
+        (concept("Count", (QName(XSD, "integer"),)), "42", "42", "0"),
+        (replace(concept(), default_decimals="2"), "42,10", "42.10", "2"),
+        (replace(concept(), default_precision="6"), "42,10", "42.10", None),
+    ],
+)
+def test_new_fact_accuracy_is_written_to_xml(qtbot, declaration, submitted, value, decimals):
+    document, delegate, model, widget = editor_fixture(qtbot, declaration)
+    widget.setText(submitted)
+    delegate.setModelData(widget, model, model.index(0, 0))
+    fact = document.facts[0]
+    saved_fact = etree.fromstring(InstanceSerializer().to_xml(document)).find(str(A))
+
+    assert fact.decimals == decimals
+    assert saved_fact.get("decimals") == decimals
+    assert saved_fact.text == value
+    if declaration.data_type.local_name == "percentItemType":
+        assert document.units[fact.unit_ref].measure_qname.local_name == "pure"
+
+
+def test_existing_derived_fact_update_keeps_original_unit_and_accuracy(qtbot):
     fact = Fact(A, "c", "u", "42.0000", decimals="2")
     document, delegate, model, widget = editor_fixture(qtbot, concept(), [fact])
     units = dict(document.units)
     widget.setText("43,0000")
     delegate.setModelData(widget, model, model.index(0, 0))
     assert document.facts[0].unit_ref == "u"
+    assert document.facts[0].decimals == "2"
     assert document.units == units

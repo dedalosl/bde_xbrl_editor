@@ -26,6 +26,7 @@ from bde_xbrl_editor.instance.models import (
     Fact,
     FilingIndicator,
     InstanceParseError,
+    InstanceSource,
     OrphanedFact,
     ReportingEntity,
     ReportingPeriod,
@@ -39,7 +40,7 @@ from bde_xbrl_editor.instance.s_equal import build_s_equal_key_from_xml_fragment
 from bde_xbrl_editor.instance.temporal import normalize_lexical, parse_boundary
 from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.models import QName
-from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_bytes
 
 if TYPE_CHECKING:
     from bde_xbrl_editor.taxonomy.loader import TaxonomyLoader
@@ -819,8 +820,16 @@ class InstanceParser:
 
         # Stage 1: Parse XML and validate root
         progress("Parsing instance XML…", 5)
+        source_xml = path.read_bytes()
+        base_url = str(path.resolve())
         try:
-            tree = parse_xml_file(path)
+            try:
+                tree = parse_xml_bytes(source_xml, base_url=base_url)
+            except etree.XMLSyntaxError:
+                tree = parse_xml_bytes(
+                    source_xml, repair_malformed_prefixed_tags=True, base_url=base_url
+                )
+                source_xml = etree.tostring(tree, encoding="UTF-8", xml_declaration=True)
             root = tree.getroot()
         except etree.XMLSyntaxError as exc:
             raise InstanceParseError(path_str, f"XML syntax error: {exc}") from exc
@@ -1255,6 +1264,17 @@ class InstanceParser:
             source_path=path,
             instance_linkbase_refs=tuple(instance_linkbase_refs),
             _dirty=False,
+            _source=InstanceSource(
+                xml=source_xml,
+                contexts=deepcopy(contexts),
+                units=deepcopy(units),
+                fact_positions=frozenset(
+                    fact.position_path for fact in (*facts, *tuple_facts, *orphaned)
+                ),
+                orphaned_xml={fact.position_path: fact.raw_element_xml for fact in orphaned},
+                filing_indicators=deepcopy(filing_indicators),
+                bde_preambulo=deepcopy(bde_preambulo),
+            ),
         )
 
         progress("Instance parsed successfully", 99)

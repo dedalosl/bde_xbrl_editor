@@ -2,7 +2,7 @@
   "metadata": {
     "lastRun": "2026-10-23T14:48:02.374Z",
     "totalCount": 73,
-    "reportingModuleCount": 73,
+    "reportingModuleCount": 76,
     "taxonomiesWithUpdates": 0,
     "entryPointsWithUpdates": 0,
     "filesWithUpdates": 0
@@ -58,34 +58,34 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (274 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_suministro_FINREP/ficheros/FINREP_relacion_y_frecuencia_estados_a_reportar.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 08 Mar 2021 15:28:49 GMT",
-          "contentLength": 280646,
-          "etag": "\"44846-5bd081728915d\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Información a remitir (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/FINREP_Consolidado_Informacion_a_remitir.xlsx",
+          "label": "Información a remitir (460 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/UEM_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Mon, 23 Mar 2026 09:13:02 GMT",
-          "contentLength": 1430759,
-          "etag": "\"15d4e7-64dad7119f281\"",
+          "lastModified": "Fri, 13 Mar 2026 09:07:09 GMT",
+          "contentLength": 471339,
+          "etag": "\"7312b-64ce431a0cf71\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Correlaciones y cuadres (9 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_suministro_FINREP/ficheros/FINREP_Consolidado_Cuadres.pdf",
+          "label": "Correlaciones y cuadres (774 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/UEM_Cuadres.pdf",
           "fileType": "pdf",
-          "lastModified": "Mon, 06 Jul 2026 12:56:12 GMT",
-          "contentLength": 9783133,
-          "etag": "\"95475d-655f0cc8d794d\"",
+          "lastModified": "Fri, 13 Mar 2026 09:07:09 GMT",
+          "contentLength": 793291,
+          "etag": "\"c1acb-64ce431a09433\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Plantillas (114 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/UEM_Plantillas.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 13 Mar 2026 09:07:09 GMT",
+          "contentLength": 117556,
+          "etag": "\"1cb34-64ce431a1fc3d\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-financiera-base-consolidada-finrep/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-balance-ifm/impresos-y-documentos/",
       "hasReportingFileUpdates": false
     },
     {
@@ -161,61 +161,34 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/LQB_LQIM_Informacion_a_remitir.xlsx",
+          "label": "Información a remitir (115 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_Moratoria_La_Palma_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Thu, 16 Mar 2023 11:53:22 GMT",
-          "contentLength": 79709,
-          "etag": "\"1375d-5f7031b88e014\"",
+          "lastModified": "Mon, 26 Oct 2026 09:53:01 GMT",
+          "contentLength": 118506,
+          "etag": "\"1ceea-65ebb4baf6487\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Plantillas (46 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/es/Plantillas_LQBG_Circular_1_2023.xlsx",
+          "label": "Correlaciones y cuadres (137 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_RDL_23_2026_Cuadres.pdf",
+          "fileType": "pdf",
+          "lastModified": "Mon, 26 Oct 2026 09:53:01 GMT",
+          "contentLength": 140663,
+          "etag": "\"22577-65ebb4bae62b3\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Plantillas (21 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_Moratoria_La_Palma_Plantilla.xlsx",
           "fileType": "excel",
-          "lastModified": "Tue, 23 May 2023 10:17:58 GMT",
-          "contentLength": 47725,
-          "etag": "\"ba6d-5fc59b393d17f\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 341391,
-          "etag": "\"5358f-60798cf3660e6\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación FIN (336 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 344332,
-          "etag": "\"5410c-60798cf3602a4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 342001,
-          "etag": "\"537f1-60798cf35d444\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación FIN (337 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 345954,
-          "etag": "\"54762-60798cf36d596\"",
+          "lastModified": "Mon, 26 Oct 2026 09:53:02 GMT",
+          "contentLength": 21972,
+          "etag": "\"55d4-65ebb4bb06d9c\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/otra-informacion-periodica-entidades-supervisadas/informacion-sobre-conjunto-cobertura-liquidez-bonos-garantizados-y-otros-instrumentos-movilizacion-prestamos-estados-lqbglqim.html/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-al-banco-de-espana-ampliacion-rd-l-232026-impresos-y-documentos-relacionados-1801c1e337771a1.html/",
       "hasReportingFileUpdates": false
     },
     {
@@ -782,61 +755,43 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/LQB_LQIM_Informacion_a_remitir.xlsx",
+          "label": "Información a remitir (28 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MD1_RDL_6_2024_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Thu, 16 Mar 2023 11:53:22 GMT",
-          "contentLength": 79709,
-          "etag": "\"1375d-5f7031b88e014\"",
+          "lastModified": "Tue, 12 Nov 2024 08:59:21 GMT",
+          "contentLength": 28949,
+          "etag": "\"7115-626b36ee5931b\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Plantillas (46 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/es/Plantillas_LQBG_Circular_1_2023.xlsx",
+          "label": "Correlaciones y cuadres (131 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MD1_RDL_6_2024_Cuadres.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 16 Jan 2025 09:30:59 GMT",
+          "contentLength": 134916,
+          "etag": "\"20f04-62bcf73b89bc2\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Plantillas (19 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MD1_RDL_6_2024_Plantilla.xlsx",
           "fileType": "excel",
-          "lastModified": "Tue, 23 May 2023 10:17:58 GMT",
-          "contentLength": 47725,
-          "etag": "\"ba6d-5fc59b393d17f\"",
+          "lastModified": "Tue, 12 Nov 2024 08:59:21 GMT",
+          "contentLength": 19752,
+          "etag": "\"4d28-626b36ee6b049\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Correlaciones y cuadres. LQB. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_RC.pdf",
+          "label": "Preguntas frecuentes (104 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/Consultas_Respuestas_Informacion_Moratoria.pdf",
           "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 341391,
-          "etag": "\"5358f-60798cf3660e6\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación FIN (336 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 344332,
-          "etag": "\"5410c-60798cf3602a4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 342001,
-          "etag": "\"537f1-60798cf35d444\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación FIN (337 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 345954,
-          "etag": "\"54762-60798cf36d596\"",
+          "lastModified": "Fri, 20 Dec 2024 09:08:59 GMT",
+          "contentLength": 106509,
+          "etag": "\"1a00d-629afff4fa72f\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/otra-informacion-periodica-entidades-supervisadas/informacion-sobre-conjunto-cobertura-liquidez-bonos-garantizados-y-otros-instrumentos-movilizacion-prestamos-estados-lqbglqim.html/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-al-banco-de-espana-rd-l-62024-impresos-y-documentos-relacionados-97f7d7db76c1391.html/",
       "hasReportingFileUpdates": false
     },
     {
@@ -865,43 +820,17 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (143 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_a_reportar.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 30 Sep 2024 14:42:16 GMT",
-          "contentLength": 147301,
-          "etag": "\"23f65-623573617af12\"",
-          "isUpdatedSinceLastCheck": false
+          "label": "Información a remitir (347 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/CBP1_RDL_6_2012_Informacion_a_remitir.xlsx",
+          "fileType": "excel"
         },
         {
-          "label": "Información a remitir (91 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_a_remitir_Remuneracion_SOLV_RMDV.xlsx",
-          "fileType": "excel",
-          "lastModified": "Fri, 08 Nov 2024 18:36:02 GMT",
-          "contentLength": 93627,
-          "etag": "\"16dbb-6266b05ddb8ff\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación RC (240 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMDV_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 08 Nov 2024 18:36:01 GMT",
-          "contentLength": 245900,
-          "etag": "\"3c08c-6266b05d54ca8\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación FIN (241 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMDV_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 08 Nov 2024 18:36:01 GMT",
-          "contentLength": 247425,
-          "etag": "\"3c681-6266b05d6e6d4\"",
-          "isUpdatedSinceLastCheck": false
+          "label": "Correlaciones y cuadres (227 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/CBP1_RDL_6_2012_Cuadres.pdf",
+          "fileType": "pdf"
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-de-espana-eba_gl_2023_08-impresos-y-documentos-relacionados/solv_rmdvinformacion/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/informacion-del-codigo-de-buenas-practicas-del-rd-l-6-2012-para-la-reestructuracion-viable-de-las-de-15dda322ca97781.html",
       "hasReportingFileUpdates": false
     },
     {
@@ -1139,36 +1068,7 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/vigentes/entidades-credito/informacion-sobre-riesgos-ambientales-sociales-y-de-gobernanza-esg_42.html",
       "scrapedAt": "2026-10-23T14:47:21.987Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [
-        {
-          "label": "Relación y frecuencia de los estados a reportar (83 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/info_sup_dir_2002/Relacion_y_frecuencia_de_los_estados_a_reportar.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 01 Oct 2024 14:46:34 GMT",
-          "contentLength": 85890,
-          "etag": "\"14f82-6236b63431a5f\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Información a remitir (73 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/info_sup_dir_2002/Informacion_a_remitir_FICO.xlsx",
-          "fileType": "excel",
-          "lastModified": "Thu, 30 Jul 2026 07:18:14 GMT",
-          "contentLength": 75386,
-          "etag": "\"1267a-657cee015b423\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres (104 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/info_sup_dir_2002/SOLV_FC_correlaciones_y_cuadres.xlsx",
-          "fileType": "excel",
-          "lastModified": "Thu, 30 Jul 2026 07:24:29 GMT",
-          "contentLength": 107311,
-          "etag": "\"1a32f-657cef66fb966\"",
-          "isUpdatedSinceLastCheck": false
-        }
-      ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-la-supervision-de-entidades-directiva-2002/informacion-con-fines-de-supervision-sobre-las-concentraciones-de-riesgos/",
+      "reportingFiles": [],
       "hasReportingFileUpdates": false
     },
     {
@@ -1926,52 +1826,43 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (97 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_trimestrales_JERS_FI_143_FI_152_Informacion_a_remitir.xlsx",
+          "label": "Criterios de remisión (32 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/CMR_Criterios_de_remision.xlsx",
           "fileType": "excel",
-          "lastModified": "Thu, 03 Mar 2022 12:05:59 GMT",
-          "contentLength": 100156,
-          "etag": "\"1873c-5d94f38ab8166\"",
+          "lastModified": "Fri, 24 Mar 2023 11:16:04 GMT",
+          "contentLength": 33695,
+          "etag": "\"839f-5f7a384da34ec\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Correlaciones y cuadres (553 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/FI_Reservados_trimestrales_JERS_FI_143_FI152_Cuadres.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 01 Apr 2024 14:22:27 GMT",
-          "contentLength": 566940,
-          "etag": "\"8a69c-61509b818c609\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Plantillas (33 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_trimestrales_JERS_FI_143_FI_152_Plantillas.xlsx",
+          "label": "Información a remitir (302 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/CMR_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Thu, 13 Jan 2022 16:04:12 GMT",
-          "contentLength": 34659,
-          "etag": "\"8763-5d578d652f4db\"",
+          "lastModified": "Wed, 06 Jul 2022 12:50:43 GMT",
+          "contentLength": 309768,
+          "etag": "\"4ba08-5e3226acc271f\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Aplicaciones Técnicas estado FI 143 (184 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Aplicaciones_Tecnicas_FI_143.pdf",
+          "label": "Correlaciones y Cuadres (577 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/CMR_Cuadres.pdf",
           "fileType": "pdf",
-          "lastModified": "Fri, 22 Jul 2022 06:45:10 GMT",
-          "contentLength": 189387,
-          "etag": "\"2e3cb-5e45f2cf4a1bb\"",
+          "lastModified": "Thu, 16 Jan 2025 09:25:58 GMT",
+          "contentLength": 591293,
+          "etag": "\"905bd-62bcf61be4172\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Aplicaciones Técnicas estado FI 152 (177 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Aplicaciones_Tecnicas_FI_152.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 08 Mar 2021 15:26:56 GMT",
-          "contentLength": 182030,
-          "etag": "\"2c70e-5bd081068688f\"",
+          "label": "Plantillas (168 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/CMR_Plantillas.xlsx",
+          "fileType": "excel",
+          "lastModified": "Wed, 06 Jul 2022 12:50:43 GMT",
+          "contentLength": 172100,
+          "etag": "\"2a044-5e3226aca26cc\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/informacion-al-banco-espana/estados-individuales-reservados-trimestrales-detalle-prestamos/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/otra-informacion-periodica-entidades-supervisadas/",
       "hasReportingFileUpdates": false
     },
     {
@@ -2536,304 +2427,16 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "UEM1. De diciembre de 2014 a diciembre de 2017 (273 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:18:30 GMT",
-          "contentLength": 279737,
-          "etag": "\"444b9-5b70283afdedc\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM1. De enero 2018 a diciembre 2021 (3 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM1_18_21.pdf",
-          "fileType": "pdf",
-          "lastModified": "Wed, 24 Nov 2021 10:36:46 GMT",
-          "contentLength": 3234949,
-          "etag": "\"315c85-5d1866f4ee86c\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM2. De diciembre de 2014 a diciembre de 2017 (263 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:21:56 GMT",
-          "contentLength": 270155,
-          "etag": "\"41f4b-5b7028ff960b2\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM2. De enero de 2018 a diciembre de 2021 (2 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/historico_4_2017/ficheros/Anejo_VII_UEM2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 02 Dec 2021 14:38:02 GMT",
-          "contentLength": 2890486,
-          "etag": "\"2c1af6-5d22abce0c6aa\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM3. De diciembre de 2014 a diciembre de 2017 (214 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:14:51 GMT",
-          "contentLength": 219943,
-          "etag": "\"35b27-5b70276987467\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM3. De enero de 2018 a mayo de 2020 (102 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM3_2020.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 01:04:32 GMT",
-          "contentLength": 105279,
-          "etag": "\"19b3f-5b703284c8211\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM3. De junio de 2020 a diciembre de 2021 (4 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/historico_4_2017/ficheros/Anejo_VII_UEM3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 02 Dec 2021 14:38:02 GMT",
-          "contentLength": 4964931,
-          "etag": "\"4bc243-5d22abcdb762e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM7. De diciembre de 2014 a diciembre de 2017 (181 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM7.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:14:51 GMT",
-          "contentLength": 185458,
-          "etag": "\"2d472-5b70276a17514\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM7. De enero 2018 a diciembre 2021 (69 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/historico_4_2017/ficheros/Anejo_VII_UEM7.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 02 Dec 2021 15:04:37 GMT",
-          "contentLength": 70724,
-          "etag": "\"11444-5d22b1bee6422\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM9. De diciembre de 2014 a diciembre de 2017 (203 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM9.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:21:31 GMT",
-          "contentLength": 208397,
-          "etag": "\"32e0d-5b7028e7da258\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM9. De enero de 2018 a mayo de 2020 (90 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM9_2020.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 01:04:42 GMT",
-          "contentLength": 92172,
-          "etag": "\"1680c-5b70328eb3e85\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM9. De junio 2020 a diciembre 2021 (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/Anejo_VII_UEM9.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 25 Nov 2021 11:44:56 GMT",
-          "contentLength": 1816149,
-          "etag": "\"1bb655-5d19b80ea7b16\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM10.De diciembre de 2014 a diciembre de 2017 (180 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM10.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:14:36 GMT",
-          "contentLength": 184969,
-          "etag": "\"2d289-5b70275bf0c76\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM10 De enero 2018 a diciembre 2021 (1.017 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM10_0118_1221.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 25 Nov 2021 11:11:50 GMT",
-          "contentLength": 1041817,
-          "etag": "\"fe599-5d19b0a8c1273\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM11. De diciembre de 2014 a diciembre de 2017 (204 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM11.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:18:21 GMT",
-          "contentLength": 209456,
-          "etag": "\"33230-5b702831c517d\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM11. De enero de 2018 a mayo de 2020 (91 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM11_2020.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 01:04:42 GMT",
-          "contentLength": 93491,
-          "etag": "\"16d33-5b70328e83146\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM11. De junio 2020 a diciembre 2021 (2 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM11_0620_1221.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 25 Nov 2021 14:18:53 GMT",
-          "contentLength": 2272879,
-          "etag": "\"22ae6f-5d19da7808493\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM4. De diciembre 2014 a diciembre 2017 (186 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM4.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:18:30 GMT",
-          "contentLength": 191376,
-          "etag": "\"2eb90-5b70283b0b1cc\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM4. De marzo 2018 a diciembre 2021 (611 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM4_0318_1221.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 25 Nov 2021 14:18:53 GMT",
-          "contentLength": 626050,
-          "etag": "\"98d82-5d19da77d8d9e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM5. De diciembre 2014 a diciembre 2017 (183 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM5.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:17:10 GMT",
-          "contentLength": 188023,
-          "etag": "\"2de77-5b7027ee79125\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM5. De marzo de 2018 a marzo de 2020 (70 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM5_2020.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 01:04:32 GMT",
-          "contentLength": 71829,
-          "etag": "\"11895-5b703284b2669\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM5. De junio 2020 a diciembre 2021 (877 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM5_0620_1221.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 25 Nov 2021 14:18:53 GMT",
-          "contentLength": 898379,
-          "etag": "\"db54b-5d19da77e83ba\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM6. De diciembre 2014 a diciembre 2017 (184 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/Anejo_VII_UEM6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:21:20 GMT",
-          "contentLength": 188609,
-          "etag": "\"2e0c1-5b7028dc7db9d\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM6. De marzo de 2018 a marzo de 2020 (68 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM6_2020.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 01:04:32 GMT",
-          "contentLength": 69688,
-          "etag": "\"11038-5b703284e4348\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM6. De junio 2020 a diciembre 2021 (246 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/historico_4_2017/ficheros/Anejo_VII_UEM6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 29 Nov 2021 12:59:20 GMT",
-          "contentLength": 252488,
-          "etag": "\"3da48-5d1ed025bcfdd\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM8. De diciembre 2014 a diciembre 2017 (190 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM8.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:14:51 GMT",
-          "contentLength": 194777,
-          "etag": "\"2f8d9-5b702769864c7\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM8. De marzo 2018 a diciembre 2021 (78 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/historico_4_2017/ficheros/Anejo_VII_UEM8.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 29 Nov 2021 12:59:20 GMT",
-          "contentLength": 80791,
-          "etag": "\"13b97-5d1ed02574fb1\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM12. De diciembre 2014 a diciembre 2017 (201 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM12.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:22:09 GMT",
-          "contentLength": 205832,
-          "etag": "\"32408-5b70290bb06aa\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM12. De marzo 2018 a diciembre 2021 (87 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/es/Anejo_VII_UEM12.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 29 Nov 2021 15:23:48 GMT",
-          "contentLength": 89126,
-          "etag": "\"15c26-5d1ef07075d87\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM12 continuación. De diciembre 2014 a diciembre 2017 (186 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/Anejo_VII_UEM12cont.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:18:21 GMT",
-          "contentLength": 191285,
-          "etag": "\"2eb35-5b70283228755\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM12. De marzo 2018 a diciembre 2021 (74 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/es/Anejo_VII_UEM12cont.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 29 Nov 2021 15:23:48 GMT",
-          "contentLength": 76680,
-          "etag": "\"12b88-5d1ef0706676c\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM13. De diciembre 2014 a diciembre 2017 (186 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/Anejo_VII_UEM13.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:21:20 GMT",
-          "contentLength": 191005,
-          "etag": "\"2ea1d-5b7028dc7df85\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "UEM13. De marzo 2018 a diciembre 2021 (74 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/es/Anejo_VII_UEM13.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 29 Nov 2021 15:23:48 GMT",
-          "contentLength": 75890,
-          "etag": "\"12872-5d1ef07092469\"",
+          "label": "De enero de 2022 a febrero de 2026 (431 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_IFM/ficheros/UEM_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 06 Feb 2026 13:06:55 GMT",
+          "contentLength": 442171,
+          "etag": "\"6bf3b-64a2776a97cf9\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-balance-ifm/historico-impresos-no-vigentes/estados-relativos-a-los-requerimientos-estadisticos-de-la-union-economica-y-monetaria-estados-uem.html/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-balance-ifm/historico-impresos-no-vigentes/",
       "hasReportingFileUpdates": false
     },
     {
@@ -3953,61 +3556,22 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/LQB_LQIM_Informacion_a_remitir.xlsx",
-          "fileType": "excel",
-          "lastModified": "Thu, 16 Mar 2023 11:53:22 GMT",
-          "contentLength": 79709,
-          "etag": "\"1375d-5f7031b88e014\"",
-          "isUpdatedSinceLastCheck": false
+          "label": "Información a remitir (123 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_Moratoria_La_Palma_Informacion_a_remitir.xlsx",
+          "fileType": "excel"
         },
         {
-          "label": "Plantillas (46 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/es/Plantillas_LQBG_Circular_1_2023.xlsx",
-          "fileType": "excel",
-          "lastModified": "Tue, 23 May 2023 10:17:58 GMT",
-          "contentLength": 47725,
-          "etag": "\"ba6d-5fc59b393d17f\"",
-          "isUpdatedSinceLastCheck": false
+          "label": "Correlaciones y cuadres (113 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_RDL_13_2025_Cuadres.pdf",
+          "fileType": "pdf"
         },
         {
-          "label": "Correlaciones y cuadres. LQB. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 341391,
-          "etag": "\"5358f-60798cf3660e6\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación FIN (336 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 344332,
-          "etag": "\"5410c-60798cf3602a4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 342001,
-          "etag": "\"537f1-60798cf35d444\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación FIN (337 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 345954,
-          "etag": "\"54762-60798cf36d596\"",
-          "isUpdatedSinceLastCheck": false
+          "label": "Plantillas (19 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_Moratoria_La_Palma_Plantilla.xlsx",
+          "fileType": "excel"
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/otra-informacion-periodica-entidades-supervisadas/informacion-sobre-conjunto-cobertura-liquidez-bonos-garantizados-y-otros-instrumentos-movilizacion-prestamos-estados-lqbglqim.html/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/informacion-al-banco-de-espana-ampliacion-rd-l-12025-impresos-y-documentos-relacionados-db9e46799b64591.html",
       "hasReportingFileUpdates": false
     },
     {
@@ -4648,63 +4212,7 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/no-vigentes/entidades-de-creditos-establecimientos/informacion-sobre-la-quinta-ampliacion-del-plazo-de-suspension-de-la-segunda-moratoria-de-prestamos-a-afectados-por-los-movimientos-sismicos-y-erupciones-volcanicas-en-la-isla-de-la-palma-mp7_rdl_20_2021.html",
       "scrapedAt": "2026-10-23T14:47:45.856Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [
-        {
-          "label": "Información a remitir (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/LQB_LQIM_Informacion_a_remitir.xlsx",
-          "fileType": "excel",
-          "lastModified": "Thu, 16 Mar 2023 11:53:22 GMT",
-          "contentLength": 79709,
-          "etag": "\"1375d-5f7031b88e014\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Plantillas (46 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/es/Plantillas_LQBG_Circular_1_2023.xlsx",
-          "fileType": "excel",
-          "lastModified": "Tue, 23 May 2023 10:17:58 GMT",
-          "contentLength": 47725,
-          "etag": "\"ba6d-5fc59b393d17f\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 341391,
-          "etag": "\"5358f-60798cf3660e6\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQB. Codificación FIN (336 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_LQB_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 344332,
-          "etag": "\"5410c-60798cf3602a4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación RC (333 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 342001,
-          "etag": "\"537f1-60798cf35d444\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. LQIM. Codificación FIN (337 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/otra_inf/ficheros/Correlaciones_IMLQ_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Fri, 13 Oct 2023 13:12:33 GMT",
-          "contentLength": 345954,
-          "etag": "\"54762-60798cf36d596\"",
-          "isUpdatedSinceLastCheck": false
-        }
-      ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/otra-informacion-periodica-entidades-supervisadas/informacion-sobre-conjunto-cobertura-liquidez-bonos-garantizados-y-otros-instrumentos-movilizacion-prestamos-estados-lqbglqim.html/",
+      "reportingFiles": [],
       "hasReportingFileUpdates": false
     },
     {
@@ -5301,538 +4809,34 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "C1. De junio de 2005 a septiembre de 2008 (187 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/49-C.1-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:02:42 GMT",
-          "contentLength": 191577,
-          "etag": "\"2ec59-5b7017499cdeb\"",
+          "label": "Información a remitir (26 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/Notificaciones_sobre_la_impracticabilidad_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 16 Jan 2026 10:34:57 GMT",
+          "contentLength": 26962,
+          "etag": "\"6952-6487ee4819bd7\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "C1. De diciembre de 2008 a diciembre de 2014 (153 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.1-1_2y3.pdf",
+          "label": "Correlaciones y cuadres. Codificación RC (96 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/Correlaciones_Codificacion_RC.pdf",
           "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:21:09 GMT",
-          "contentLength": 156683,
-          "etag": "\"2640b-5b701b6964142\"",
+          "lastModified": "Fri, 06 Feb 2026 12:55:38 GMT",
+          "contentLength": 98636,
+          "etag": "\"1814c-64a274e566cea\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "C1-4. De junio de 2005 a septiembre de 2008 (70 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/50-C.1-4.pdf",
+          "label": "Correlaciones y cuadres. Codificación FIN (96 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/Correlaciones_Codificacion_FIN.pdf",
           "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:07:56 GMT",
-          "contentLength": 72405,
-          "etag": "\"11ad5-5b701874d242c\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C1-4. De diciembre de 2008 a diciembre de 2014 (66 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.1-4.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:55:30 GMT",
-          "contentLength": 68100,
-          "etag": "\"10a04-5b7015adb26bd\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C2-1. De junio de 2005 a septiembre de 2008 (70 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/51-C.2-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:05 GMT",
-          "contentLength": 72499,
-          "etag": "\"11b33-5b7016ed4336b\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C2-1. De diciembre de 2008 a septiembre de 2014 (97 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.2-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:58:24 GMT",
-          "contentLength": 99917,
-          "etag": "\"1864d-5b7016537d675\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C2-2. De junio de 2005 a septiembre de 2008 (70 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/52-C.2-2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:02:48 GMT",
-          "contentLength": 71860,
-          "etag": "\"118b4-5b70174edd1b9\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C2-2. De diciembre de 2008 a septiembre de 2014 (96 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.2-2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:20 GMT",
-          "contentLength": 99230,
-          "etag": "\"1839e-5b701485b2df7\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C2-3. Detalle del fondo de comercio de consolidación. De junio de 2005 a septiembre 2014 (200 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/53-C.2-3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:47:39 GMT",
-          "contentLength": 204867,
-          "etag": "\"32043-5b702155531aa\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C3. Cuenta de Pérdidas y ganancias consolidada. De diciembre de 2008 a diciembre de 2014 (286 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.3-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:19 GMT",
-          "contentLength": 293636,
-          "etag": "\"47b04-5b701485588ab\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C3-1. Cuenta de PyG consolidada. De junio de 2005 a septiembre de 2008 (113 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/54-C.3-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:08:02 GMT",
-          "contentLength": 115898,
-          "etag": "\"1c4ba-5b70187aae7f4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C3-3. De junio de 2005 a septiembre de 2008 (68 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/55-C.3-3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:02 GMT",
-          "contentLength": 70534,
-          "etag": "\"11386-5b7016e9bd99a\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C3-3. De diciembre de 2008 a diciembre de 2014 (52 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.3-3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:46:45 GMT",
-          "contentLength": 53663,
-          "etag": "\"d19f-5b70212266b4e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C4. De diciembre de 2005 a septiembre de 2008 (124 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/56-C.4.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:07:55 GMT",
-          "contentLength": 127999,
-          "etag": "\"1f3ff-5b7018744237f\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C4. De diciembre de 2005 (4.2 y 4.3 diciembre de 2008) a septiembre de 2014 (116 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.4.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:09:15 GMT",
-          "contentLength": 119125,
-          "etag": "\"1d155-5b7018c0af43e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C5. Cartera de instrumentos de capital. De junio de 2005 a marzo de 2017. (112 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_i_V_C5.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:13:05 GMT",
-          "contentLength": 115069,
-          "etag": "\"1c17d-5b702704d42fb\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C6. De junio de 2005 a junio de 2010 (151 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/consolidados_reservados/impresos/58_C6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:05 GMT",
-          "contentLength": 154636,
-          "etag": "\"25c0c-5b7016ed3c9f3\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C6. De septiembre de 2010 a diciembre de 2011 (508 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/Anejo_V_C6_2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:08:27 GMT",
-          "contentLength": 520294,
-          "etag": "\"7f066-5b7018924f43f\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C6. De marzo a junio 2012 (556 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:21 GMT",
-          "contentLength": 569523,
-          "etag": "\"8b0b3-5b7018ff6dad5\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C6. De septiembre de 2012 a diciembre de 2013. (181 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/solvencia/ficheros/Anejo_V_C6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:17 GMT",
-          "contentLength": 186169,
-          "etag": "\"2d739-5b7018fb0f850\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C6. De septiembre de 2012 a diciembre de 2014 (188 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/58_C6.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:30:17 GMT",
-          "contentLength": 192794,
-          "etag": "\"2f11a-5b701d73f0c62\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C7. Relación de entidades de crédito y entidades financieras extranjeras participadas o controladas. De junio de 2005 a diciembre de 2014 (116 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_%20C7.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:45:07 GMT",
-          "contentLength": 119369,
-          "etag": "\"1d249-5b7020c4dcaad\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C8-1. Recursos de clientes fuera de balance de diciembre de 2005 a septiembre de 2014 (159 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/60-C.8-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:49:53 GMT",
-          "contentLength": 163465,
-          "etag": "\"27e89-5b7021d50b4d5\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C8-2. Saldos en sociedades y fondos gestionados por el grupo. De junio de 2005 a septiembre de 2014 (145 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/61-C.8-2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:48:27 GMT",
-          "contentLength": 149240,
-          "etag": "\"246f8-5b70141a0bf48\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-1. De junio 2005 a septiembre 2008 (91 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/62-C.9-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:08:26 GMT",
-          "contentLength": 93407,
-          "etag": "\"16cdf-5b701891ad283\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-1. De diciembre de 2008 a diciembre de 2014 (54 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.9-1_continuacion.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:23 GMT",
-          "contentLength": 56311,
-          "etag": "\"dbf7-5b70148914578\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-1 cont. De junio de 2005 a septiembre de 2008 (80 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/63-C.9-1_Cont.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:49 GMT",
-          "contentLength": 82711,
-          "etag": "\"14317-5b701717396d3\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-1 cont. De diciembre de 2008 a diciembre de 2014 (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.9-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:23:16 GMT",
-          "contentLength": 78973,
-          "etag": "\"1347d-5b701be26cac9\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-2. De junio de 2005 a septiembre de 2008 (74 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/64-C.9-2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:07:56 GMT",
-          "contentLength": 76214,
-          "etag": "\"129b6-5b70187524892\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-2. De diciembre de 2008 a diciembre de 2014 (58 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.9-2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:48:54 GMT",
-          "contentLength": 59645,
-          "etag": "\"e8fd-5b70219d440f7\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-2. cont. Síntesis del proceso de consolidación. Pérdidas y Ganancias. Continuación. De junio de 2005 a septiembre de 2008 (74 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/65-C.9-2_Cont.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:02:47 GMT",
-          "contentLength": 76229,
-          "etag": "\"129c5-5b70174e968d1\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C9-2. cont. De diciembre de 2008 a diciembre de 2014 (57 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.9-2(continuacion).pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:39:54 GMT",
-          "contentLength": 58854,
-          "etag": "\"e5e6-5b701f9a6113a\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C10. De junio de 2005 a septiembre de 2008 (100 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/66-C.10-1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:34 GMT",
-          "contentLength": 102943,
-          "etag": "\"1921f-5b70190b8abbb\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C10. De diciembre de 2008 a marzo de 2013 (75 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.10-1y2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:23 GMT",
-          "contentLength": 77186,
-          "etag": "\"12d82-5b701489164b8\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C10. De junio de 2013 a marzo de 2017 (237 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Copia_de_Anejo_V_C10.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 22 Dec 2020 00:06:16 GMT",
-          "contentLength": 243064,
-          "etag": "\"3b578-5b70257e63ad3\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C11. Relación de accionistas y altos cargos de entidades de crédito y entidades financieras extranjeras participadas o controladas. De diciembre de 2005 a septiembre de 2014 (88 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/68-C.11.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:48:26 GMT",
-          "contentLength": 90790,
-          "etag": "\"162a6-5b701418fb017\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C12. De diciembre de 2005 a diciembre de 2007 (117 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/69-C.12.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:08:02 GMT",
-          "contentLength": 120138,
-          "etag": "\"1d54a-5b70187ab3de4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C12. De diciembre de 2008 a septiembre de 2014 (81 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.12.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:18:31 GMT",
-          "contentLength": 83436,
-          "etag": "\"145ec-5b701ad28e5f9\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C13. Transferencias de activos financieros. De diciembre de 2008 a septiembre de 2014 (67 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.13.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:14:42 GMT",
-          "contentLength": 68908,
-          "etag": "\"10d2c-5b7019f7da378\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C14. Información sobre el valor razonable de los instrumentos financieros. De diciembre de 2008 a diciembre de 2014 (86 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.14.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:33:04 GMT",
-          "contentLength": 88138,
-          "etag": "\"1584a-5b701e135911b\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C15. Activos financieros. Traspasos entre carteras. De diciembre de 2008 a septiembre de 2014 (67 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C.15.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:24 GMT",
-          "contentLength": 69456,
-          "etag": "\"10f50-5b701489ece46\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C16. Jerarquía en el valor razonable. Traspasos de nivel en el ejercicio. De diciembre de 2008 a septiembre de 2014 (63 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C.16.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:20:09 GMT",
-          "contentLength": 64776,
-          "etag": "\"fd08-5b701b30355c1\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C17. Información sobre financiaciones realizadas por las entidades de crédito a la construcción, promoción inmobiliaria y adquisición de viviendas(negocios en España). De diciembre de 2011 a diciembre de 2015 (218 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C17.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:42:50 GMT",
-          "contentLength": 224128,
-          "etag": "\"36b80-5b702041bf306\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C18. Información sobre activos recibidos en pago de deudas por el grupo de entidades de crédito (negocios en España). De diciembre de 2011 a diciembre 2015 (131 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C18.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:43:24 GMT",
-          "contentLength": 134508,
-          "etag": "\"20d6c-5b7020624c39b\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C19. De diciembre de 2011 a junio de 2012 (277 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C19.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:25 GMT",
-          "contentLength": 284569,
-          "etag": "\"45799-5b7019029c9d2\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C19. De septiembre de 2012 a diciembre de 2013 (170 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/solvencia/ficheros/Anejo_V_C19.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:18 GMT",
-          "contentLength": 174623,
-          "etag": "\"2aa1f-5b7018fca6fce\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C19. De marzo de 2014 a septiembre de 2014 (85 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C19.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:29:13 GMT",
-          "contentLength": 87078,
-          "etag": "\"15426-5b701d365b23a\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C20. Activos inmobiliarios adjudicados o recibidos en pago de deudas procedentes de la financiación concedida por las entidades de crédito relacionada con la construcción o promoción inmobiliaria y a los hogares con una clasificación distinta de riesgo normal a 31 de diciembre de 2011 (negocios en España). De diciembre de 2011 a septiembre de 2014 (207 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/es/Anejo_V_C20.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:44:53 GMT",
-          "contentLength": 212030,
-          "etag": "\"33c3e-5b7020b6cd0e1\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C21. De diciembre de 2012 a noviembre de 2013 (203 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C21.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:19 GMT",
-          "contentLength": 208015,
-          "etag": "\"32c8f-5b7018fdaa820\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C21. De diciembre de 2013 a diciembre de 2015 (58 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/Anejo_V_C21.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:26:18 GMT",
-          "contentLength": 59418,
-          "etag": "\"e81a-5b701c900a72e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C22. De diciembre de 2012 a junio de 2013 (230 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_V_C22.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:49 GMT",
-          "contentLength": 235771,
-          "etag": "\"398fb-5b701919766ed\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "C22. De diciembre de 2013 a diciembre de 2015 (69 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_6_2008/ficheros/Anejo_V_C22.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:28:40 GMT",
-          "contentLength": 71679,
-          "etag": "\"117ff-5b701d176a7b4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.1. De junio de 2005 a septiembre de 2008 (129 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/70-IS.1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:02 GMT",
-          "contentLength": 132902,
-          "etag": "\"20726-5b7016e9f5823\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.1. De diciembre de 2008 a marzo de 2016 (234 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_VI_IS.1.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:09:16 GMT",
-          "contentLength": 240279,
-          "etag": "\"3aa97-5b7018c1383a3\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.2. De junio de 2005 a septiembre de 2008 (87 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/71-IS.2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:02:42 GMT",
-          "contentLength": 89583,
-          "etag": "\"15def-5b701749d776a\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.2. De diciembre de 2008 a marzo de 2016 (199 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_VI_IS.2.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:08:51 GMT",
-          "contentLength": 204062,
-          "etag": "\"31d1e-5b7018a97408a\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.3. De junio de 2005 a septiembre de 2008 (85 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/es/72-IS.3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:01:05 GMT",
-          "contentLength": 87065,
-          "etag": "\"15419-5b7016ed715b3\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.3. De diciembre de 2008 a septiembre de 2013 (131 KB)",
-          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_VI_IS3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 23:10:17 GMT",
-          "contentLength": 134349,
-          "etag": "\"20ccd-5b7018fb307a7\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "IS.3. De diciembre de 2013 a marzo de 2016 (51 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_be_4_2004/ficheros/Anejo_VI_IS.3.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 21 Dec 2020 22:50:24 GMT",
-          "contentLength": 52599,
-          "etag": "\"cd77-5b701489e4977\"",
+          "lastModified": "Fri, 06 Feb 2026 12:55:38 GMT",
+          "contentLength": 98636,
+          "etag": "\"1814c-64a274e55f7b8\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular/estados-consolidados-reservados/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/resolucion/notificacion-de-conclusion-de-inviabilidad-del-reconocimiento-contractual-de-las-competencias-de-amortizacion-y-conversion.html/",
       "hasReportingFileUpdates": false
     },
     {
@@ -13120,6 +12124,89 @@
       ],
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-para-calculo-tasa-supervision/normativa.html/",
       "scrapedAt": "2026-10-23T14:47:11.504Z",
+      "hasUpdates": false
+    },
+    {
+      "id": "informaci_n_al_banco_de_espa_a_ampliaci_n_rd_l_23_2026_impresos_y_documentos_relacionados",
+      "name": "Información al Banco de España (Ampliación RD-l 23/2026): impresos y documentos relacionados",
+      "category": "Entidades de crédito",
+      "section": "Entidades de crédito",
+      "files": [
+        {
+          "label": "Información a remitir (115 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_Moratoria_La_Palma_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Mon, 26 Oct 2026 09:53:01 GMT",
+          "contentLength": 118506,
+          "etag": "\"1ceea-65ebb4baf6487\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Correlaciones y cuadres (137 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_RDL_23_2026_Cuadres.pdf",
+          "fileType": "pdf",
+          "lastModified": "Mon, 26 Oct 2026 09:53:01 GMT",
+          "contentLength": 140663,
+          "etag": "\"22577-65ebb4bae62b3\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Plantillas (21 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP9_Moratoria_La_Palma_Plantilla.xlsx",
+          "fileType": "excel",
+          "lastModified": "Mon, 26 Oct 2026 09:53:02 GMT",
+          "contentLength": 21972,
+          "etag": "\"55d4-65ebb4bb06d9c\"",
+          "isUpdatedSinceLastCheck": false
+        }
+      ],
+      "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-al-banco-de-espana-ampliacion-rd-l-232026-impresos-y-documentos-relacionados-1801c1e337771a1.html/",
+      "scrapedAt": "2026-12-01T11:42:44.274Z",
+      "hasUpdates": false
+    },
+    {
+      "id": "mp8_rdl_20_2021",
+      "name": "Información al Banco de España (Ampliación RD-l 13/2025): impresos y documentos relacionados",
+      "category": "Entidades de crédito",
+      "files": [
+        {
+          "label": "Información a remitir (123 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_Moratoria_La_Palma_Informacion_a_remitir.xlsx",
+          "fileType": "excel"
+        },
+        {
+          "label": "Correlaciones y cuadres (113 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_RDL_13_2025_Cuadres.pdf",
+          "fileType": "pdf"
+        },
+        {
+          "label": "Plantillas (19 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_be/MP8_Moratoria_La_Palma_Plantilla.xlsx",
+          "fileType": "excel"
+        }
+      ],
+      "sourceUrl": "https://www.bde.es/wbe/es/informacion-al-banco-de-espana-ampliacion-rd-l-12025-impresos-y-documentos-relacionados-db9e46799b64591.html",
+      "scrapedAt": "",
+      "hasUpdates": false
+    },
+    {
+      "id": "es-be-cbp_1",
+      "name": "Información del Código de Buenas Prácticas (estados CBP)",
+      "category": "Entidades de crédito",
+      "files": [
+        {
+          "label": "Información a remitir (347 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/CBP1_RDL_6_2012_Informacion_a_remitir.xlsx",
+          "fileType": "excel"
+        },
+        {
+          "label": "Correlaciones y cuadres (227 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/CBP1_RDL_6_2012_Cuadres.pdf",
+          "fileType": "pdf"
+        }
+      ],
+      "sourceUrl": "https://www.bde.es/wbe/es/informacion-del-codigo-de-buenas-practicas-del-rd-l-6-2012-para-la-reestructuracion-viable-de-las-de-15dda322ca97781.html",
+      "scrapedAt": "",
       "hasUpdates": false
     }
   ],

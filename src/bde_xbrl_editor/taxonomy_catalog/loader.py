@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from dataclasses import replace
+from functools import cache
 from pathlib import Path
 
 from bde_xbrl_editor.taxonomy_catalog.models import (
@@ -123,6 +126,50 @@ def _parse_reporting_module(raw: dict) -> ReportingModule:
     )
 
 
+@cache
+def _reporting_module_overrides() -> dict[str, str | None]:
+    from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
+    path = bundled_catalog_path().with_name("reportingModuleOverrides.json")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@cache
+def _bundled_reporting_modules() -> dict[str, ReportingModule]:
+    from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
+    raw = json.loads(bundled_catalog_path().read_text(encoding="utf-8"))
+    return {
+        module.source_url.rstrip("/"): module
+        for module in map(_parse_reporting_module, raw.get("reportingModules", []))
+    }
+
+
+def _apply_reporting_module_override(
+    taxonomy: Taxonomy, modules_by_url: dict[str, ReportingModule]
+) -> Taxonomy:
+    overrides = _reporting_module_overrides()
+    for code in re.findall(r"\(([a-z0-9_.-]+)\)", taxonomy.name.lower()):
+        if code not in overrides:
+            continue
+        url = overrides[code]
+        if url and (taxonomy.reporting_module_url or "").rstrip("/") == url:
+            return taxonomy
+
+        # Older catalogs can lack an official module that the current scraper visits.
+        module = None
+        if url:
+            module = modules_by_url.get(url) or _bundled_reporting_modules().get(url)
+        files = module.files if module else ()
+        return replace(
+            taxonomy,
+            reporting_files=files,
+            reporting_module_url=module.source_url if module and files else None,
+            has_reporting_file_updates=any(file.is_updated_since_last_check for file in files),
+        )
+    return taxonomy
+
+
 def parse_catalog_document(raw: dict) -> TaxonomyCatalogData:
     meta_raw = raw.get("metadata") or {}
     metadata = CatalogMetadata(
@@ -133,10 +180,19 @@ def parse_catalog_document(raw: dict) -> TaxonomyCatalogData:
         entry_points_with_updates=meta_raw.get("entryPointsWithUpdates"),
         files_with_updates=meta_raw.get("filesWithUpdates"),
     )
-    taxonomies = tuple(_parse_taxonomy(t) for t in raw.get("taxonomies", []))
     reporting_modules = tuple(
         _parse_reporting_module(m) for m in raw.get("reportingModules", [])
     )
+    modules_by_url = {module.source_url.rstrip("/"): module for module in reporting_modules}
+    original_taxonomies = tuple(_parse_taxonomy(t) for t in raw.get("taxonomies", []))
+    taxonomies = tuple(
+        _apply_reporting_module_override(taxonomy, modules_by_url)
+        for taxonomy in original_taxonomies
+    )
+    if metadata.taxonomies_with_updates is not None and taxonomies != original_taxonomies:
+        metadata = replace(
+            metadata, taxonomies_with_updates=sum(taxonomy.has_updates for taxonomy in taxonomies)
+        )
     general_documents = tuple(
         _parse_module_file(d) for d in raw.get("generalDocuments", [])
     )

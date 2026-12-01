@@ -1,4 +1,5 @@
 import { Page } from 'playwright';
+import { reportingModuleOverrides } from './attachReportingFiles';
 import {
   enrichFilesWithMetadata,
   FileMetadataHistory,
@@ -176,7 +177,10 @@ export async function scrapeModuleDetail(
   category: string
 ): Promise<ReportingModule | null> {
   try {
-    await page.goto(moduleUrl.endsWith('/') ? moduleUrl : `${moduleUrl}/`, {
+    const navigationUrl = moduleUrl.endsWith('.html') || moduleUrl.endsWith('/')
+      ? moduleUrl
+      : `${moduleUrl}/`;
+    await page.goto(navigationUrl, {
       waitUntil: PAGE_GOTO_WAIT_UNTIL,
       timeout: PAGE_GOTO_TIMEOUT_MS,
     });
@@ -277,6 +281,13 @@ export async function scrapeReportingModules(
   for (const { category, url } of ENTITY_INDEX_PAGES) {
     console.log(`\nDiscovering reporting modules from ${category}...`);
     const discovered = await discoverModulePageUrls(page, url);
+    const discoveredUrls = new Set(discovered.map((link) => normalizeUrl(link.url, url)));
+    // Some official modules are linked from the index but live outside its URL subtree.
+    for (const moduleUrl of new Set(reportingModuleOverrides.values())) {
+      if (moduleUrl && !discoveredUrls.has(moduleUrl)) {
+        discovered.push({ url: moduleUrl, text: moduleUrl });
+      }
+    }
     modulesTotalEstimate += discovered.length;
     console.log(`Found ${discovered.length} module pages for ${category}`);
     scrapeProgress.setPhaseProgress(0.4, `${discovered.length} module pages found`);

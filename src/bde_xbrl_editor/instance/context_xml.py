@@ -50,7 +50,8 @@ def effective_context_containers(
         if name not in ("segment", "scenario"):
             raise ValueError(f"Invalid dimension container: {name}")
         if name not in containers:
-            containers[name] = etree.Element(f"{{{XBRLI_NS}}}{name}")
+            prefix = (ns_to_prefix or {}).get(XBRLI_NS, "xbrli")
+            containers[name] = etree.Element(f"{{{XBRLI_NS}}}{name}", nsmap={prefix: XBRLI_NS})
         container = containers[name]
         is_typed = dim in ctx.typed_dimensions
         prefixes = {uri: prefix for prefix, uri in container.nsmap.items() if prefix}
