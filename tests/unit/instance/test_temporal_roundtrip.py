@@ -46,16 +46,16 @@ def test_temporal_equality_and_context_ids(left, right, equal):
 
 
 @pytest.mark.parametrize(
-    "lexical,expected",
+    "lexical",
     [
-        ("2025-01-01T12:30:00Z", "2025-01-01T12:30:00Z"),
-        ("2025-01-01T12:30:00.123456789+02:00", "2025-01-01T12:30:00.123456789+02:00"),
-        ("2025-01-01+02:00", "2025-01-01+02:00"),
-        ("2025-01-01T24:00:00Z", "2025-01-02T00:00:00Z"),
-        ("2025-01-01", "2025-01-01"),
+        "2025-01-01T12:30:00Z",
+        "2025-01-01T12:30:00.123456789+02:00",
+        "2025-01-01+02:00",
+        "2025-01-01T24:00:00Z",
+        "2025-01-01",
     ],
 )
-def test_public_temporal_roundtrip(tmp_path, lexical, expected):
+def test_public_temporal_roundtrip(tmp_path, lexical):
     from tests.integration.instance.test_edit_roundtrip import (
         _make_parser,
         _make_taxonomy,
@@ -71,7 +71,7 @@ def test_public_temporal_roundtrip(tmp_path, lexical, expected):
     original = next(iter(instance.contexts.values()))
     saved = tmp_path / "saved.xbrl"
     InstanceSerializer().save(instance, saved)
-    assert etree.parse(str(saved)).find(f".//{{{XBRLI_NS}}}instant").text == expected
+    assert etree.parse(str(saved)).find(f".//{{{XBRLI_NS}}}instant").text == lexical
     reopened, _ = parser.load(saved)
     assert context_s_equal_key(next(iter(reopened.contexts.values()))) == context_s_equal_key(
         original

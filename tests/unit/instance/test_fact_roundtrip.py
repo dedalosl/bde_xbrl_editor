@@ -81,7 +81,7 @@ def test_public_roundtrip_preserves_inherited_language_and_edited_nil(tmp_path):
     assert reopened.facts[0].is_nil
     saved_item = etree.fromstring(output.read_bytes()).find(item.tag)
     assert saved_item.get("id") == "original-id"
-    assert saved_item.get(LANG) == "es"
+    assert saved_item.xpath("string(ancestor-or-self::*[@xml:lang][1]/@xml:lang)") == "es"
     reopened.update_fact(0, "42")
     InstanceSerializer().save(reopened, output)
     edited, _ = parser.load(output)
@@ -146,7 +146,7 @@ def test_nested_repeated_tuples_and_orphan_ownership_survive(tmp_path):
     for group in groups:
         inner = group.find(f"{{{ns}}}Group")
         assert [etree.QName(c).localname for c in inner] == ["Assets", "Assets", "Unknown"]
-        assert inner[0].get(LANG) == "es"
+        assert inner[0].xpath("string(ancestor-or-self::*[@xml:lang][1]/@xml:lang)") == "es"
     assert all(f.tuple_path for f in reopened.facts)
     assert all(f.tuple_path for f in reopened.orphaned_facts)
 

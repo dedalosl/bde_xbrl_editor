@@ -6,6 +6,7 @@ from bde_xbrl_editor.taxonomy.models import Concept, QName
 
 _XBRLI = "http://www.xbrl.org/2003/instance"
 _XSD = "http://www.w3.org/2001/XMLSchema"
+_PERCENT_ITEM_TYPE = QName("http://www.xbrl.org/dtr/type/numeric", "percentItemType")
 _INTEGER_NAMES = (
     "integer",
     "nonPositiveInteger",
@@ -52,6 +53,7 @@ for _name in (
 for _name in ("shares", "pure"):
     _CATEGORIES[QName(_XBRLI, _name)] = "decimal"
     _CATEGORIES[QName(_XBRLI, _name + "ItemType")] = "decimal"
+_CATEGORIES[_PERCENT_ITEM_TYPE] = "decimal"
 _CATEGORIES[QName(_XBRLI, "monetary")] = "monetary"
 _CATEGORIES[QName(_XBRLI, "monetaryItemType")] = "monetary"
 # Fractions have child elements and distinct accuracy rules, not scalar decimal text.
@@ -96,6 +98,6 @@ def concept_is_shares(concept: Concept | None) -> bool:
 
 def concept_is_pure(concept: Concept | None) -> bool:
     return concept is not None and any(
-        qname in (QName(_XBRLI, "pureItemType"), QName(_XBRLI, "pure"))
+        qname in (QName(_XBRLI, "pureItemType"), QName(_XBRLI, "pure"), _PERCENT_ITEM_TYPE)
         for qname in concept_type_chain(concept)
     )

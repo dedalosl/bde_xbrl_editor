@@ -42,6 +42,13 @@ if TYPE_CHECKING:
 
 _FACT_ENUM_LANG_PREF = ["es", "en"]
 _AGRUPACION_DIM = QName(namespace=BDE_DIM_NS, local_name="Agrupacion")
+_NEW_FACT_DECIMALS = {
+    "monetary": "-3",
+    "decimal": "4",
+    "integer": "0",
+    "float": "4",
+    "double": "4",
+}
 
 
 def _ensure_numeric_unit(
@@ -645,16 +652,25 @@ class CellEditDelegate(QStyledItemDelegate):
                     instance, coordinate, on_changed=self._editor.changes_made.emit
                 )
                 category = _get_type_category(self._taxonomy, coordinate.concept)
+                decimals = _NEW_FACT_DECIMALS.get(category)
                 unit_ref = None
-                if category in ("monetary", "decimal", "integer", "float", "double"):
+                if decimals is not None:
                     unit_ref = _ensure_numeric_unit(
                         instance, self._taxonomy, coordinate.concept, category
+                    )
+                    declaration = self._taxonomy.concepts[coordinate.concept]
+                    # Preserve accuracy declared by the schema and avoid mixing the two attributes.
+                    decimals = (
+                        None
+                        if declaration.default_precision is not None
+                        else declaration.default_decimals or decimals
                     )
                 self._editor.add_fact(
                     concept=coordinate.concept,
                     context_ref=context_ref,
                     value=normalised,
                     unit_ref=unit_ref,
+                    decimals=decimals,
                 )
         except DuplicateFactError:
             # Race condition — re-read index and try update
