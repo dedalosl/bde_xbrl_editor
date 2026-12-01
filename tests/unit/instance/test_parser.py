@@ -198,21 +198,21 @@ def test_parse_error_missing_schema_ref(tmp_path: Path) -> None:
         parser.load(xml)
 
 
-def test_parser_uses_shared_xml_file_helper(monkeypatch, tmp_path: Path) -> None:
+def test_parser_uses_shared_xml_bytes_helper(monkeypatch, tmp_path: Path) -> None:
     p = _write_xbrl(tmp_path, "")
     parser, _ = _make_parser()
-    parsed_paths: list[Path] = []
-    original_parse_xml_file = parser_module.parse_xml_file
+    parsed_documents: list[tuple[bytes, str]] = []
+    original_parse_xml_bytes = parser_module.parse_xml_bytes
 
-    def recording_parse_xml_file(path: Path):
-        parsed_paths.append(path)
-        return original_parse_xml_file(path)
+    def recording_parse_xml_bytes(raw: bytes, *, base_url: str):
+        parsed_documents.append((raw, base_url))
+        return original_parse_xml_bytes(raw, base_url=base_url)
 
-    monkeypatch.setattr(parser_module, "parse_xml_file", recording_parse_xml_file)
+    monkeypatch.setattr(parser_module, "parse_xml_bytes", recording_parse_xml_bytes)
 
     parser.load(p)
 
-    assert parsed_paths == [p]
+    assert parsed_documents == [(p.read_bytes(), str(p.resolve()))]
 
 
 def test_footnote_accepts_inherited_xml_lang(tmp_path: Path) -> None:
@@ -281,6 +281,41 @@ def test_tuple_fact_rejects_xbrl_defined_attribute(tmp_path: Path) -> None:
 
     with pytest.raises(InstanceParseError, match="xbrl:schema-validation-error"):
         parser.load(xbrl)
+
+
+def test_parser_preserves_source_xml_for_tuple_and_nested_item(tmp_path: Path) -> None:
+    tuple_qname = QName(namespace=_TEST_NS, local_name="Tuple")
+    taxonomy = _make_taxonomy(
+        {
+            **_make_taxonomy().concepts,
+            tuple_qname: Concept(
+                qname=tuple_qname,
+                data_type=QName(namespace=_XBRLI_NS, local_name="anyType"),
+                period_type="duration",
+                substitution_group=QName(namespace=_XBRLI_NS, local_name="tuple"),
+            ),
+        }
+    )
+    parser, _ = _make_parser(taxonomy)
+    xbrl = _write_xbrl(
+        tmp_path,
+        """
+  <xbrli:context id="ctx">
+    <xbrli:entity>
+      <xbrli:identifier scheme="http://example.com/entity">E1</xbrli:identifier>
+    </xbrli:entity>
+    <xbrli:period><xbrli:instant>2024-12-31</xbrli:instant></xbrli:period>
+  </xbrli:context>
+  <test:Tuple id="tuple-source">
+    <test:Assets id="nested-source" contextRef="ctx">100</test:Assets>
+  </test:Tuple>
+        """,
+    )
+
+    instance, _ = parser.load(xbrl)
+
+    assert b'id="tuple-source"' in (instance.tuple_facts[0].source_element_xml or b"")
+    assert b'id="nested-source"' in (instance.facts[0].source_element_xml or b"")
 
 
 # ---------------------------------------------------------------------------
