@@ -1,5 +1,6 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import tomllib
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
@@ -59,6 +60,32 @@ if os.name == "nt":
 
 pyz = PYZ(a.pure)
 
+version_info = None
+if os.name == "nt":
+    from PyInstaller.utils.win32.versioninfo import (
+        FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct,
+        VSVersionInfo,
+    )
+
+    version = tomllib.loads((project_root / "pyproject.toml").read_text(encoding="utf-8"))[
+        "project"
+    ]["version"]
+    numeric_version = tuple(map(int, version.split("."))) + (0,)
+    version_info = VSVersionInfo(
+        ffi=FixedFileInfo(filevers=numeric_version, prodvers=numeric_version),
+        kids=[
+            StringFileInfo([
+                StringTable("040904B0", [
+                    StringStruct("FileDescription", "BDE XBRL Editor"),
+                    StringStruct("FileVersion", version),
+                    StringStruct("ProductName", "BDE XBRL Editor"),
+                    StringStruct("ProductVersion", version),
+                ]),
+            ]),
+            VarFileInfo([VarStruct("Translation", [1033, 1200])]),
+        ],
+    )
+
 exe = EXE(
     pyz,
     a.scripts,
@@ -75,6 +102,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version=version_info,
 )
 coll = COLLECT(
     exe,

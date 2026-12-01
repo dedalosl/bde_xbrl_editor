@@ -69,6 +69,25 @@ def test_load_catalog_from_file(tmp_path: Path) -> None:
     assert data.metadata.last_run == "2026-01-02T00:00:00.000Z"
 
 
+def test_repairs_bsi_documents_in_older_catalog() -> None:
+    raw = {
+        "taxonomies": [
+            {
+                "name": "Información para el BCE (es-be-bsi-mar-2026)",
+                "reportingModuleUrl": "https://www.bde.es/old-finrep",
+                "reportingFiles": [{"label": "FINREP", "url": "https://www.bde.es/finrep.pdf"}],
+            }
+        ]
+    }
+    taxonomy, = parse_catalog_document(raw).taxonomies
+    assert taxonomy.reporting_module_url.endswith("/informacion-balance-ifm/impresos-y-documentos/")
+    assert [file.url.rsplit("/", 1)[-1] for file in taxonomy.reporting_files] == [
+        "UEM_Informacion_a_remitir.xlsx",
+        "UEM_Cuadres.pdf",
+        "UEM_Plantillas.xlsx",
+    ]
+
+
 def test_load_catalog_missing_file(tmp_path: Path) -> None:
     from bde_xbrl_editor.taxonomy_catalog.loader import TaxonomyCatalogError
 
