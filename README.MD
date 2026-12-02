@@ -6,7 +6,7 @@ El proyecto nace como Trabajo de Fin de Master y tiene como objetivo construir u
 
 ## Estado del proyecto
 
-Version actual: `0.1.1`.
+Versión actual: `0.1.3`.
 
 El repositorio contiene:
 
@@ -235,6 +235,36 @@ actualizacion instala las dependencias del scraper en el perfil del usuario y
 descarga Chromium si no esta disponible. En Windows, el navegador se guarda en
 `%USERPROFILE%\\.bde_xbrl_editor\\playwright-browsers`, una ruta persistente que
 no depende de la caché temporal de Windows.
+
+### Inicializar la caché desde los ficheros incluidos
+
+El directorio raíz del repositorio incluye la caché inicial dividida en cuatro
+partes: `bde-xbrl-cache.tar.zst.part-aa` a `bde-xbrl-cache.tar.zst.part-ad`.
+Combínalas en ese orden y extrae el archivo en la carpeta raíz del proyecto o
+de la instalación. El TAR ya contiene la ruta `cache/`, por lo que se creará
+esa carpeta automáticamente. La carpeta de destino debe existir antes de
+extraer.
+
+En Windows, abre `cmd.exe` en el directorio raíz que contiene las cuatro partes
+y ejecuta:
+
+```cmd
+copy /b bde-xbrl-cache.tar.zst.part-aa+bde-xbrl-cache.tar.zst.part-ab+bde-xbrl-cache.tar.zst.part-ac+bde-xbrl-cache.tar.zst.part-ad bde-xbrl-cache.tar.zst
+tar -xf bde-xbrl-cache.tar.zst -C "C:\ruta\a\la\instalacion"
+```
+
+En macOS, abre Terminal en el directorio raíz del repositorio. Si no tienes el
+comando `zstd`, instálalo con `brew install zstd`. Después ejecuta:
+
+```bash
+cat bde-xbrl-cache.tar.zst.part-aa bde-xbrl-cache.tar.zst.part-ab bde-xbrl-cache.tar.zst.part-ac bde-xbrl-cache.tar.zst.part-ad > bde-xbrl-cache.tar.zst
+zstd -dc bde-xbrl-cache.tar.zst | tar -xf - -C "/ruta/a/la/instalacion"
+```
+
+Sustituye la ruta de destino por la carpeta que debe contener `cache/` (por
+ejemplo, la raíz del proyecto o la carpeta donde está instalado el programa).
+La extracción puede combinarse con una caché existente y sobrescribir los
+archivos que tengan el mismo nombre.
 
 Por defecto no copia el directorio local `cache/`, porque puede ser muy grande. Si se necesita un paquete tambien offline para taxonomias ya cacheadas, usar:
 
