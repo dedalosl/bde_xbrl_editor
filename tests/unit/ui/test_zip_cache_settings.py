@@ -179,3 +179,39 @@ def test_invalid_cache_folder_does_not_save_other_choices(qtbot, tmp_path, monke
     dialog._on_accept()
     assert warnings == ["The path points to a file, not a folder."]
     assert not settings_ui._SETTINGS_FILE.exists()
+
+
+def test_settings_layout_fits_screen_and_wraps_long_paths(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QDialogButtonBox, QLabel, QScrollArea
+
+    monkeypatch.setattr(settings_ui, "_SETTINGS_FILE", tmp_path / "settings.json")
+    path = tmp_path.joinpath(*(["a-long-directory-name-for-regulatory-taxonomies"] * 9))
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(path))
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(path / "parsed"))
+    dialog = settings_ui.LoaderSettingsDialog(LoaderSettings())
+    qtbot.addWidget(dialog)
+
+    dialog._set_initial_size(QSize(1440, 1100))
+    assert dialog.size() == QSize(1000, 940)
+    dialog.show()
+    QApplication.processEvents()
+    field = dialog._cache_path_edits["zip_cache_dir"]
+    roomy_width = field.width()
+    assert roomy_width >= 430
+
+    dialog._set_initial_size(QSize(640, 480))
+    QApplication.processEvents()
+    assert dialog.width() <= 608
+    assert dialog.height() <= 416
+    scroll = dialog.findChild(QScrollArea, "settingsScroll")
+    assert scroll.verticalScrollBar().maximum() > 0
+    assert scroll.horizontalScrollBar().maximum() == 0
+    assert dialog.findChild(QDialogButtonBox).isVisible()
+
+    for name in ("zip_cache_dir", "parsed_cache_dir"):
+        label = dialog.findChild(QLabel, f"{name}ActivePath")
+        assert label.wordWrap()
+        assert label.heightForWidth(label.width()) > label.fontMetrics().height()
+        assert label.height() >= label.heightForWidth(label.width())
+        assert str(path) in label.text()
