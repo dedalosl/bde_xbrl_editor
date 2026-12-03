@@ -1,0 +1,134 @@
+name: macOS Lite 0.1.8 package
+
+on:
+  push:
+    branches:
+      - codex/release-macos-lite-0.1.8
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-lite-0.1.8
+  cancel-in-progress: false
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      BDE_MAC_ARCH: ${{ matrix.arch }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[build,dev]"
+      - name: Verify architecture and release version
+        run: |
+          test "$(uname -m)" = "$BDE_MAC_ARCH"
+          python -c 'from bde_xbrl_editor import __version__; assert __version__ == "0.1.8"'
+      - name: Test catalog, cache and Settings
+        run: >-
+          python -m pytest -q
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/taxonomy/test_persistent_cache.py
+          tests/unit/ui/test_zip_cache_settings.py
+      - name: Build native macOS app
+        run: python -m PyInstaller --clean --noconfirm "installer/pyinstaller/BDE XBRL Editor macOS Lite.spec"
+      - name: Verify packaged ZIP and launch from a fresh extraction
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          filename="BDE-XBRL-Editor-macOS-${BDE_MAC_ARCH}-Lite-v0.1.8.zip"
+          ditto -c -k --sequesterRsrc --keepParent "dist/BDE XBRL Editor.app" "release/$filename"
+          python -m zipfile -t "release/$filename"
+          testdir="$(mktemp -d)"
+          mkdir "$testdir/home"
+          ditto -x -k "release/$filename" "$testdir"
+          app="$testdir/BDE XBRL Editor.app"
+          exe="$app/Contents/MacOS/BDE XBRL Editor"
+          test "$(lipo -archs "$exe")" = "$BDE_MAC_ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.8
+          codesign --verify --deep --strict "$app"
+          test -n "$(find "$app" -name '_sqlite3*.so' -print -quit)"
+          test -n "$(find "$app" -name 'taxonomies.json' -print -quit)"
+          test -z "$(find "$app" \( -name 'es-bde.zip' -o -name 'es-bde-aux.zip' -o -name 'eu-eurofiling.zip' -o -name 'taxonomies-v*.sqlite3' -o -name 'taxonomy-zips' \) -print -quit)"
+          HOME="$testdir/home" "$exe" > "$testdir/startup.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 12
+          if ! kill -0 "$pid" || grep -E 'Traceback|Failed to execute|Fatal Python error' "$testdir/startup.log"; then
+            cat "$testdir/startup.log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: macos-*
+          merge-multiple: true
+          path: release
+      - name: Publish verified macOS preview without replacing Windows Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=v0.1.8-macos-lite
+          cd release
+          files=(BDE-XBRL-Editor-macOS-arm64-Lite-v0.1.8.zip BDE-XBRL-Editor-macOS-x86_64-Lite-v0.1.8.zip)
+          for asset in "${files[@]}"; do test -s "$asset"; done
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite it."
+            exit 1
+          fi
+          code="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --include 2>&1 || true)"
+          grep -Eq '^HTTP/[0-9.]+ 404' <<< "$code"
+          cat > notes.md <<'NOTES'
+          Primera versión para macOS, con la misma versión de aplicación que Windows Lite: 0.1.8.
+
+          - **Apple Silicon (M1 o posterior):** ZIP `arm64`.
+          - **Intel:** ZIP `x86_64`.
+          - Probada en macOS 15 en ambas arquitecturas. Es una versión preliminar con firma ad hoc, sin firma Developer ID ni notarización de Apple. Gatekeeper puede impedir su apertura tras descargarla.
+          - Incluye el catálogo, pero no los ZIP/7z oficiales ni las cachés. La caché persistente es opcional: **Settings → Taxonomy cache → Persistent cache folder**; reinicia el editor después de cambiarla.
+
+          Descomprime el ZIP correspondiente y mueve **BDE XBRL Editor.app** a Aplicaciones. Comprueba el ZIP con **SHA256SUMS.txt**.
+          NOTES
+          gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "BDE XBRL Editor 0.1.8 (macOS Lite, versión preliminar)" \
+            --notes-file notes.md "${files[@]}" SHA256SUMS.txt
+          release_id="$(gh api "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name=="v0.1.8-macos-lite" and .draft) | .id')"
+          test -n "$release_id"
+          for asset in "${files[@]}" SHA256SUMS.txt; do
+            expected="sha256:$(sha256sum "$asset" | cut -d ' ' -f1)"
+            actual="$(gh api "repos/$GH_REPO/releases/$release_id/assets" | jq -r --arg name "$asset" '.[] | select(.name==$name and .state=="uploaded") | .digest')"
+            test "$actual" = "$expected"
+          done
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json isDraft,isPrerelease,tagName,url,assets
