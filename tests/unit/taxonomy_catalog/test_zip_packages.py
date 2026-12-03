@@ -12,7 +12,11 @@ from bde_xbrl_editor.taxonomy.discovery import discover_dts
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.zip_cache import is_staged, managed_zip_dir, resolve_mapped_url
 from bde_xbrl_editor.taxonomy_catalog.models import CatalogMetadata, ModuleFile, TaxonomyCatalogData
-from bde_xbrl_editor.taxonomy_catalog.package_sync import package_name, sync_changed_packages
+from bde_xbrl_editor.taxonomy_catalog.package_sync import (
+    package_name,
+    sync_changed_packages,
+    sync_missing_packages,
+)
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
 
 NS = "http://www.w3.org/2001/XMLSchema"
@@ -46,6 +50,60 @@ class _Response(io.BytesIO):
     @property
     def headers(self) -> dict[str, str]:
         return {"Content-Length": str(len(self.getbuffer()))}
+
+
+def test_bootstrap_installs_only_missing_official_archives(tmp_path: Path, monkeypatch) -> None:
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "keep.txt").write_text("folder cache")
+    monkeypatch.setenv("BDE_XBRL_CACHE_DIR", str(cache))
+    monkeypatch.delenv("BDE_XBRL_ZIP_CACHE_DIR", raising=False)
+    directory = tmp_path / "taxonomy-zips"
+    directory.mkdir()
+    (directory / "es-bde.zip").write_bytes(b"already installed")
+    (directory / "www.eurofiling.info.zip").write_bytes(b"manual archive")
+    aux = _seven_zip({"eu/fr/tax.xsd": "<aux/>"})
+    euro = _archive({"xbrl/tax.xsd": "<euro/>"})
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.side_effect = [_Response(aux), _Response(euro)]
+        result = sync_missing_packages()
+        assert result.installed == ("es-bde-aux.zip", "eu-eurofiling.zip")
+        assert not result.failed
+        assert [c.args[0].full_url for c in opener.return_value.open.call_args_list] == [
+            "https://www.bde.es/es/fr/documentacion/taxonomias/es-bde-aux/es-bde-aux.zip",
+            "https://www.bde.es/es/fr/documentacion/taxonomias/eu-eurofiling/eu-eurofiling.zip",
+        ]
+        assert not sync_missing_packages().installed
+        assert opener.return_value.open.call_count == 2
+
+    assert (directory / "es-bde.zip").read_bytes() == b"already installed"
+    assert (directory / "es-bde-aux.zip").read_bytes() == aux
+    assert (directory / "eu-eurofiling.zip").read_bytes() == euro
+    assert (directory / "www.eurofiling.info.zip").read_bytes() == b"manual archive"
+    assert (cache / "keep.txt").read_text() == "folder cache"
+
+
+def test_bootstrap_leaves_failed_archive_uninstalled_and_retries(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    fixtures = [
+        _archive({"www.bde.es/es/tax.xsd": "<bde/>"}),
+        _archive({"eu/fr/tax.xsd": "<aux/>"}),
+        _archive({"xbrl/tax.xsd": "<euro/>"}),
+    ]
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.side_effect = [
+            _Response(fixtures[0]), _Response(b"not an archive"), _Response(fixtures[2]),
+            _Response(fixtures[1]),
+        ]
+        result = sync_missing_packages()
+        assert result.installed == ("es-bde.zip", "eu-eurofiling.zip")
+        assert len(result.failed) == 1 and result.failed[0].startswith("es-bde-aux.zip:")
+        assert not (tmp_path / "es-bde-aux.zip").exists()
+        assert not list(tmp_path.glob("*.part"))
+        assert sync_missing_packages(should_cancel=lambda: True).installed == ()
+        assert sync_missing_packages().installed == ("es-bde-aux.zip",)
+        assert not sync_missing_packages().failed
+        assert opener.return_value.open.call_count == 4
 
 
 def test_sync_retry_and_keep_previous_archive(tmp_path: Path, monkeypatch) -> None:

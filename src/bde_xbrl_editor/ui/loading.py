@@ -7,7 +7,7 @@ import queue
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from bde_xbrl_editor.taxonomy import (
     LoaderSettings,
@@ -15,6 +15,22 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoader,
     TaxonomyLoadError,
 )
+from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_missing_packages
+
+
+class MissingTaxonomyPackagesThread(QThread):
+    """Install the official archives without blocking the editor."""
+
+    def __init__(self, *, parent: QObject) -> None:
+        super().__init__(parent)
+        self.cancelled = threading.Event()
+        self.result = PackageSyncResult()
+
+    def run(self) -> None:
+        try:
+            self.result = sync_missing_packages(should_cancel=self.cancelled.is_set)
+        except Exception as exc:  # noqa: BLE001
+            self.result = PackageSyncResult(failed=(str(exc),))
 
 
 def _instance_load_process_entry(

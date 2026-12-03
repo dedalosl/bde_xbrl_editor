@@ -4,10 +4,11 @@ from __future__ import annotations
 import contextlib
 import json
 import ssl
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from threading import Lock
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
@@ -34,6 +35,11 @@ from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile, TaxonomyCatalogD
 
 _MAX_PACKAGE = 10 * 1024**3
 _CHUNK = 1024**2
+_SYNC_LOCK = Lock()
+_OFFICIAL_URLS = {
+    name: f"https://www.bde.es/es/fr/documentacion/taxonomias/{name[:-4]}/{name}"
+    for name in PACKAGE_HOSTS
+}
 
 
 @dataclass(frozen=True)
@@ -150,6 +156,49 @@ def _validate_zip(path: Path, package: str, should_cancel: Callable[[], bool]) -
                         raise InterruptedError("Descarga cancelada.")
 
 
+def missing_managed_packages(root: Path | None = None) -> tuple[str, ...]:
+    directory = root if root is not None else managed_zip_dir()
+    return tuple(name for name in _OFFICIAL_URLS if not (directory / name).is_file())
+
+
+@contextlib.contextmanager
+def _serialized_sync(should_cancel: Callable[[], bool]) -> Iterator[bool]:
+    # The catalog refresh and first-time install can run in separate workers.
+    while not should_cancel():
+        if _SYNC_LOCK.acquire(timeout=0.1):
+            try:
+                yield not should_cancel()
+            finally:
+                _SYNC_LOCK.release()
+            return
+    yield False
+
+
+def sync_missing_packages(
+    *,
+    root: Path | None = None,
+    should_cancel: Callable[[], bool] = lambda: False,
+) -> PackageSyncResult:
+    """Install only missing files in the active archive folder, without a catalog check."""
+    directory = root if root is not None else managed_zip_dir()
+    installed, failed = [], []
+    with _serialized_sync(should_cancel) as active:
+        if not active:
+            return PackageSyncResult()
+        for name in missing_managed_packages(directory):
+            if should_cancel():
+                break
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                _download(_OFFICIAL_URLS[name], directory / name, should_cancel)
+                installed.append(name)
+            except InterruptedError:
+                break
+            except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+                failed.append(f"{name}: {exc}")
+    return PackageSyncResult(tuple(installed), tuple(failed))
+
+
 def sync_changed_packages(
     previous: TaxonomyCatalogData | None,
     current: TaxonomyCatalogData,
@@ -159,32 +208,35 @@ def sync_changed_packages(
 ) -> PackageSyncResult:
     directory = root if root is not None else managed_zip_dir()
     old, installed, failed = _packages(previous), [], []
-    for name, item in _packages(current).items():
-        if should_cancel():
-            break
-        pending = directory / (name + ".pending")
-        prior = old.get(name)
-        changed = previous is not None and (prior is None or (
-            _revision(prior) != _revision(item) and any((item.etag, item.last_modified, item.content_length))
-        ))
-        if not changed and not pending.is_file():
-            continue
-        signature = json.dumps(_revision(item), ensure_ascii=False)
-        stamp = directory / (name + ".revision")
-        target = directory / name
-        try:
-            if target.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == signature:
-                pending.unlink(missing_ok=True)
+    with _serialized_sync(should_cancel) as active:
+        if not active:
+            return PackageSyncResult()
+        for name, item in _packages(current).items():
+            if should_cancel():
+                break
+            pending = directory / (name + ".pending")
+            prior = old.get(name)
+            changed = previous is not None and (prior is None or (
+                _revision(prior) != _revision(item) and any((item.etag, item.last_modified, item.content_length))
+            ))
+            if not changed and not pending.is_file():
                 continue
-            directory.mkdir(parents=True, exist_ok=True)
-            pending.touch()
-            _download(item.url, target, should_cancel)
-            installed.append(name)
-            with contextlib.suppress(OSError):
-                stamp.write_text(signature, encoding="utf-8")
-                pending.unlink(missing_ok=True)
-        except InterruptedError:
-            break
-        except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
-            failed.append(f"{name}: {exc}")
+            signature = json.dumps(_revision(item), ensure_ascii=False)
+            stamp = directory / (name + ".revision")
+            target = directory / name
+            try:
+                if target.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == signature:
+                    pending.unlink(missing_ok=True)
+                    continue
+                directory.mkdir(parents=True, exist_ok=True)
+                pending.touch()
+                _download(item.url, target, should_cancel)
+                installed.append(name)
+                with contextlib.suppress(OSError):
+                    stamp.write_text(signature, encoding="utf-8")
+                    pending.unlink(missing_ok=True)
+            except InterruptedError:
+                break
+            except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+                failed.append(f"{name}: {exc}")
     return PackageSyncResult(tuple(installed), tuple(failed))
