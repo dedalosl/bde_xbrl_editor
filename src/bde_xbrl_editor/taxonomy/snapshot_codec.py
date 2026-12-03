@@ -1,0 +1,172 @@
+"""Versioned, data-only encoding for a parsed taxonomy snapshot (no pickle)."""
+
+from __future__ import annotations
+
+import base64
+import enum
+import json
+import zlib
+from dataclasses import fields, is_dataclass
+from datetime import datetime
+from decimal import Decimal
+from functools import cache
+from pathlib import Path
+from typing import Any
+
+from bde_xbrl_editor.taxonomy import models
+from bde_xbrl_editor.taxonomy.label_resolver import LabelResolver
+
+_MAX_JSON = 256 * 1024**2
+_MODELS = {
+    cls.__name__: cls
+    for cls in vars(models).values()
+    if isinstance(cls, type) and cls.__module__ == models.__name__
+    and is_dataclass(cls) and not issubclass(cls, Exception)
+}
+
+
+@cache
+def _enums() -> dict[str, type[enum.Enum]]:
+    from bde_xbrl_editor.validation.models import ValidationSeverity
+
+    return {"ValidationSeverity": ValidationSeverity}
+
+
+@cache
+def _fields(cls):
+    return tuple(field.name for field in fields(cls))
+
+
+class _Encoder:
+    """Intern immutable model objects, QNames and repeated XML namespace maps."""
+
+    def __init__(self) -> None:
+        self.objects: dict[int, int] = {}
+        self.dicts: dict[tuple[tuple[str, str], ...], int] = {}
+        self.qnames: dict[tuple[str, str, str | None], int] = {}
+
+    def encode(self, value: Any) -> Any:
+        cls = type(value)
+        if cls in (str, bool, int, float) or value is None:
+            return value
+        if isinstance(value, Path):
+            return ["p", str(value)]
+        if isinstance(value, datetime):
+            return ["d", value.isoformat()]
+        if isinstance(value, Decimal):
+            return ["n", str(value)]
+        if isinstance(value, bytes):
+            return ["b", base64.b64encode(value).decode("ascii")]
+        if isinstance(value, enum.Enum) and _enums().get(cls.__name__) is cls:
+            return ["e", cls.__name__, value.value]
+        if cls in (list, tuple, set, frozenset):
+            tag = {list: "l", tuple: "t", set: "s", frozenset: "f"}[cls]
+            return [tag, *map(self.encode, value)]
+        if cls is dict:
+            if all(type(key) is str for key in value):
+                return {key: self.encode(v) for key, v in value.items()}
+            return ["m", *([self.encode(k), self.encode(v)] for k, v in value.items())]
+        if cls is LabelResolver:
+            return ["r", self.encode(value._labels), self.encode(value._default_lang_pref)]
+        if cls is models.QName:
+            parts = (value.namespace, value.local_name, value.prefix)
+            index = self.qnames.get(parts)
+            if index is not None:
+                return ["Q", index]
+            index = self.qnames[parts] = len(self.qnames)
+            return ["q", index, *parts]
+        if _MODELS.get(cls.__name__) is cls:
+            identity = id(value)
+            if identity in self.objects:
+                return ["@", self.objects[identity]]
+            if len(self.objects) >= 1_000_000:
+                raise ValueError("Taxonomy snapshot exceeds the object budget")
+            index = self.objects[identity] = len(self.objects)
+            return ["o", index, cls.__name__, *(self._field(value, name) for name in _fields(cls))]
+        raise TypeError(f"Unsupported taxonomy snapshot value: {cls.__name__}")
+
+    def _field(self, value: Any, name: str) -> Any:
+        item = getattr(value, name)
+        if (
+            name in {"namespaces", "namespace_map"} and type(item) is dict
+            and all(type(k) is str and type(v) is str for k, v in item.items())
+        ):
+            key = tuple(item.items())
+            index = self.dicts.get(key)
+            if index is not None:
+                return ["N", index]
+            index = self.dicts[key] = len(self.dicts)
+            return ["u", index, item]
+        return self.encode(item)
+
+
+def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
+    if isinstance(value, dict):
+        return {key: _decode(v, relocate, memo) for key, v in value.items()}
+    if not isinstance(value, list):
+        return value
+    tag = value[0]
+    if tag == "p":
+        return Path(relocate(value[1]))
+    if tag == "d":
+        return datetime.fromisoformat(value[1])
+    if tag == "n":
+        return Decimal(value[1])
+    if tag == "b":
+        return base64.b64decode(value[1], validate=True)
+    if tag == "e":
+        return _enums()[value[1]](value[2])
+    if tag in ("l", "t", "s", "f"):
+        return {"l": list, "t": tuple, "s": set, "f": frozenset}[tag](
+            _decode(v, relocate, memo) for v in value[1:]
+        )
+    if tag == "m":
+        return {_decode(k, relocate, memo): _decode(v, relocate, memo) for k, v in value[1:]}
+    if tag == "r":
+        return LabelResolver(_decode(value[1], relocate, memo), _decode(value[2], relocate, memo))
+    if tag == "@":
+        return memo["object", value[1]]
+    if tag == "q":
+        _, index, *parts = value
+        result = models.QName(*parts)
+        memo["qname", index] = result
+        return result
+    if tag == "Q":
+        return memo["qname", value[1]]
+    if tag == "u":
+        _, index, namespaces = value
+        memo["namespace", index] = namespaces
+        return namespaces
+    if tag == "N":
+        return memo["namespace", value[1]]
+    if tag == "o":
+        index, class_name = value[1:3]
+        if type(index) is not int or index < 0 or ("object", index) in memo:
+            raise ValueError("Invalid snapshot reference")
+        cls = _MODELS[class_name]
+        decoded = {}
+        for name, item in zip(_fields(cls), value[3:], strict=True):
+            if name in {"source_path", "schema_path", "xpath_base_uri"} and isinstance(item, str):
+                decoded[name] = relocate(item)
+            else:
+                decoded[name] = _decode(item, relocate, memo)
+        result = cls(**decoded)
+        memo["object", index] = result
+        return result
+    raise ValueError(f"Invalid taxonomy snapshot tag: {tag}")
+
+
+def encode(value: Any) -> bytes:
+    raw = json.dumps(_Encoder().encode(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    data = raw.encode()
+    if len(data) > _MAX_JSON:
+        raise ValueError("Taxonomy snapshot exceeds the encoded size limit")
+    return zlib.compress(data, level=1)
+
+
+def decode(payload: bytes, relocate=lambda text: text) -> Any:
+    decoder = zlib.decompressobj()
+    raw = decoder.decompress(payload, _MAX_JSON + 1)
+    if len(raw) > _MAX_JSON or not decoder.eof or decoder.unused_data:
+        raise ValueError("Invalid or oversized taxonomy snapshot")
+    return _decode(json.loads(raw), relocate, {})

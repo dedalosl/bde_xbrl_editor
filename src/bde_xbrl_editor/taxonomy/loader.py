@@ -19,6 +19,7 @@ from typing import Any
 
 from lxml import etree
 
+from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.cache import TaxonomyCache
 from bde_xbrl_editor.taxonomy.constants import (
     ARCROLE_ALL,
@@ -92,6 +93,7 @@ from bde_xbrl_editor.taxonomy.models import (
     TaxonomyStructure,
     UnsupportedTaxonomyFormatError,
 )
+from bde_xbrl_editor.taxonomy.persistent_cache import PersistentTaxonomyCache, ResolutionTrace
 from bde_xbrl_editor.taxonomy.schema import (
     XBRL_SG_ROOTS,
     build_global_named_type_registry,
@@ -105,6 +107,7 @@ from bde_xbrl_editor.taxonomy.settings import CacheMode, LoaderSettings
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
 from bde_xbrl_editor.taxonomy.zip_cache import (
     archive_glob,
+    observe_catalog_resolution,
     relative_archive_url,
     staged_entry_url,
     staged_url,
@@ -1834,7 +1837,7 @@ class TaxonomyLoader:
                 )
             return cached
 
-        structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        structure = self._load_structure(entry_point, seed_paths, progress_callback)
         if seed_paths:
             structure = replace(structure, instance_dts_roots=tuple(seed_paths))
         self._cache.put(cache_key, structure)
@@ -1851,10 +1854,50 @@ class TaxonomyLoader:
         seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
         cache_key = self._cache_key(entry_point, seed_paths)
         self._cache.invalidate(cache_key)
-        structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        structure = self._load_structure(entry_point, seed_paths, progress_callback, reload=True)
         if seed_paths:
             structure = replace(structure, instance_dts_roots=tuple(seed_paths))
         self._cache.put(cache_key, structure)
+        return structure
+
+    def _persistent_context(self, entry_point: Path, seed_paths: tuple[Path, ...]):
+        if seed_paths:
+            return None
+        try:
+            store = PersistentTaxonomyCache.configured(self._settings)
+            if store is not None:
+                roots = tuple(iter_existing_cache_roots())
+                return store, store.key(entry_point, self._settings, roots), roots
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def _load_structure(
+        self, entry_point: Path, seed_paths: tuple[Path, ...],
+        progress_callback: ProgressCallback | None, *, reload: bool = False,
+    ) -> TaxonomyStructure:
+        context = self._persistent_context(entry_point, seed_paths)
+        if context is None:
+            return self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        store, key, roots = context
+        if reload:
+            store.invalidate(key)
+        else:
+            if progress_callback is not None:
+                progress_callback("Checking saved taxonomy…", 1, _TOTAL_STEPS)
+            cached = store.read_structure(key, self._settings, roots)
+            if cached is not None:
+                structure, self._last_skipped_urls = cached
+                if progress_callback is not None:
+                    progress_callback("Loaded from saved taxonomy", _TOTAL_STEPS, _TOTAL_STEPS)
+                return structure
+        trace = ResolutionTrace()
+        with observe_catalog_resolution(trace.record):
+            structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        # Do not publish a model under a revision that changed while loading.
+        current = self._persistent_context(entry_point, seed_paths)
+        if current is not None and current[1] == key:
+            store.write_structure(key, structure, self._last_skipped_urls, trace)
         return structure
 
     def _cache_key(self, entry_point: Path, seed_paths: tuple[Path, ...]) -> str:
@@ -1880,6 +1923,33 @@ class TaxonomyLoader:
         return len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD
 
     def hydrate_deferred_formula_assertions(
+        self,
+        taxonomy: TaxonomyStructure,
+        progress_callback: ProgressCallback | None = None,
+        chunk_callback: FormulaChunkCallback | None = None,
+        cancel_callback: FormulaCancelCallback | None = None,
+    ) -> TaxonomyStructure:
+        if taxonomy.formula_assertion_set.assertions or (cancel_callback and cancel_callback()):
+            return taxonomy
+        context = self._persistent_context(taxonomy.metadata.entry_point_path, taxonomy.instance_dts_roots)
+        if context is not None and taxonomy.deferred_formula_plan is not None:
+            store, key, _ = context
+            rules = store.read_rules(key, taxonomy)
+            if rules is not None:
+                if progress_callback is not None:
+                    progress_callback("Loaded saved validation rules", 0, 0)
+                return replace(taxonomy, formula_assertion_set=rules, deferred_formula_plan=None)
+            updated = self._hydrate_deferred_formula_assertions(
+                taxonomy, progress_callback, chunk_callback, cancel_callback,
+            )
+            if updated.deferred_formula_plan is None and not (cancel_callback and cancel_callback()):
+                store.write_rules(key, updated)
+            return updated
+        return self._hydrate_deferred_formula_assertions(
+            taxonomy, progress_callback, chunk_callback, cancel_callback,
+        )
+
+    def _hydrate_deferred_formula_assertions(
         self,
         taxonomy: TaxonomyStructure,
         progress_callback: ProgressCallback | None = None,
