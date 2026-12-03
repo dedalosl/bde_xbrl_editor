@@ -7,8 +7,10 @@ startup.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,10 +23,13 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
+    QScrollArea,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from bde_xbrl_editor.taxonomy import LoaderSettings
@@ -35,6 +40,12 @@ from bde_xbrl_editor.ui import theme
 
 _SETTINGS_FILE = Path.home() / ".bde_xbrl_editor" / "settings.json"
 _MAX_RECENT = 5
+_CACHE_DIR_VARS = {
+    "zip_cache_dir": "BDE_XBRL_ZIP_CACHE_DIR",
+    "parsed_cache_dir": "BDE_XBRL_PARSED_CACHE_DIR",
+}
+_cache_dirs_from_settings: set[str] = set()
+_cache_dirs_initialized = False
 
 
 def _read_raw() -> dict:
@@ -49,6 +60,42 @@ def _read_raw() -> dict:
 def _write_raw(data: dict) -> None:
     _SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     _SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def load_cache_directories() -> dict[str, str]:
+    data = _read_raw()
+    return {
+        key: value.strip()
+        for key in _CACHE_DIR_VARS
+        if isinstance(value := data.get(key), str) and value.strip()
+    }
+
+
+def initialize_cache_directories() -> None:
+    """Apply saved overrides once at app start, before creating any workers.
+
+    Keep the environment interface used by archive/SQLite code and inherit
+    the same paths in spawned workers, even if Settings changes mid-session.
+    """
+    global _cache_dirs_initialized
+    if _cache_dirs_initialized:
+        return
+    _cache_dirs_initialized = True
+    for key, path in load_cache_directories().items():
+        variable = _CACHE_DIR_VARS[key]
+        if not os.environ.get(variable):
+            os.environ[variable] = path
+            _cache_dirs_from_settings.add(variable)
+
+
+def save_cache_directories(directories: dict[str, str]) -> None:
+    data = _read_raw()
+    for key in _CACHE_DIR_VARS:
+        if directories.get(key):
+            data[key] = directories[key]
+        else:
+            data.pop(key, None)
+    _write_raw(data)
 
 
 def load_saved_settings() -> LoaderSettings:
@@ -301,6 +348,20 @@ class LoaderSettingsDialog(QDialog):
         )
         layout.addWidget(subtitle)
 
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        content = QWidget()
+        content.setObjectName("loaderSettingsContent")
+        scroll.setStyleSheet(
+            f"QScrollArea, QWidget#loaderSettingsContent {{ background: {theme.WINDOW_BG}; }}"
+        )
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 8, 0)
+        content_layout.setSpacing(12)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+
         form = QFormLayout()
         form.setContentsMargins(0, 6, 0, 0)
         form.setHorizontalSpacing(14)
@@ -335,9 +396,21 @@ class LoaderSettingsDialog(QDialog):
         self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
         self._cache_mode.setAccessibleName("Taxonomy cache mode")
         form.addRow("Taxonomy cache:", self._cache_mode)
+        self._cache_path_edits: dict[str, QLineEdit] = {}
+        saved_directories = load_cache_directories()
+        self._add_cache_directory_row(
+            form, "zip_cache_dir", "ZIP / 7z folder", saved_directories,
+            str(managed_zip_dir()), "Blank uses the default archive folder",
+        )
+        parsed = os.environ.get(_CACHE_DIR_VARS["parsed_cache_dir"])
+        self._add_cache_directory_row(
+            form, "parsed_cache_dir", "Persistent cache folder", saved_directories,
+            str(Path(parsed).expanduser()) if parsed else "Disabled",
+            "Blank disables the persistent cache",
+        )
         cache_help = QLabel(
-            f"Archive folder: {managed_zip_dir()}\n"
-            "Local folders remain a fallback. Switching modes does not move or delete files."
+            "Restart the editor to apply folder changes. Existing files are not moved or deleted. "
+            "The archive folder is used in ZIP / 7z mode. The persistent cache is offline-only."
         )
         cache_help.setWordWrap(True)
         form.addRow(cache_help)
@@ -363,7 +436,7 @@ class LoaderSettingsDialog(QDialog):
         )
         decimal_help.setWordWrap(True)
         form.addRow(decimal_help)
-        layout.addLayout(form)
+        content_layout.addLayout(form)
 
         # --- Catalog group ---
         catalog_group = QGroupBox("URL-to-Path Catalog")
@@ -431,7 +504,7 @@ class LoaderSettingsDialog(QDialog):
         add_group_layout.addWidget(add_btn)
         catalog_layout.addLayout(add_group_layout)
 
-        layout.addWidget(catalog_group)
+        content_layout.addWidget(catalog_group)
 
         saved_label = QLabel("Settings are saved to ~/.bde_xbrl_editor/settings.json")
         saved_label.setStyleSheet(
@@ -447,6 +520,44 @@ class LoaderSettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # Catalog helpers
     # ------------------------------------------------------------------
+
+    def _add_cache_directory_row(
+        self, form: QFormLayout, key: str, title: str, saved: dict[str, str],
+        active: str, hint: str,
+    ) -> None:
+        row = QVBoxLayout()
+        row.setSpacing(3)
+        controls = QHBoxLayout()
+        field = QLineEdit(saved.get(key, ""))
+        field.setAccessibleName(title)
+        field.setPlaceholderText(hint)
+        self._cache_path_edits[key] = field
+        browse = QPushButton("Browse…")
+        browse.setAccessibleName(f"Browse for {title.lower()}")
+        browse.clicked.connect(lambda: self._browse_cache_directory(field, title, active))
+        controls.addWidget(field, 1)
+        controls.addWidget(browse)
+        row.addLayout(controls)
+
+        variable = _CACHE_DIR_VARS[key]
+        environment_override = bool(os.environ.get(variable)) and variable not in _cache_dirs_from_settings
+        active_label = QLabel(f"In use: {active}" + (f" ({variable} override)" if environment_override else ""))
+        active_label.setWordWrap(True)
+        active_label.setTextFormat(Qt.TextFormat.PlainText)
+        active_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        row.addWidget(active_label)
+        form.addRow(f"{title}:", row)
+
+    def _browse_cache_directory(self, field: QLineEdit, title: str, active: str) -> None:
+        try:
+            start = Path(field.text().strip() or active).expanduser()
+            if not start.is_dir():
+                start = Path.home()
+        except (OSError, ValueError, RuntimeError):
+            start = Path.home()
+        directory = QFileDialog.getExistingDirectory(self, title, str(start))
+        if directory:
+            field.setText(directory)
 
     def _append_catalog_row(self, url_prefix: str, local_path: str) -> None:
         row = self._catalog_table.rowCount()
@@ -519,8 +630,25 @@ class LoaderSettingsDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _on_accept(self) -> None:
+        directories = {}
+        for key, field in self._cache_path_edits.items():
+            value = field.text().strip()
+            if not value:
+                continue
+            try:
+                path = Path(value).expanduser()
+                if not path.is_absolute():
+                    raise ValueError("Choose an absolute folder path.")
+                if path.exists() and not path.is_dir():
+                    raise ValueError("The path points to a file, not a folder.")
+                directories[key] = str(path)
+            except (OSError, ValueError, RuntimeError) as exc:
+                QMessageBox.warning(self, field.accessibleName(), str(exc))
+                field.setFocus()
+                return
         settings = self.get_settings()
         save_settings(settings)
+        save_cache_directories(directories)
         save_decimal_separator(self._decimal_separator.currentData())
         mode = self._loader_page_mode.currentData()
         if mode in ("classic", "catalog"):

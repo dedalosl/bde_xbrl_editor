@@ -7,12 +7,20 @@ outcomes are saved in this cache.
 
 ## Enable the pilot
 
-Set `BDE_XBRL_PARSED_CACHE_DIR` to a private, local, writable directory before
-starting the editor. Without this variable the current behavior is unchanged.
-Use the editor's offline setting; the pilot does not serve network-enabled
-loads or taxonomies with supplementary instance-specific linkbases.
+In **Settings → Taxonomy cache**, pick a private, local, writable directory
+in **Persistent cache folder** and restart the editor. An empty field disables
+the persistent cache. **ZIP / 7z folder** changes where managed archives are
+downloaded and read. Leaving it blank preserves the automatic location next
+to the folder cache. Existing archives and custom URL mappings are not moved
+or changed; move/copy any archives yourself before reopening if desired.
 
-macOS or Linux:
+The dialog shows the active folder and flags external overrides. For scripted
+launches, the environment variables `BDE_XBRL_PARSED_CACHE_DIR` and
+`BDE_XBRL_ZIP_CACHE_DIR` take priority over saved folders. Use the editor's
+offline setting; the pilot does not serve network-enabled loads or taxonomies
+with supplementary instance-specific linkbases.
+
+Optional environment override on macOS or Linux:
 
 ```sh
 export BDE_XBRL_PARSED_CACHE_DIR="$HOME/.bde_xbrl_editor/parsed-taxonomies"
