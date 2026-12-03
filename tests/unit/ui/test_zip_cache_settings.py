@@ -207,7 +207,18 @@ def test_settings_layout_fits_screen_and_wraps_long_paths(qtbot, tmp_path, monke
     assert dialog.height() <= 416
     scroll = dialog.findChild(QScrollArea, "settingsScroll")
     assert scroll.verticalScrollBar().maximum() > 0
-    assert scroll.horizontalScrollBar().maximum() == 0
+    from PySide6.QtWidgets import QWidget
+    def measure(widget):
+        return (type(widget).__name__, widget.objectName(),
+                getattr(widget, "text", lambda: "")()[:80],
+                widget.width(), widget.minimumWidth(),
+                widget.minimumSizeHint().width(), widget.sizeHint().width(),
+                widget.layout().minimumSize().width() if widget.layout() else -1)
+    assert scroll.horizontalScrollBar().maximum() == 0, [
+        measure(w) for w in [dialog, scroll, scroll.viewport(), scroll.widget(),
+                             *scroll.widget().findChildren(QWidget)]
+        if w.width() > 350 or w.minimumSizeHint().width() > 300
+    ]
     assert dialog.findChild(QDialogButtonBox).isVisible()
 
     for name, value in (("zip_cache_dir", str(path)), ("parsed_cache_dir", backslash_path)):
