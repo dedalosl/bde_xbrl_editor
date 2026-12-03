@@ -5,6 +5,7 @@ from __future__ import annotations
 import multiprocessing
 import queue
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
@@ -15,6 +16,7 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoader,
     TaxonomyLoadError,
 )
+from bde_xbrl_editor.taxonomy.models import FormulaAssertionSet, TaxonomyStructure
 from bde_xbrl_editor.taxonomy.zip_cache import archive_preparation_progress, prepare_local_archives
 from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_missing_packages
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
@@ -128,7 +130,6 @@ def _parse_instance_with_preloaded_taxonomy(
 
 
 def _table_layout_process_entry(
-    request_id: int,
     table: object,
     taxonomy: object,
     instance: object,
@@ -154,7 +155,7 @@ def _table_layout_process_entry(
             z_constraints=z_constraints,
             language_preference=list(language_preference or []),
         )
-        result_queue.put(("finished", request_id, layout, ""))
+        result_queue.put(("finished", layout, ""))
     except TableLayoutError as exc:
         try:
             layout = engine.compute(
@@ -165,13 +166,13 @@ def _table_layout_process_entry(
                 language_preference=list(language_preference or []),
             )
         except Exception:  # noqa: BLE001
-            result_queue.put(("error", request_id, f"Table layout warning: {exc.reason}"))
+            result_queue.put(("error", f"Table layout warning: {exc.reason}"))
         else:
-            result_queue.put(("finished", request_id, layout, exc.reason))
+            result_queue.put(("finished", layout, exc.reason))
     except ZIndexOutOfRangeError as exc:
-        result_queue.put(("error", request_id, str(exc)))
+        result_queue.put(("error", str(exc)))
     except Exception as exc:  # noqa: BLE001
-        result_queue.put(("error", request_id, f"Unexpected error: {exc}"))
+        result_queue.put(("error", f"Unexpected error: {exc}"))
 
 
 class TaxonomyLoadWorker(QObject):
@@ -413,48 +414,52 @@ class InstanceLoadWorker(QObject):
                 self.error.emit(str(exc))
 
 
-class TableLayoutLoadWorker(QObject):
-    """Supervisor that computes a table layout in a separate process."""
-
-    finished = Signal(int, object, str)  # request_id, layout, warning
-    error = Signal(int, str)  # request_id, message
+class TableLayoutLoadWorker(QThread):
+    """Supervise a layout process; read the outcome only after the thread finishes."""
 
     def __init__(
         self,
-        request_id: int,
+        *,
         table: object,
-        taxonomy: object,
+        taxonomy: TaxonomyStructure,
         instance: object,
         z_index: int = 0,
         z_constraints: object = None,
         language_preference: object = None,
+        parent: QObject | None = None,
     ) -> None:
-        super().__init__()
-        self._request_id = request_id
+        super().__init__(parent)
         self._table = table
         self._taxonomy = taxonomy
         self._instance = instance
         self._z_index = z_index
         self._z_constraints = z_constraints
         self._language_preference = tuple(language_preference or ())
-        self._cancelled = False
-        self._process = None
+        self._cancel_event = threading.Event()
+        self.outcome: tuple | None = None
 
     def cancel(self) -> None:
-        self._cancelled = True
-        process = self._process
-        if process is not None and process.is_alive():
-            process.terminate()
+        self._cancel_event.set()
 
     def run(self) -> None:
+        if self._cancel_event.is_set():
+            return
+
+        # Formula hydration can attach a very large graph. The renderer does not
+        # use it and should not serialize it on every table jump.
+        taxonomy = replace(
+            self._taxonomy,
+            formula_assertion_set=FormulaAssertionSet(),
+            custom_functions=(),
+            deferred_formula_plan=None,
+        )
         ctx = multiprocessing.get_context("spawn")
         result_queue = ctx.Queue()
         process = ctx.Process(
             target=_table_layout_process_entry,
             args=(
-                self._request_id,
                 self._table,
-                self._taxonomy,
+                taxonomy,
                 self._instance,
                 self._z_index,
                 self._z_constraints,
@@ -463,52 +468,32 @@ class TableLayoutLoadWorker(QObject):
             ),
             daemon=True,
         )
-        self._process = process
-
-        finished = False
-        process.start()
 
         try:
-            while True:
-                if self._cancelled:
-                    break
+            process.start()
+            while not self._cancel_event.is_set():
                 try:
-                    message = result_queue.get(timeout=0.1)
+                    self.outcome = result_queue.get(timeout=0.1)
+                    break
                 except queue.Empty:
                     if process.is_alive():
                         continue
-                    if not finished and not self._cancelled:
-                        exit_code = process.exitcode
-                        if exit_code == 0:
-                            self.error.emit(
-                                self._request_id,
-                                "Table layout ended unexpectedly without a result.",
-                            )
-                        else:
-                            self.error.emit(
-                                self._request_id,
-                                f"Table layout process exited unexpectedly (code {exit_code}).",
-                            )
+                    self.outcome = (
+                        "error",
+                        f"Table layout process exited without a result (code {process.exitcode}).",
+                    )
                     break
-
-                kind = message[0]
-                if self._cancelled:
-                    break
-                if kind == "finished":
-                    _, request_id, layout, warning = message
-                    self.finished.emit(request_id, layout, warning)
-                    finished = True
-                    break
-                if kind == "error":
-                    _, request_id, error_message = message
-                    self.error.emit(request_id, error_message)
-                    finished = True
-                    break
+        except Exception as exc:  # noqa: BLE001
+            self.outcome = ("error", f"Could not load table layout: {exc}")
         finally:
-            if process.is_alive():
-                process.join(timeout=0.2)
-            if process.is_alive():
-                process.terminate()
-                process.join(timeout=0.5)
+            if process.pid is not None:
+                if not self._cancel_event.is_set():
+                    process.join(timeout=0.2)
+                if process.is_alive():
+                    process.terminate()
+                    process.join(timeout=0.5)
+                if process.is_alive():
+                    process.kill()
+                    process.join()
+                process.close()
             result_queue.close()
-            self._process = None

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lxml import etree
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -1779,9 +1779,8 @@ class XbrlTableView(QFrame):
             int,
             dict[QName, QName] | None,
         ] | None = None
-        self._table_load_thread: QThread | None = None
         self._table_load_worker: TableLayoutLoadWorker | None = None
-        self._table_load_request_id = 0
+        self._table_load_cancelled = False
         self._legacy_z_index_map: dict[QName, int] = {}
         self._cell_selection_connected = False
 
@@ -2248,88 +2247,65 @@ class XbrlTableView(QFrame):
     # ------------------------------------------------------------------
 
     def _apply_requested_table(self) -> None:
-        if self._pending_table_request is None:
+        if self._pending_table_request is None or self._table_load_worker is not None:
             return
         table, taxonomy, instance, z_index, z_constraints = self._pending_table_request
         self._pending_table_request = None
-        self._start_async_table_load(table, taxonomy, instance, z_index, z_constraints)
-
-    def _start_async_table_load(
-        self,
-        table: TableDefinitionPWD,
-        taxonomy: TaxonomyStructure,
-        instance: XbrlInstance | None,
-        z_index: int,
-        z_constraints: dict[QName, QName] | None,
-    ) -> None:
-        self._cancel_async_table_load()
-        request_id = self._table_load_request_id
         worker = TableLayoutLoadWorker(
-            request_id=request_id,
             table=table,
             taxonomy=taxonomy,
             instance=instance,
             z_index=z_index,
             z_constraints=z_constraints,
             language_preference=self._language_preference,
+            parent=self,
         )
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_async_table_loaded, Qt.ConnectionType.QueuedConnection)
-        worker.error.connect(self._on_async_table_error, Qt.ConnectionType.QueuedConnection)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
+        worker.finished.connect(self._on_table_worker_finished, Qt.ConnectionType.QueuedConnection)
         self._table_load_worker = worker
-        self._table_load_thread = thread
-        thread.start()
+        self._table_load_cancelled = False
+        worker.start()
 
     def _cancel_async_table_load(self) -> None:
-        # Invalidate results already queued by the worker before cancellation.
-        self._table_load_request_id += 1
-        worker = self._table_load_worker
-        thread = self._table_load_thread
-        self._table_load_worker = None
-        self._table_load_thread = None
-        if worker is not None:
-            worker.cancel()
-        if thread is not None and thread.isRunning():
-            thread.quit()
-            thread.wait()
+        # Keep the supervisor alive until its process exits, but never block
+        # navigation waiting for it. Only the newest pending request will start.
+        self._table_load_cancelled = True
+        if self._table_load_worker is not None:
+            self._table_load_worker.cancel()
 
     def shutdown_background_tasks(self) -> None:
         """Stop background table rendering before this widget is destroyed."""
+        self._table_request_timer.stop()
+        self._pending_table_request = None
         self._cancel_async_table_load()
+        if self._table_load_worker is not None:
+            self._table_load_worker.wait()
 
-    def _finish_async_table_load(self, request_id: int) -> bool:
-        if request_id != self._table_load_request_id:
-            return False
-        thread = self._table_load_thread
+    @Slot()
+    def _on_table_worker_finished(self) -> None:
         worker = self._table_load_worker
-        self._table_load_thread = None
-        self._table_load_worker = None
-        if worker is not None:
-            worker.cancel()
-        if thread is not None and thread.isRunning():
-            thread.quit()
-        return True
-
-    def _on_async_table_loaded(self, request_id: int, layout: ComputedTableLayout, warning: str) -> None:
-        if not self._finish_async_table_load(request_id):
+        if worker is None:
             return
+        self._table_load_worker = None
+        outcome = None if self._table_load_cancelled else worker.outcome
+        worker.deleteLater()
+        if self._pending_table_request is not None:
+            self._table_request_timer.start(0)
+            return
+        if outcome is None:
+            return
+        kind, *args = outcome
+        if kind == "error":
+            self._error_banner.setText(f"⚠ {args[0]}")
+            self._error_banner.show()
+            self._meta_label.setText("Layout failed")
+            return
+        layout, warning = args
         if warning:
             self._error_banner.setText(f"⚠ Table layout warning: {warning}")
             self._error_banner.show()
         else:
             self._error_banner.hide()
         self._install_layout(layout)
-
-    def _on_async_table_error(self, request_id: int, message: str) -> None:
-        if not self._finish_async_table_load(request_id):
-            return
-        self._error_banner.setText(f"⚠ {message}")
-        self._error_banner.show()
-        self._meta_label.setText("Layout failed")
 
     def _show_loading_state(
         self,
@@ -2341,6 +2317,7 @@ class XbrlTableView(QFrame):
         z_constraints: dict[QName, QName] | None,
         loading_label: str,
     ) -> None:
+        self._cancel_async_table_load()
         self._taxonomy = taxonomy
         self._table = table
         self._instance = instance

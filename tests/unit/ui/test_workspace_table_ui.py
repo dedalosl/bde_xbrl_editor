@@ -63,18 +63,66 @@ class _LabelResolverStub:
         return []
 
 
-def test_table_shutdown_invalidates_queued_worker_result() -> None:
-    view = SimpleNamespace(
-        _table_load_request_id=0,
-        _table_load_worker=None,
-        _table_load_thread=None,
-    )
-    cancelled_request_id = view._table_load_request_id
+def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qtbot, monkeypatch):
+    from PySide6.QtCore import QThread
+    from threading import Event
 
-    XbrlTableView._cancel_async_table_load(view)
+    workers = []
 
-    assert view._table_load_request_id > cancelled_request_id
-    assert not XbrlTableView._finish_async_table_load(view, cancelled_request_id)
+    class ControlledWorker(QThread):
+        def __init__(self, *, table, parent, **kwargs):
+            super().__init__(parent)
+            self.table_id = table.table_id
+            self.release = Event()
+            self.entered = Event()
+            self.cancelled = False
+            self.outcome = None
+            workers.append(self)
+
+        def cancel(self):
+            self.cancelled = True
+
+        def run(self):
+            self.entered.set()
+            assert self.release.wait(5)
+            self.outcome = ("finished", self.table_id, "")
+
+    module = "bde_xbrl_editor.ui.widgets.xbrl_table_view"
+    monkeypatch.setattr(f"{module}.TableLayoutLoadWorker", ControlledWorker)
+    table_a, table_b, table_c = (_table(i, i) for i in ("A", "B", "C"))
+    taxonomy = _taxonomy_with_tables(table_a, table_b, table_c)
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    installed = []
+    monkeypatch.setattr(view, "_install_layout", installed.append)
+
+    try:
+        view.request_table(table_a, taxonomy)
+        qtbot.waitUntil(lambda: bool(workers) and workers[0].entered.is_set())
+        view.request_table(table_b, taxonomy)
+        view.request_table(table_c, taxonomy)
+        # The GUI runs another event turn while worker A is still alive and
+        # only the newest queued request can replace it.
+        qtbot.waitUntil(lambda: not view._table_request_timer.isActive())
+        assert workers[0].cancelled and workers[0].isRunning()
+        assert len(workers) == 1
+        workers[0].release.set()
+        qtbot.waitUntil(lambda: len(workers) == 2 and workers[1].entered.is_set())
+        assert workers[1].table_id == "C"
+        assert not installed
+        workers[1].release.set()
+        qtbot.waitUntil(lambda: installed == ["C"])
+
+        view.request_table(table_b, taxonomy)
+        qtbot.waitUntil(lambda: len(workers) == 3 and workers[2].entered.is_set())
+        view.clear()
+        workers[2].release.set()
+        qtbot.waitUntil(lambda: view._table_load_worker is None)
+        assert installed == ["C"]
+    finally:
+        for worker in workers:
+            worker.release.set()
+        view.shutdown_background_tasks()
 
 
 def _leaf(label: str) -> BreakdownNode:
