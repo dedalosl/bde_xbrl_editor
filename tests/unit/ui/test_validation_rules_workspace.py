@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton, QTabBar
 from test_workspace_table_ui import _table, _taxonomy_with_tables
 
 from bde_xbrl_editor.taxonomy.models import (
@@ -91,7 +91,8 @@ def test_rule_workspace_navigation_keeps_the_current_grid_and_scroll(qtbot, monk
     qtbot.addWidget(window)
     window.show()
     window._on_taxonomy_loaded(tax)
-    assert window._taxonomy_tabs.currentIndex() == 0
+    assert window._taxonomy_pages.currentIndex() == 0
+    assert not window.centralWidget().findChildren(QTabBar)
     table_view = window._table_view
     qtbot.waitUntil(lambda: table_view._layout is not None, timeout=7000)
     assert table_view._layout.table_id == "T_A"
@@ -107,18 +108,27 @@ def test_rule_workspace_navigation_keeps_the_current_grid_and_scroll(qtbot, monk
     offsets = hbar.value(), vbar.value()
     assert all(offsets)
     qtbot.mouseClick(window._sidebar._buttons[2], Qt.MouseButton.LeftButton)
-    assert window._taxonomy_tabs.currentIndex() == 1
+    assert window._taxonomy_pages.currentIndex() == 1
     assert window._taxonomy_pages.currentWidget() is window._rules_workspace
     assert window._rules_workspace.width() > 400
     assert not table_view.isVisible()
-    window._rules_workspace._go.click()
-    assert window._taxonomy_tabs.currentIndex() == 0
+    assert window._sidebar._buttons[1].isVisible()
+    assert window._sidebar._buttons[2].isVisible() and window._sidebar._buttons[2].isChecked()
+    assert window._sidebar._panel_root.isHidden()
+    qtbot.mouseClick(window._sidebar._buttons[1], Qt.MouseButton.LeftButton)
+    assert window._taxonomy_pages.currentIndex() == 0
+    assert window._sidebar._buttons[1].isChecked()
     assert window._table_view is table_view and body.model() is original_model
     assert body.currentIndex().isValid()
     assert (hbar.value(), vbar.value()) == offsets
 
-    window._taxonomy_tabs.setCurrentIndex(1)
+    qtbot.mouseClick(window._sidebar._buttons[2], Qt.MouseButton.LeftButton)
+    window._rules_workspace._go.click()
+    assert window._taxonomy_pages.currentIndex() == 0
+    assert window._table_view is table_view and body.model() is original_model
+
+    qtbot.mouseClick(window._sidebar._buttons[2], Qt.MouseButton.LeftButton)
     window._rules_workspace._query.setText("R-02")
     window._rules_workspace._go.click()
     qtbot.waitUntil(lambda: table_view._layout is not None and table_view._layout.table_id == "T_B", timeout=7000)
-    assert window._taxonomy_tabs.currentIndex() == 0
+    assert window._taxonomy_pages.currentIndex() == 0

@@ -1274,7 +1274,7 @@ class ActivitySidebar(QWidget):
 
     table_selected = Signal(object)  # TableDefinitionPWD
     width_changed = Signal(int)
-    validation_workspace_requested = Signal()
+    validation_workspace_changed = Signal(bool)
 
     def __init__(
         self,
@@ -1410,12 +1410,11 @@ class ActivitySidebar(QWidget):
         if idx not in self._visible_indexes:
             return
         if idx == 2 and self._central_validations:
-            self._buttons[idx].setChecked(False)
-            self.validation_workspace_requested.emit()
+            self._activate(idx)
             return
         if self._active_index == idx and self._panel_root.isVisible():
             # Clicking the already-active button → collapse panel
-            self._buttons[idx].setChecked(False)
+            self._buttons[idx].setChecked(self._central_validations and idx == 1)
             self._active_index = None
             self._animate_panel_visibility(False)
             self._apply_sidebar_width(_BAR_W, animated=True)
@@ -1425,6 +1424,17 @@ class ActivitySidebar(QWidget):
     def _activate(self, idx: int) -> None:
         if idx not in self._visible_indexes:
             return
+        if idx == 2 and self._central_validations:
+            self._active_index = idx
+            self._fade_anim.stop()
+            self._panel_opacity.setOpacity(0.0)
+            self._panel_root.hide()
+            self._apply_sidebar_width(_BAR_W, animated=False)
+            for i, btn in enumerate(self._buttons):
+                btn.setChecked(i == idx)
+            self.validation_workspace_changed.emit(True)
+            return
+
         self._ensure_panel_loaded(idx)
         self._active_index = idx
         self._stack.setCurrentIndex(idx)
@@ -1433,6 +1443,8 @@ class ActivitySidebar(QWidget):
         self._apply_sidebar_width(_BAR_W + _PANEL_W, animated=True)
         for i, btn in enumerate(self._buttons):
             btn.setChecked(i == idx)
+        if self._central_validations and idx == 1:
+            self.validation_workspace_changed.emit(False)
 
     def _apply_sidebar_width(self, width: int, *, animated: bool) -> None:
         self._target_width = width
@@ -1508,8 +1520,13 @@ class ActivitySidebar(QWidget):
         """Activate the Tables panel and select the first table."""
         if self._tables_panel is None:
             return
-        self._activate(1)
+        if not (self._central_validations and self._active_index == 2):
+            self._activate(1)
         self._tables_panel.select_first()
+
+    def show_tables(self) -> None:
+        """Return to the table view without changing the selected table."""
+        self._activate(1)
 
     def select_table_by_id(self, table_id: str) -> object | None:
         if self._instance_panel is not None:

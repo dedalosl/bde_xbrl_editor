@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStackedWidget,
     QStatusBar,
-    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -146,7 +145,6 @@ class MainWindow(QMainWindow):
         self._sidebar: ActivitySidebar | None = None
         self._browser_splitter: QSplitter | None = None
         self._taxonomy_pages: QStackedWidget | None = None
-        self._taxonomy_tabs: QTabBar | None = None
         self._rules_workspace: ValidationRulesWorkspace | None = None
         self._rules_current_table_id: str | None = None
         self._context_bar: QFrame | None = None
@@ -479,7 +477,6 @@ class MainWindow(QMainWindow):
         self._sidebar = None
         self._browser_splitter = None
         self._taxonomy_pages = None
-        self._taxonomy_tabs = None
         self._rules_workspace = None
         self._rules_current_table_id = None
         self._context_bar = None
@@ -761,7 +758,7 @@ class MainWindow(QMainWindow):
         self._connect_document_signal(self._sidebar.table_selected, self._sidebar, "_on_table_selected")
         self._connect_document_signal(self._sidebar.width_changed, self._sidebar, "_on_sidebar_width_changed")
         self._connect_document_signal(
-            self._sidebar.validation_workspace_requested, self._sidebar, "_show_rules_workspace",
+            self._sidebar.validation_workspace_changed, self._sidebar, "_set_rules_workspace_visible",
         )
 
         self._table_view = XbrlTableView(parent=self)
@@ -774,7 +771,16 @@ class MainWindow(QMainWindow):
 
         splitter = QSplitter(self)
         splitter.addWidget(self._sidebar)
-        splitter.addWidget(self._table_view)
+        self._taxonomy_pages = QStackedWidget(splitter)
+        self._taxonomy_pages.addWidget(self._table_view)
+        self._rules_workspace = ValidationRulesWorkspace(
+            self._current_taxonomy, missing=missing, parent=self._taxonomy_pages,
+        )
+        self._connect_document_signal(
+            self._rules_workspace.table_requested, self._rules_workspace, "_on_rule_table_requested",
+        )
+        self._taxonomy_pages.addWidget(self._rules_workspace)
+        splitter.addWidget(self._taxonomy_pages)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setCollapsible(0, False)
@@ -788,25 +794,7 @@ class MainWindow(QMainWindow):
 
         self._context_bar = self._build_context_bar(instance=None)
         container_layout.addWidget(self._context_bar)
-        self._taxonomy_tabs = QTabBar(container)
-        self._taxonomy_tabs.setAccessibleName("Vistas de la taxonomía")
-        self._taxonomy_tabs.setExpanding(False)
-        self._taxonomy_tabs.setDocumentMode(True)
-        self._taxonomy_tabs.addTab("Tablas")
-        self._taxonomy_tabs.addTab("Reglas de validación")
-        container_layout.addWidget(self._taxonomy_tabs)
-
-        self._taxonomy_pages = QStackedWidget(container)
-        self._taxonomy_pages.addWidget(splitter)
-        self._rules_workspace = ValidationRulesWorkspace(
-            self._current_taxonomy, missing=missing, parent=self._taxonomy_pages,
-        )
-        self._connect_document_signal(
-            self._rules_workspace.table_requested, self._rules_workspace, "_on_rule_table_requested",
-        )
-        self._taxonomy_pages.addWidget(self._rules_workspace)
-        self._taxonomy_tabs.currentChanged.connect(self._taxonomy_pages.setCurrentIndex)
-        container_layout.addWidget(self._taxonomy_pages, stretch=1)
+        container_layout.addWidget(splitter, stretch=1)
 
         self.setCentralWidget(container)
         self._on_sidebar_width_changed(self._sidebar.width())
@@ -814,20 +802,18 @@ class MainWindow(QMainWindow):
         # Give Qt a chance to paint the workspace shell before the first table render starts.
         QTimer.singleShot(self._INITIAL_TABLE_RENDER_DELAY_MS, self._select_first_taxonomy_table)
 
-    def _show_rules_workspace(self) -> None:
-        if self._taxonomy_tabs is not None:
-            self._taxonomy_tabs.setCurrentIndex(1)
+    def _set_rules_workspace_visible(self, visible: bool) -> None:
+        if self._taxonomy_pages is not None:
+            self._taxonomy_pages.setCurrentIndex(int(visible))
 
     def _on_rule_table_requested(self, table_id: str) -> None:
-        if self._taxonomy_tabs is None or self._current_taxonomy is None:
+        if self._taxonomy_pages is None or self._current_taxonomy is None or self._sidebar is None:
             return
-        self._taxonomy_tabs.setCurrentIndex(0)
         if table_id == self._rules_current_table_id:
+            self._sidebar.show_tables()
             return  # Keep the existing selection, Z axis and scroll positions.
         table = self._current_taxonomy.get_table(table_id)
-        if table is not None and (
-            self._sidebar is None or self._sidebar.select_table_by_id(table_id) is None
-        ):
+        if table is not None and self._sidebar.select_table_by_id(table_id) is None:
             self._on_table_selected(table)
 
     # ------------------------------------------------------------------
