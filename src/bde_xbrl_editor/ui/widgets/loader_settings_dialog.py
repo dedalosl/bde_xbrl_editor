@@ -437,14 +437,17 @@ class LoaderSettingsDialog(QDialog):
         form = self._add_form_group(content_layout, "General")
 
         self._loader_page_mode = QComboBox()
-        self._loader_page_mode.addItem("Classic — browse for entry-point files", "classic")
+        self._loader_page_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._loader_page_mode.setMinimumContentsLength(12)
+        self._loader_page_mode.addItem("Classic file picker", "classic")
         self._loader_page_mode.addItem(
-            "Catalog — BDE taxonomy browser (taxonomies.json)", "catalog"
+            "BdE taxonomy catalog", "catalog"
         )
         saved_mode = load_loader_page_mode()
         mode_index = self._loader_page_mode.findData(saved_mode)
         if mode_index >= 0:
             self._loader_page_mode.setCurrentIndex(mode_index)
+        self._loader_page_mode.setToolTip("Choose the file picker or the BdE taxonomy catalog at startup.")
         form.addRow("Welcome screen:", self._loader_page_mode)
 
         catalog_row = QHBoxLayout()
@@ -483,6 +486,8 @@ class LoaderSettingsDialog(QDialog):
 
         form = self._add_form_group(content_layout, "Taxonomy cache")
         self._cache_mode = QComboBox()
+        self._cache_mode.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self._cache_mode.setMinimumContentsLength(12)
         self._cache_mode.addItem("Local folders (standard)", "folders")
         self._cache_mode.addItem("ZIP / 7z archives + local folders", "zip")
         self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
@@ -505,7 +510,8 @@ class LoaderSettingsDialog(QDialog):
             "The archive folder is used in ZIP / 7z mode. The persistent cache is offline-only."
         ))
 
-        self._allow_network = QCheckBox("Allow network resolution of remote schema references")
+        self._allow_network = QCheckBox("Allow network access")
+        self._allow_network.setToolTip("Resolve remote schema references over the network.")
         self._allow_network.setChecked(settings.allow_network)
         form.addRow(self._allow_network)
 
