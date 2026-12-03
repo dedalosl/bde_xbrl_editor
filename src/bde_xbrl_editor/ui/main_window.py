@@ -121,6 +121,16 @@ def _formula_input_example(
     return "Example: 123, true(), prefix:member, 2026-01-31, or text"
 
 
+class _TaxonomyPages(QStackedWidget):
+    """Only the visible workspace may set the window's minimum size."""
+
+    def minimumSizeHint(self):  # type: ignore[override]
+        page = self.currentWidget()
+        if page is None:
+            return super().minimumSizeHint()
+        return page.minimumSizeHint().expandedTo(page.minimumSize())
+
+
 class MainWindow(QMainWindow):
     """Application main window."""
 
@@ -771,7 +781,8 @@ class MainWindow(QMainWindow):
 
         splitter = QSplitter(self)
         splitter.addWidget(self._sidebar)
-        self._taxonomy_pages = QStackedWidget(splitter)
+        self._taxonomy_pages = _TaxonomyPages(splitter)
+        self._taxonomy_pages.currentChanged.connect(self._taxonomy_pages.updateGeometry)
         self._taxonomy_pages.addWidget(self._table_view)
         self._rules_workspace = ValidationRulesWorkspace(
             self._current_taxonomy, missing=missing, parent=self._taxonomy_pages,
