@@ -6,6 +6,9 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from lxml import etree
+
+from bde_xbrl_editor.instance.context_builder import build_dimensional_context
 from bde_xbrl_editor.instance.models import (
     Fact,
 )
@@ -128,6 +131,64 @@ def test_edit_fact_survives_roundtrip(tmp_path: Path) -> None:
     assert len(instance2.facts) == 1
     assert instance2.facts[0].value == "2000.00"
     assert instance2._dirty is False  # noqa: SLF001
+
+
+def test_value_edit_preserves_original_xml_bytes(tmp_path: Path) -> None:
+    path = _write_instance(tmp_path)
+    raw = path.read_bytes()
+    raw = raw.replace(b"?>\n", b"?>\n<?instance-generator id='source'?>\n", 1)
+    raw = raw.replace(b"\n", b"\r\n").replace(b"\r\n  <xbrli:context", b"\n  <xbrli:context")
+    raw = raw.replace(b'"entry.xsd"/>', b"'entry.xsd' />")
+    raw = raw.replace(b'contextRef="C1" unitRef', b"contextRef = 'C1' unitRef")
+    raw = raw.replace(b"  <test:Assets", b"  <!-- keep this comment -->\r\n  <test:Assets")
+    path.write_bytes(b"\xef\xbb\xbf" + raw.rstrip())
+    original = path.read_bytes()
+
+    parser = _make_parser(_make_taxonomy())
+    instance, _ = parser.load(path)
+    serializer = InstanceSerializer()
+    assert serializer.to_xml(instance) == original
+
+    instance.update_fact(0, "3200.00")
+    output = tmp_path / "edited.xbrl"
+    serializer.save(instance, output)
+    assert output.read_bytes() == original.replace(b">1000.00<", b">3200.00<")
+
+    instance.update_fact(0, "4100.00")
+    serializer.save(instance, output)
+    assert output.read_bytes() == original.replace(b">1000.00<", b">4100.00<")
+
+
+def test_new_context_uses_original_prefix_in_both_containers(tmp_path: Path) -> None:
+    path = _write_instance(tmp_path)
+    path.write_bytes(
+        path.read_bytes().replace(b"xbrli:", b"inst:").replace(b"xmlns:xbrli=", b"xmlns:inst=")
+    )
+    instance, _ = _make_parser(_make_taxonomy()).load(path)
+    segment_dim = QName(_TEST_NS, "SegmentDimension")
+    scenario_dim = QName(_TEST_NS, "ScenarioDimension")
+    member = QName(_TEST_NS, "Member")
+    context = build_dimensional_context(
+        instance.entity,
+        instance.period,
+        {segment_dim: member, scenario_dim: member},
+        dim_containers={segment_dim: "segment", scenario_dim: "scenario"},
+    )
+    instance.contexts[context.context_id] = context
+    instance.add_fact(Fact(_ASSETS_QNAME, context.context_id, "EUR", "25", "0"))
+
+    xml = InstanceSerializer().to_xml(instance)
+    root = etree.fromstring(xml)
+    generated = root.find(f'{{{_XBRLI_NS}}}context[@id="{context.context_id}"]')
+    assert generated is not None
+    assert all(
+        element.prefix == "inst"
+        for element in generated.iter()
+        if etree.QName(element).namespace == _XBRLI_NS
+    )
+    assert b"<inst:segment>" in xml
+    assert b"<inst:scenario>" in xml
+    assert b"ns0" not in xml
 
 
 def test_orphaned_facts_preserved_in_roundtrip(tmp_path: Path) -> None:

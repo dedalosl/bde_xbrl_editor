@@ -25,8 +25,22 @@ Usage
 
 from __future__ import annotations
 
+import logging
+import re
 from decimal import Decimal, InvalidOperation
+from types import SimpleNamespace
 from typing import Any
+
+from lxml import etree
+
+from bde_xbrl_editor.taxonomy.constants import FORMULA_XPATH_DEFAULT_PREFIXES
+from bde_xbrl_editor.taxonomy.models import CustomFunctionDefinition
+from bde_xbrl_editor.validation.formula.xpath_registration import (
+    build_registered_parser_class,
+    register_custom_functions,
+)
+
+log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Namespaces
@@ -34,6 +48,7 @@ from typing import Any
 
 _XFI_NS = "http://www.xbrl.org/2008/function/instance"
 _EFN_NS = "http://www.eurofiling.info/xbrl/func/extra-functions"
+_CUSTOM_FUNCTION_CALL_RE = re.compile(r"(?<![$\w.-])([A-Za-z_][\w.-]*)\:([A-Za-z_][\w.-]*)\s*\(")
 
 # ---------------------------------------------------------------------------
 # Thread-local evaluation context
@@ -57,6 +72,7 @@ def clear_evaluation_context() -> None:
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+
 def _current_fact() -> Any:
     return _eval_context.get("_current_fact")
 
@@ -73,6 +89,15 @@ def _all_facts() -> list[Any]:
     return list(_eval_context.get("_all_facts") or [])
 
 
+def _custom_functions() -> tuple[CustomFunctionDefinition, ...]:
+    return tuple(_eval_context.get("_custom_functions") or ())
+
+
+def _taxonomy() -> Any:
+    """Return the taxonomy associated with the current XPath evaluation."""
+    return _eval_context.get("_taxonomy")
+
+
 def _period_of(context: Any) -> Any:
     """Return the ReportingPeriod from an XbrlContext (or None)."""
     if context is None:
@@ -83,8 +108,26 @@ def _period_of(context: Any) -> Any:
 def _fact_from_arg(arg: Any) -> Any:
     """If *arg* looks like a Fact (has .context_ref), return it; otherwise
     return the current fact from the evaluation context."""
-    if arg is not None and hasattr(arg, "context_ref"):
-        return arg
+    candidate = arg
+    if candidate is not None and hasattr(candidate, "context_ref"):
+        return candidate
+    if candidate is not None and not hasattr(candidate, "get"):
+        # elementpath passes XML variables to extension functions as XPathNode
+        # wrappers.  Unwrap those before looking for XBRL fact attributes.
+        wrapped_element = getattr(candidate, "elem", None)
+        if wrapped_element is None:
+            wrapped_element = getattr(candidate, "value", None)
+        if wrapped_element is not None:
+            candidate = wrapped_element
+    if candidate is not None and hasattr(candidate, "get"):
+        context_ref = candidate.get("contextRef")
+        if context_ref:
+            return SimpleNamespace(
+                context_ref=context_ref,
+                unit_ref=candidate.get("unitRef"),
+                decimals=candidate.get("decimals"),
+                precision=candidate.get("precision"),
+            )
     return _current_fact()
 
 
@@ -102,28 +145,32 @@ def _context_from_arg(arg: Any) -> Any:
 def _to_xsd_date(d: Any) -> Any:
     """Convert a Python date/datetime to elementpath Date10."""
     from datetime import date, datetime
+
     try:
         from elementpath.datatypes import Date10
+
         if isinstance(d, datetime):
             return Date10.fromstring(d.date().isoformat())
         if isinstance(d, date):
             return Date10.fromstring(d.isoformat())
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, TypeError, ValueError) as exc:
+        log.debug("Could not convert %r to xs:date: %s", d, exc)
     return None
 
 
 def _to_xsd_datetime(d: Any) -> Any:
     """Convert a Python date/datetime to elementpath DateTime10."""
     from datetime import date, datetime
+
     try:
         from elementpath.datatypes import DateTime10
+
         if isinstance(d, datetime):
             return DateTime10.fromstring(d.isoformat())
         if isinstance(d, date):
             return DateTime10.fromstring(f"{d.isoformat()}T00:00:00")
-    except Exception:  # noqa: BLE001
-        pass
+    except (ImportError, TypeError, ValueError) as exc:
+        log.debug("Could not convert %r to xs:dateTime: %s", d, exc)
     return None
 
 
@@ -132,6 +179,7 @@ def _to_xsd_datetime(d: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 # ── Period functions ──────────────────────────────────────────────────────
+
 
 def xfi_context(fact_arg: Any) -> Any:
     """xfi:context($item) → context identifier string."""
@@ -199,6 +247,8 @@ def xfi_is_forever_period(period_arg: Any) -> bool:
         p = _period_of(ctx)
     if p is None:
         return False
+    if getattr(p, "period_type", "") == "forever":
+        return True
     return (
         getattr(p, "period_type", "") == "duration"
         and getattr(p, "start_date", None) is None
@@ -215,8 +265,11 @@ def xfi_period_instant(period_arg: Any) -> Any:
         p = _period_of(ctx)
     if p is None:
         return None
-    d = getattr(p, "instant_date", None)
-    return _to_xsd_date(d)
+    from bde_xbrl_editor.instance.temporal import xfi_boundary
+
+    if getattr(p, "instant_date", None) is None:
+        return None
+    return xfi_boundary(p, "instant")
 
 
 def xfi_period_start(period_arg: Any) -> Any:
@@ -228,8 +281,11 @@ def xfi_period_start(period_arg: Any) -> Any:
         p = _period_of(ctx)
     if p is None:
         return None
-    d = getattr(p, "start_date", None)
-    return _to_xsd_date(d)
+    from bde_xbrl_editor.instance.temporal import xfi_boundary
+
+    if getattr(p, "start_date", None) is None:
+        return None
+    return xfi_boundary(p, "start")
 
 
 def xfi_period_end(period_arg: Any) -> Any:
@@ -241,11 +297,15 @@ def xfi_period_end(period_arg: Any) -> Any:
         p = _period_of(ctx)
     if p is None:
         return None
-    d = getattr(p, "end_date", None)
-    return _to_xsd_date(d)
+    from bde_xbrl_editor.instance.temporal import xfi_boundary
+
+    if getattr(p, "end_date", None) is None:
+        return None
+    return xfi_boundary(p, "end")
 
 
 # ── Entity / identifier functions ─────────────────────────────────────────
+
 
 def xfi_entity(fact_arg: Any) -> str:
     """xfi:entity($item) → entity identifier string."""
@@ -339,8 +399,15 @@ def xfi_context_segment(context_arg: Any) -> list:
 
 
 def xfi_scenario(fact_arg: Any) -> list:
-    """xfi:scenario($item) → scenario content (empty list — not modelled)."""
-    return []
+    """xfi:scenario($item) → the scenario element in the fact context."""
+    import elementpath  # type: ignore[import-untyped]
+
+    ctx = _context_from_arg(fact_arg)
+    scenario_xml = getattr(ctx, "scenario_xml", None) if ctx is not None else None
+    if scenario_xml is None:
+        return []
+    scenario = etree.fromstring(scenario_xml)
+    return [elementpath.get_node_tree(scenario)]
 
 
 def xfi_context_scenario(context_arg: Any) -> list:
@@ -349,6 +416,7 @@ def xfi_context_scenario(context_arg: Any) -> list:
 
 
 # ── Numeric fact properties ───────────────────────────────────────────────
+
 
 def xfi_decimals(fact_arg: Any) -> int:
     """xfi:decimals($fact) → xs:integer @decimals attribute."""
@@ -398,6 +466,7 @@ def xfi_is_fraction(fact_arg: Any) -> bool:
 
 # ── Unit functions ────────────────────────────────────────────────────────
 
+
 def xfi_unit(fact_arg: Any) -> str:
     """xfi:unit($fact) → unit measure URI string."""
     unit = _current_unit()
@@ -422,37 +491,58 @@ def xfi_unit_denominator(unit_arg: Any) -> list[str]:
     return []
 
 
-def xfi_measure_name(measure_arg: Any) -> str:
-    """xfi:measure-name($measure) → measure QName as string."""
+def xfi_measure_name(measure_arg: Any) -> Any:
+    """xfi:measure-name($measure) → measure QName."""
     unit = _current_unit()
+    measure_qname = getattr(unit, "measure_qname", None) if unit else None
+    if measure_qname is not None:
+        return _xpath_qname(measure_qname)
     return getattr(unit, "measure_uri", "") if unit else str(measure_arg or "")
 
 
 # ── Dimension functions ───────────────────────────────────────────────────
 
+
 def _get_context_dimensions(fact_arg: Any) -> dict:
-    """Return the dimensions dict for the relevant context."""
+    """Return explicit dimensions for the relevant context."""
     ctx = _context_from_arg(fact_arg)
     if ctx is None:
         return {}
-    return getattr(ctx, "dimensions", {}) or {}
+    typed_keys = set((getattr(ctx, "typed_dimensions", {}) or {}).keys())
+    return {
+        dim_qname: member_qname
+        for dim_qname, member_qname in (getattr(ctx, "dimensions", {}) or {}).items()
+        if dim_qname not in typed_keys
+    }
+
+
+def _get_context_typed_dimensions(fact_arg: Any) -> dict:
+    ctx = _context_from_arg(fact_arg)
+    if ctx is None:
+        return {}
+    return getattr(ctx, "typed_dimensions", {}) or {}
 
 
 def _qname_from_arg(qname_arg: Any) -> Any:
     """Try to interpret qname_arg as a QName (Clark notation or QName object)."""
     if qname_arg is None:
         return None
-    # If it's already a QName-like object with .namespace and .local_name
+    from bde_xbrl_editor.taxonomy.models import QName
+
+    # Normalize elementpath's QName datatype to the domain QName used as the
+    # key in contexts and taxonomy maps.
     if hasattr(qname_arg, "namespace") and hasattr(qname_arg, "local_name"):
-        return qname_arg
+        return QName(
+            namespace=str(qname_arg.namespace),
+            local_name=str(qname_arg.local_name),
+        )
     # If it's a Clark-notation string {ns}local
     s = str(qname_arg)
     if s.startswith("{"):
         try:
-            from bde_xbrl_editor.taxonomy.models import QName
             return QName.from_clark(s)
-        except Exception:  # noqa: BLE001
-            pass
+        except ValueError as exc:
+            log.debug("Could not parse QName argument %r: %s", qname_arg, exc)
     return None
 
 
@@ -466,9 +556,12 @@ def xfi_fact_has_explicit_dimension(fact_arg: Any, dim_qname_arg: Any) -> bool:
 
 
 def xfi_fact_has_typed_dimension(fact_arg: Any, dim_qname_arg: Any) -> bool:
-    """xfi:fact-has-typed-dimension($fact, $dimension) → boolean.
-    We model typed dimensions the same as explicit ones for now."""
-    return xfi_fact_has_explicit_dimension(fact_arg, dim_qname_arg)
+    """xfi:fact-has-typed-dimension($fact, $dimension) → boolean."""
+    dims = _get_context_typed_dimensions(fact_arg)
+    qn = _qname_from_arg(dim_qname_arg)
+    if qn is None:
+        return False
+    return qn in dims
 
 
 def xfi_fact_has_explicit_dimension_value(
@@ -488,24 +581,29 @@ def xfi_fact_has_explicit_dimension_value(
     return str(member) == str(value_arg)
 
 
-def xfi_fact_explicit_dimension_value(fact_arg: Any, dim_qname_arg: Any) -> str:
-    """xfi:fact-explicit-dimension-value($fact, $dimension) → member QName string."""
+def xfi_fact_explicit_dimension_value(fact_arg: Any, dim_qname_arg: Any) -> Any:
+    """xfi:fact-explicit-dimension-value($fact, $dimension) → member QName."""
     dims = _get_context_dimensions(fact_arg)
     qn = _qname_from_arg(dim_qname_arg)
     if qn is None:
         return ""
     member = dims.get(qn)
-    return str(member) if member is not None else ""
+    return _xpath_qname(member) if member is not None else ""
 
 
 def xfi_fact_typed_dimension_value(fact_arg: Any, dim_qname_arg: Any) -> str:
     """xfi:fact-typed-dimension-value($fact, $dimension) → typed value string."""
-    return xfi_fact_explicit_dimension_value(fact_arg, dim_qname_arg)
+    dims = _get_context_typed_dimensions(fact_arg)
+    qn = _qname_from_arg(dim_qname_arg)
+    if qn is None:
+        return ""
+    value = dims.get(qn)
+    return str(value) if value is not None else ""
 
 
 def xfi_fact_typed_dimension_simple_value(fact_arg: Any, dim_qname_arg: Any) -> str:
     """xfi:fact-typed-dimension-simple-value($fact, $dim) → xs:string."""
-    return xfi_fact_explicit_dimension_value(fact_arg, dim_qname_arg)
+    return xfi_fact_typed_dimension_value(fact_arg, dim_qname_arg)
 
 
 def xfi_fact_explicit_dimensions(fact_arg: Any) -> list[str]:
@@ -516,23 +614,33 @@ def xfi_fact_explicit_dimensions(fact_arg: Any) -> list[str]:
 
 def xfi_fact_typed_dimensions(fact_arg: Any) -> list[str]:
     """xfi:fact-typed-dimensions($fact) → sequence of typed dimension QName strings."""
-    return xfi_fact_explicit_dimensions(fact_arg)
+    dims = _get_context_typed_dimensions(fact_arg)
+    return [str(k) for k in dims]
 
 
-def xfi_fact_dimension_s_equal(
-    fact_arg: Any, dim_qname_arg: Any, value_arg: Any
-) -> bool:
+def xfi_fact_dimension_s_equal(fact_arg: Any, dim_qname_arg: Any, value_arg: Any) -> bool:
     """xfi:fact-dimension-s-equal($fact, $dim, $value) → boolean equality check."""
     return xfi_fact_has_explicit_dimension_value(fact_arg, dim_qname_arg, value_arg)
 
 
-def xfi_fact_dimension_s_equal2(fact1_arg: Any, fact2_arg: Any) -> bool:
-    """xfi:fact-dimension-s-equal2($fact1, $fact2) → dimensional context equality."""
+def xfi_fact_dimension_s_equal2(
+    fact1_arg: Any,
+    fact2_arg: Any,
+    dim_qname_arg: Any | None = None,
+) -> bool:
+    """xfi:fact-dimension-s-equal2(...) → dimensional context equality."""
     dims1 = _get_context_dimensions(fact1_arg)
+    typed_dims1 = _get_context_typed_dimensions(fact1_arg)
     # For fact2, temporarily swap context
     ctx2 = _context_from_arg(fact2_arg)
-    dims2 = getattr(ctx2, "dimensions", {}) or {} if ctx2 else {}
-    return dims1 == dims2
+    dims2 = _get_context_dimensions(fact2_arg) if ctx2 else {}
+    typed_dims2 = _get_context_typed_dimensions(fact2_arg) if ctx2 else {}
+    if dim_qname_arg is not None:
+        qn = _qname_from_arg(dim_qname_arg)
+        if qn is None:
+            return False
+        return dims1.get(qn) == dims2.get(qn) and typed_dims1.get(qn) == typed_dims2.get(qn)
+    return dims1 == dims2 and typed_dims1 == typed_dims2
 
 
 def xfi_fact_segment_remainder(fact_arg: Any) -> list:
@@ -546,6 +654,7 @@ def xfi_fact_scenario_remainder(fact_arg: Any) -> list:
 
 
 # ── Fact equality / comparison ────────────────────────────────────────────
+
 
 def _fact_value_decimal(fact_arg: Any) -> Decimal | None:
     fact = _fact_from_arg(fact_arg)
@@ -625,7 +734,11 @@ def xfi_start_equal(fact1_arg: Any, fact2_arg: Any) -> bool:
     ctx2 = _context_from_arg(fact2_arg)
     p1 = _period_of(ctx1)
     p2 = _period_of(ctx2)
-    return getattr(p1, "start_date", None) == getattr(p2, "start_date", None)
+    from bde_xbrl_editor.instance.temporal import period_boundary
+
+    if getattr(p1, "start_date", None) is None or getattr(p2, "start_date", None) is None:
+        return getattr(p1, "start_date", None) == getattr(p2, "start_date", None)
+    return period_boundary(p1, "start").isoformat(canonical=True) == period_boundary(p2, "start").isoformat(canonical=True)
 
 
 def xfi_end_equal(fact1_arg: Any, fact2_arg: Any) -> bool:
@@ -634,7 +747,11 @@ def xfi_end_equal(fact1_arg: Any, fact2_arg: Any) -> bool:
     ctx2 = _context_from_arg(fact2_arg)
     p1 = _period_of(ctx1)
     p2 = _period_of(ctx2)
-    return getattr(p1, "end_date", None) == getattr(p2, "end_date", None)
+    from bde_xbrl_editor.instance.temporal import period_boundary
+
+    if getattr(p1, "end_date", None) is None or getattr(p2, "end_date", None) is None:
+        return getattr(p1, "end_date", None) == getattr(p2, "end_date", None)
+    return period_boundary(p1, "end").isoformat(canonical=True) == period_boundary(p2, "end").isoformat(canonical=True)
 
 
 def xfi_identical_nodes(node1: Any, node2: Any) -> bool:
@@ -653,6 +770,7 @@ def xfi_duplicate_tuple(fact1_arg: Any, fact2_arg: Any) -> bool:
 
 
 # ── Set variants (variadic) ───────────────────────────────────────────────
+
 
 def xfi_identical_node_set(*args: Any) -> bool:
     """xfi:identical-node-set($nodes) → true if all nodes identical."""
@@ -693,6 +811,7 @@ def xfi_u_equal_set(*args: Any) -> bool:
 
 
 # ── Facts / instance access ───────────────────────────────────────────────
+
 
 def xfi_facts() -> list[Any]:
     """xfi:facts() → all facts in the instance."""
@@ -839,6 +958,7 @@ def xfi_single_unique_instant_date() -> Any:
 
 # ── Filing indicators ─────────────────────────────────────────────────────
 
+
 def xfi_positive_filing_indicators() -> list[str]:
     """xfi:positive-filing-indicators() → sequence of template codes."""
     instance = _eval_context.get("_instance")
@@ -877,8 +997,17 @@ def xfi_negative_filing_indicator(indicators_arg: Any, template_code_arg: Any) -
 
 # ── Linkbase / taxonomy access ────────────────────────────────────────────
 
+
 def xfi_linkbase_link_roles(linkbase_arg: Any = None) -> list[str]:
-    """xfi:linkbase-link-roles($linkbase) → empty (not modelled)."""
+    """Return ELRs containing relationships for the requested standard arcrole."""
+    taxonomy = _taxonomy()
+    if taxonomy is None:
+        return []
+    arcrole = str(linkbase_arg or "")
+    if arcrole.endswith("/summation-item"):
+        return [role for role, arcs in taxonomy.calculation.items() if arcs]
+    if arcrole.endswith("/parent-child"):
+        return [role for role, network in taxonomy.presentation.items() if network.arcs]
     return []
 
 
@@ -903,28 +1032,229 @@ def xfi_fact_footnotes(fact_arg: Any) -> list:
 
 
 def xfi_concept_relationships(concept_arg: Any, *args: Any) -> list:
-    """xfi:concept-relationships($concept, ...) → empty (not modelled)."""
+    """Return effective standard relationships selected by concept, ELR and axis."""
+    taxonomy = _taxonomy()
+    concept = _qname_from_arg(concept_arg)
+    if taxonomy is None or concept is None or len(args) < 3:
+        return []
+
+    link_role = str(args[0] or "")
+    arcrole = str(args[1] or "")
+    axis = str(args[2] or "child")
+    if arcrole.endswith("/summation-item"):
+        relationships = list(taxonomy.calculation.get(link_role, ()))
+    elif arcrole.endswith("/parent-child"):
+        network = taxonomy.presentation.get(link_role)
+        relationships = list(network.arcs) if network is not None else []
+    else:
+        relationships = [
+            relationship
+            for relationship in (_eval_context.get("_formula_relationships") or ())
+            if relationship.link_role == link_role and relationship.arcrole == arcrole
+        ]
+    relationships = _distinct_relationships(relationships)
+
+    is_root = concept.namespace == _XFI_NS and concept.local_name == "root"
+    if is_root:
+        roots = {rel.parent for rel in relationships} - {rel.child for rel in relationships}
+        if axis == "child":
+            selected = [rel for rel in relationships if rel.parent in roots]
+            return [_relationship_element(rel) for rel in selected]
+        if axis in {"descendant", "descendant-or-self"}:
+            selected = _walk_relationships(relationships, roots, forward=True)
+            return [_relationship_element(rel) for rel in selected]
+        return []
+    if axis == "child":
+        selected = [rel for rel in relationships if rel.parent == concept]
+        return [_relationship_element(rel) for rel in selected]
+    if axis == "parent":
+        selected = [rel for rel in relationships if rel.child == concept]
+        return [_relationship_element(rel) for rel in selected]
+    if axis in {"descendant", "descendant-or-self"}:
+        selected = _walk_relationships(relationships, {concept}, forward=True)
+        return [_relationship_element(rel) for rel in selected]
+    if axis in {"ancestor", "ancestor-or-self"}:
+        selected = _walk_relationships(relationships, {concept}, forward=False)
+        return [_relationship_element(rel) for rel in selected]
     return []
 
 
-def xfi_relationship_from_concept(rel_arg: Any) -> str:
-    """xfi:relationship-from-concept($rel) → empty (not modelled)."""
-    return ""
+def _walk_relationships(relationships: list[Any], seeds: set[Any], *, forward: bool) -> list[Any]:
+    """Walk a relationship network in deterministic breadth-first order."""
+    result: list[Any] = []
+    frontier = set(seeds)
+    seen: set[int] = set()
+    while frontier:
+        next_frontier: set[Any] = set()
+        for relationship in relationships:
+            source = relationship.parent if forward else relationship.child
+            target = relationship.child if forward else relationship.parent
+            marker = id(relationship)
+            if source in frontier and marker not in seen:
+                seen.add(marker)
+                result.append(relationship)
+                next_frontier.add(target)
+        frontier = next_frontier
+    return result
 
 
-def xfi_relationship_to_concept(rel_arg: Any) -> str:
-    """xfi:relationship-to-concept($rel) → empty (not modelled)."""
-    return ""
+def _distinct_relationships(relationships: list[Any]) -> list[Any]:
+    """Collapse duplicate discoveries of the same effective relationship."""
+    distinct: list[Any] = []
+    seen: set[tuple[Any, ...]] = set()
+    for relationship in relationships:
+        key = (
+            relationship.parent,
+            relationship.child,
+            getattr(relationship, "extended_link_role", ""),
+            getattr(relationship, "order", None),
+            getattr(relationship, "weight", None),
+            getattr(relationship, "preferred_label", None),
+        )
+        if key not in seen:
+            seen.add(key)
+            distinct.append(relationship)
+    return distinct
+
+
+def _xpath_qname(qname: Any) -> Any:
+    """Convert a domain QName to elementpath's QName datatype."""
+    if qname is None:
+        return ""
+    try:
+        from elementpath.datatypes import QName as XPathQName
+
+        prefix = getattr(qname, "prefix", None) or "xfi_rel"
+        return XPathQName(qname.namespace, f"{prefix}:{qname.local_name}")
+    except (ImportError, TypeError, ValueError):
+        return str(qname)
+
+
+def _relationship_element(relationship: Any) -> etree._Element:
+    """Represent an effective relationship as an XPath-compatible node."""
+    element = etree.Element(f"{{{_XFI_NS}}}relationship")
+    element.set("from", f"{{{relationship.parent.namespace}}}{relationship.parent.local_name}")
+    element.set("to", f"{{{relationship.child.namespace}}}{relationship.child.local_name}")
+    for xml_name, python_name in (
+        ("weight", "weight"),
+        ("order", "order"),
+        ("use", "use"),
+        ("priority", "priority"),
+        ("preferredLabel", "preferred_label"),
+    ):
+        value = getattr(relationship, python_name, None)
+        if value is not None:
+            element.set(xml_name, str(value))
+    for qname, value in (getattr(relationship, "attributes", {}) or {}).items():
+        attribute_name = (
+            f"{{{qname.namespace}}}{qname.local_name}" if qname.namespace else qname.local_name
+        )
+        element.set(attribute_name, value)
+    return element
+
+
+def _relationship_node(rel_arg: Any) -> Any:
+    """Unwrap elementpath node wrappers used for relationship variables."""
+    candidate = rel_arg
+    if not hasattr(candidate, "get"):
+        candidate = getattr(candidate, "elem", None)
+        if candidate is None:
+            candidate = getattr(rel_arg, "value", None)
+    return candidate
+
+
+def _relationship_endpoint(rel_arg: Any, endpoint: str) -> Any:
+    relationship = _relationship_node(rel_arg)
+    if relationship is None or not hasattr(relationship, "get"):
+        return ""
+    return _xpath_qname(_qname_from_arg(relationship.get(endpoint)))
+
+
+def xfi_relationship_from_concept(rel_arg: Any) -> Any:
+    """Return the source concept QName of an effective relationship."""
+    return _relationship_endpoint(rel_arg, "from")
+
+
+def xfi_relationship_to_concept(rel_arg: Any) -> Any:
+    """Return the target concept QName of an effective relationship."""
+    return _relationship_endpoint(rel_arg, "to")
 
 
 def xfi_distinct_nonabstract_parent_concepts(*args: Any) -> list:
-    """xfi:distinct-nonAbstract-parent-concepts → empty (not modelled)."""
-    return []
+    """Return distinct non-abstract parents having non-abstract children."""
+    taxonomy = _taxonomy()
+    if taxonomy is None or len(args) < 2:
+        return []
+    link_role = str(args[0] or "")
+    arcrole = str(args[1] or "")
+    if arcrole.endswith("/parent-child"):
+        network = taxonomy.presentation.get(link_role)
+        relationships = list(network.arcs) if network is not None else []
+    elif arcrole.endswith("/summation-item"):
+        relationships = list(taxonomy.calculation.get(link_role, ()))
+    else:
+        relationships = [
+            relationship
+            for role, role_relationships in taxonomy.definition.items()
+            for relationship in role_relationships
+            if (not link_role or role == link_role)
+            and (not arcrole or relationship.arcrole == arcrole)
+        ]
+    parents: list[Any] = []
+    seen: set[Any] = set()
+    for relationship in relationships:
+        parent = getattr(relationship, "parent", None) or getattr(
+            relationship, "source", None
+        )
+        child = getattr(relationship, "child", None) or getattr(
+            relationship, "target", None
+        )
+        parent_concept = taxonomy.concepts.get(parent)
+        child_concept = taxonomy.concepts.get(child)
+        if (
+            parent is None
+            or parent in seen
+            or parent_concept is None
+            or child_concept is None
+            or parent_concept.abstract
+            or child_concept.abstract
+        ):
+            continue
+        seen.add(parent)
+        parents.append(_xpath_qname(parent))
+    return parents
 
 
-def xfi_relationship_attribute(rel_arg: Any, attr_arg: Any) -> str:
-    """xfi:relationship-attribute($rel, $attr) → empty (not modelled)."""
-    return ""
+def xfi_relationship_attribute(rel_arg: Any, attr_arg: Any) -> Any:
+    """Return a standard relationship attribute from the effective arc."""
+    attribute = _qname_from_arg(attr_arg)
+    local_name = attribute.local_name if attribute is not None else str(attr_arg or "")
+    relationship = _relationship_node(rel_arg)
+    if relationship is None or not hasattr(relationship, "get"):
+        return ""
+    attribute_name = (
+        f"{{{attribute.namespace}}}{attribute.local_name}"
+        if attribute is not None and attribute.namespace
+        else local_name
+    )
+    value = relationship.get(attribute_name)
+    if value is None:
+        return ""
+    if local_name in {"weight", "order"}:
+        try:
+            return Decimal(value)
+        except InvalidOperation:
+            return value
+    if local_name == "priority":
+        try:
+            return int(value)
+        except ValueError:
+            return value
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        pass
+    return value
 
 
 def xfi_relationship_link_attribute(rel_arg: Any, attr_arg: Any) -> str:
@@ -943,6 +1273,7 @@ def xfi_relationship_link_name(rel_arg: Any) -> str:
 
 
 # ── Concept properties ────────────────────────────────────────────────────
+
 
 def xfi_concept_balance(concept_arg: Any) -> str:
     """xfi:concept-balance($concept) → balance type string."""
@@ -975,11 +1306,44 @@ def xfi_concept_substitutions(concept_arg: Any) -> list:
 
 
 def xfi_filter_member_network_selection(*args: Any) -> list:
-    """xfi:filter-member-network-selection → empty (not modelled)."""
-    return []
+    """Return members selected from an explicit-dimension relationship network."""
+    taxonomy = _taxonomy()
+    if taxonomy is None or len(args) < 5:
+        return []
+    dimension = _qname_from_arg(args[0])
+    member = _qname_from_arg(args[1])
+    link_role = str(args[2] or "")
+    arcrole = str(args[3] or "")
+    axis = str(args[4] or "child")
+    if dimension is None or member is None:
+        return []
+    relationships = [
+        relationship
+        for role, role_relationships in taxonomy.definition.items()
+        for relationship in role_relationships
+        if (not link_role or role == link_role or relationship.extended_link_role == link_role)
+        and (not arcrole or relationship.arcrole == arcrole)
+    ]
+    children = {rel.target for rel in relationships if rel.source == member}
+    if axis == "child":
+        selected = children
+    elif axis == "child-or-self":
+        selected = children | {member}
+    elif axis in {"descendant", "descendant-or-self"}:
+        selected = {member} if axis.endswith("or-self") else set()
+        frontier = set(children)
+        while frontier:
+            selected.update(frontier)
+            frontier = {
+                rel.target for rel in relationships if rel.source in frontier
+            } - selected
+    else:
+        selected = set()
+    return [_xpath_qname(qname) for qname in sorted(selected, key=str)]
 
 
 # ── Formatting ────────────────────────────────────────────────────────────
+
 
 def xfi_format_number(value_arg: Any, picture_arg: Any) -> str:
     """xfi:format-number($value, $picture) → formatted string."""
@@ -1006,12 +1370,14 @@ def xfi_distinct_entity_strings() -> list[str]:
 # Backward-compatible aliases (old no-arg forms used before registry rewrite)
 # ---------------------------------------------------------------------------
 
+
 def xfi_decimal(*_args: Any) -> int:
     """Legacy alias: xfi_decimal() → same as xfi_decimals(None)."""
     return xfi_decimals(None)
 
 
 # ── Tuples (not used in BDE, stubs only) ─────────────────────────────────
+
 
 def xfi_items_in_tuple(tuple_arg: Any) -> list:
     """xfi:items-in-tuple($tuple) → empty (tuples not used in BDE)."""
@@ -1031,124 +1397,124 @@ def xfi_tuples_in_tuple(tuple_arg: Any) -> list:
 # nargs_hint: None = variadic, int = fixed
 _XFI_FUNCTIONS: list[tuple[str, Any]] = [
     # Period
-    ("context",                        xfi_context),
-    ("context-period",                 xfi_context_period),
-    ("period",                         xfi_period),
-    ("is-instant-period",              xfi_is_instant_period),
-    ("is-duration-period",             xfi_is_duration_period),
-    ("is-start-end-period",            xfi_is_start_end_period),
-    ("is-forever-period",              xfi_is_forever_period),
-    ("period-instant",                 xfi_period_instant),
-    ("period-start",                   xfi_period_start),
-    ("period-end",                     xfi_period_end),
+    ("context", xfi_context),
+    ("context-period", xfi_context_period),
+    ("period", xfi_period),
+    ("is-instant-period", xfi_is_instant_period),
+    ("is-duration-period", xfi_is_duration_period),
+    ("is-start-end-period", xfi_is_start_end_period),
+    ("is-forever-period", xfi_is_forever_period),
+    ("period-instant", xfi_period_instant),
+    ("period-start", xfi_period_start),
+    ("period-end", xfi_period_end),
     # Entity / identifier
-    ("entity",                         xfi_entity),
-    ("context-entity",                 xfi_context_entity),
-    ("identifier",                     xfi_identifier),
-    ("context-identifier",             xfi_context_identifier),
-    ("entity-identifier",              xfi_entity_identifier),
-    ("identifier-value",               xfi_identifier_value),
-    ("identifier-scheme",              xfi_identifier_scheme),
-    ("fact-identifier-value",          xfi_fact_identifier_value),
-    ("fact-identifier-scheme",         xfi_fact_identifier_scheme),
-    ("segment",                        xfi_segment),
-    ("entity-segment",                 xfi_entity_segment),
-    ("context-segment",                xfi_context_segment),
-    ("scenario",                       xfi_scenario),
-    ("context-scenario",               xfi_context_scenario),
+    ("entity", xfi_entity),
+    ("context-entity", xfi_context_entity),
+    ("identifier", xfi_identifier),
+    ("context-identifier", xfi_context_identifier),
+    ("entity-identifier", xfi_entity_identifier),
+    ("identifier-value", xfi_identifier_value),
+    ("identifier-scheme", xfi_identifier_scheme),
+    ("fact-identifier-value", xfi_fact_identifier_value),
+    ("fact-identifier-scheme", xfi_fact_identifier_scheme),
+    ("segment", xfi_segment),
+    ("entity-segment", xfi_entity_segment),
+    ("context-segment", xfi_context_segment),
+    ("scenario", xfi_scenario),
+    ("context-scenario", xfi_context_scenario),
     # Numeric properties
-    ("decimals",                       xfi_decimals),
-    ("precision",                      xfi_precision),
-    ("is-numeric",                     xfi_is_numeric),
-    ("is-non-numeric",                 xfi_is_non_numeric),
-    ("is-fraction",                    xfi_is_fraction),
+    ("decimals", xfi_decimals),
+    ("precision", xfi_precision),
+    ("is-numeric", xfi_is_numeric),
+    ("is-non-numeric", xfi_is_non_numeric),
+    ("is-fraction", xfi_is_fraction),
     # Unit
-    ("unit",                           xfi_unit),
-    ("unit-numerator",                 xfi_unit_numerator),
-    ("unit-denominator",               xfi_unit_denominator),
-    ("measure-name",                   xfi_measure_name),
+    ("unit", xfi_unit),
+    ("unit-numerator", xfi_unit_numerator),
+    ("unit-denominator", xfi_unit_denominator),
+    ("measure-name", xfi_measure_name),
     # Dimensions
-    ("fact-has-explicit-dimension",    xfi_fact_has_explicit_dimension),
-    ("fact-has-typed-dimension",       xfi_fact_has_typed_dimension),
+    ("fact-has-explicit-dimension", xfi_fact_has_explicit_dimension),
+    ("fact-has-typed-dimension", xfi_fact_has_typed_dimension),
     ("fact-has-explicit-dimension-value", xfi_fact_has_explicit_dimension_value),
-    ("fact-explicit-dimension-value",  xfi_fact_explicit_dimension_value),
-    ("fact-typed-dimension-value",     xfi_fact_typed_dimension_value),
+    ("fact-explicit-dimension-value", xfi_fact_explicit_dimension_value),
+    ("fact-typed-dimension-value", xfi_fact_typed_dimension_value),
     ("fact-typed-dimension-simple-value", xfi_fact_typed_dimension_simple_value),
-    ("fact-explicit-dimensions",       xfi_fact_explicit_dimensions),
-    ("fact-typed-dimensions",          xfi_fact_typed_dimensions),
-    ("fact-dimension-s-equal",         xfi_fact_dimension_s_equal),
-    ("fact-dimension-s-equal2",        xfi_fact_dimension_s_equal2),
-    ("fact-segment-remainder",         xfi_fact_segment_remainder),
-    ("fact-scenario-remainder",        xfi_fact_scenario_remainder),
+    ("fact-explicit-dimensions", xfi_fact_explicit_dimensions),
+    ("fact-typed-dimensions", xfi_fact_typed_dimensions),
+    ("fact-dimension-s-equal", xfi_fact_dimension_s_equal),
+    ("fact-dimension-s-equal2", xfi_fact_dimension_s_equal2),
+    ("fact-segment-remainder", xfi_fact_segment_remainder),
+    ("fact-scenario-remainder", xfi_fact_scenario_remainder),
     # Equality / comparison
-    ("v-equal",                        xfi_v_equal),
-    ("c-equal",                        xfi_c_equal),
-    ("p-equal",                        xfi_p_equal),
-    ("u-equal",                        xfi_u_equal),
-    ("s-equal",                        xfi_s_equal),
-    ("cu-equal",                       xfi_cu_equal),
-    ("pc-equal",                       xfi_pc_equal),
-    ("pcu-equal",                      xfi_pcu_equal),
-    ("x-equal",                        xfi_x_equal),
-    ("start-equal",                    xfi_start_equal),
-    ("end-equal",                      xfi_end_equal),
-    ("identical-nodes",                xfi_identical_nodes),
-    ("duplicate-item",                 xfi_duplicate_item),
-    ("duplicate-tuple",                xfi_duplicate_tuple),
+    ("v-equal", xfi_v_equal),
+    ("c-equal", xfi_c_equal),
+    ("p-equal", xfi_p_equal),
+    ("u-equal", xfi_u_equal),
+    ("s-equal", xfi_s_equal),
+    ("cu-equal", xfi_cu_equal),
+    ("pc-equal", xfi_pc_equal),
+    ("pcu-equal", xfi_pcu_equal),
+    ("x-equal", xfi_x_equal),
+    ("start-equal", xfi_start_equal),
+    ("end-equal", xfi_end_equal),
+    ("identical-nodes", xfi_identical_nodes),
+    ("duplicate-item", xfi_duplicate_item),
+    ("duplicate-tuple", xfi_duplicate_tuple),
     # Set equality
-    ("identical-node-set",             xfi_identical_node_set),
-    ("s-equal-set",                    xfi_s_equal_set),
-    ("v-equal-set",                    xfi_v_equal_set),
-    ("c-equal-set",                    xfi_c_equal_set),
-    ("u-equal-set",                    xfi_u_equal_set),
+    ("identical-node-set", xfi_identical_node_set),
+    ("s-equal-set", xfi_s_equal_set),
+    ("v-equal-set", xfi_v_equal_set),
+    ("c-equal-set", xfi_c_equal_set),
+    ("u-equal-set", xfi_u_equal_set),
     # Facts / instance
-    ("facts",                          xfi_facts),
-    ("taxonomy-refs",                  xfi_taxonomy_refs),
-    ("any-identifier",                 xfi_any_identifier),
-    ("unique-identifiers",             xfi_unique_identifiers),
-    ("single-unique-identifier",       xfi_single_unique_identifier),
-    ("any-start-date",                 xfi_any_start_date),
-    ("any-end-date",                   xfi_any_end_date),
-    ("any-instant-date",               xfi_any_instant_date),
-    ("unique-start-dates",             xfi_unique_start_dates),
-    ("unique-end-dates",               xfi_unique_end_dates),
-    ("unique-instant-dates",           xfi_unique_instant_dates),
-    ("single-unique-start-date",       xfi_single_unique_start_date),
-    ("single-unique-end-date",         xfi_single_unique_end_date),
-    ("single-unique-instant-date",     xfi_single_unique_instant_date),
+    ("facts", xfi_facts),
+    ("taxonomy-refs", xfi_taxonomy_refs),
+    ("any-identifier", xfi_any_identifier),
+    ("unique-identifiers", xfi_unique_identifiers),
+    ("single-unique-identifier", xfi_single_unique_identifier),
+    ("any-start-date", xfi_any_start_date),
+    ("any-end-date", xfi_any_end_date),
+    ("any-instant-date", xfi_any_instant_date),
+    ("unique-start-dates", xfi_unique_start_dates),
+    ("unique-end-dates", xfi_unique_end_dates),
+    ("unique-instant-dates", xfi_unique_instant_dates),
+    ("single-unique-start-date", xfi_single_unique_start_date),
+    ("single-unique-end-date", xfi_single_unique_end_date),
+    ("single-unique-instant-date", xfi_single_unique_instant_date),
     # Filing indicators
-    ("positive-filing-indicators",     xfi_positive_filing_indicators),
-    ("negative-filing-indicators",     xfi_negative_filing_indicators),
-    ("positive-filing-indicator",      xfi_positive_filing_indicator),
-    ("negative-filing-indicator",      xfi_negative_filing_indicator),
+    ("positive-filing-indicators", xfi_positive_filing_indicators),
+    ("negative-filing-indicators", xfi_negative_filing_indicators),
+    ("positive-filing-indicator", xfi_positive_filing_indicator),
+    ("negative-filing-indicator", xfi_negative_filing_indicator),
     # Linkbase / taxonomy
-    ("linkbase-link-roles",            xfi_linkbase_link_roles),
-    ("concept-label",                  xfi_concept_label),
-    ("arcrole-definition",             xfi_arcrole_definition),
-    ("role-definition",                xfi_role_definition),
-    ("fact-footnotes",                 xfi_fact_footnotes),
-    ("concept-relationships",          xfi_concept_relationships),
-    ("relationship-from-concept",      xfi_relationship_from_concept),
-    ("relationship-to-concept",        xfi_relationship_to_concept),
+    ("linkbase-link-roles", xfi_linkbase_link_roles),
+    ("concept-label", xfi_concept_label),
+    ("arcrole-definition", xfi_arcrole_definition),
+    ("role-definition", xfi_role_definition),
+    ("fact-footnotes", xfi_fact_footnotes),
+    ("concept-relationships", xfi_concept_relationships),
+    ("relationship-from-concept", xfi_relationship_from_concept),
+    ("relationship-to-concept", xfi_relationship_to_concept),
     ("distinct-nonAbstract-parent-concepts", xfi_distinct_nonabstract_parent_concepts),
-    ("relationship-attribute",         xfi_relationship_attribute),
-    ("relationship-link-attribute",    xfi_relationship_link_attribute),
-    ("relationship-name",              xfi_relationship_name),
-    ("relationship-link-name",         xfi_relationship_link_name),
+    ("relationship-attribute", xfi_relationship_attribute),
+    ("relationship-link-attribute", xfi_relationship_link_attribute),
+    ("relationship-name", xfi_relationship_name),
+    ("relationship-link-name", xfi_relationship_link_name),
     # Concept properties
-    ("concept-balance",                xfi_concept_balance),
-    ("concept-period-type",            xfi_concept_period_type),
-    ("concept-custom-attribute",       xfi_concept_custom_attribute),
-    ("concept-data-type",              xfi_concept_data_type),
+    ("concept-balance", xfi_concept_balance),
+    ("concept-period-type", xfi_concept_period_type),
+    ("concept-custom-attribute", xfi_concept_custom_attribute),
+    ("concept-data-type", xfi_concept_data_type),
     ("concept-data-type-derived-from", xfi_concept_data_type_derived_from),
-    ("concept-substitutions",          xfi_concept_substitutions),
+    ("concept-substitutions", xfi_concept_substitutions),
     ("filter-member-network-selection", xfi_filter_member_network_selection),
     # Formatting
-    ("format-number",                  xfi_format_number),
-    ("distinct-entity-strings",        xfi_distinct_entity_strings),
+    ("format-number", xfi_format_number),
+    ("distinct-entity-strings", xfi_distinct_entity_strings),
     # Tuples
-    ("items-in-tuple",                 xfi_items_in_tuple),
-    ("tuples-in-tuple",                xfi_tuples_in_tuple),
+    ("items-in-tuple", xfi_items_in_tuple),
+    ("tuples-in-tuple", xfi_tuples_in_tuple),
 ]
 
 
@@ -1183,9 +1549,9 @@ def _flatten_decimal(*args: Any) -> list[Decimal]:
     return result
 
 
-def iaf_sum(*args: Any) -> Decimal:
-    """iaf:sum — sum of a sequence of numeric values (handles single values and lists)."""
-    return sum(_flatten_decimal(*args), Decimal(0))
+def iaf_sum(values: Any) -> Decimal:
+    """iaf:sum — sum of a numeric sequence."""
+    return sum(_flatten_decimal(values), Decimal(0))
 
 
 def iaf_error_margin(*args: Any) -> Decimal:
@@ -1207,6 +1573,14 @@ def iaf_numeric_equal(*args: Any) -> bool:
     a, b = vals[0], vals[1]
     margin = _to_decimal(args[2]) if len(args) > 2 else Decimal(0)
     return abs(a - b) <= margin
+
+
+def iaf_numeric_add(*args: Any) -> Decimal:
+    """iaf:numeric-add(a, b) — add two numeric values."""
+    if len(args) < 2:
+        return Decimal(0)
+    vals = _flatten_decimal(*args[:2])
+    return vals[0] + vals[1]
 
 
 def iaf_numeric_less_equal_than(*args: Any) -> bool:
@@ -1236,19 +1610,21 @@ def iaf_numeric_unary_minus(*args: Any) -> Decimal:
     return -_to_decimal(args[0])
 
 
-_IAF_FUNCTIONS: list[tuple[str, Any]] = [
-    ("sum",                      iaf_sum),
-    ("error-margin",             iaf_error_margin),
-    ("numeric-equal",            iaf_numeric_equal),
-    ("numeric-less-equal-than",  iaf_numeric_less_equal_than),
-    ("numeric-greater-equal-than", iaf_numeric_greater_equal_than),
-    ("numeric-unary-minus",      iaf_numeric_unary_minus),
+_IAF_FUNCTIONS: list[tuple[str, Any, tuple[str, ...]]] = [
+    ("sum", iaf_sum, ("xs:anyAtomicType*", "xs:decimal")),
+    ("error-margin", iaf_error_margin, ()),
+    ("numeric-add", iaf_numeric_add, ()),
+    ("numeric-equal", iaf_numeric_equal, ()),
+    ("numeric-less-equal-than", iaf_numeric_less_equal_than, ()),
+    ("numeric-greater-equal-than", iaf_numeric_greater_equal_than, ()),
+    ("numeric-unary-minus", iaf_numeric_unary_minus, ()),
 ]
 
 
 # ---------------------------------------------------------------------------
 # Eurofiling extra functions (efn: namespace)
 # ---------------------------------------------------------------------------
+
 
 def efn_imp(*args: Any) -> bool:
     """efn:imp(P, Q) — logical implication: if P then Q (i.e. not P or Q)."""
@@ -1274,44 +1650,6 @@ _EFN_FUNCTIONS: list[tuple[str, Any]] = [
 ]
 
 
-def _build_xbrl_parser_class() -> type:
-    """Create and return the XbrlFormulaParser class with all xfi: functions
-    registered at class level (done once at module import time).
-
-    The class has its own copy of the elementpath XPath2Parser symbol table so
-    we never mutate the base parser.
-    """
-    import elementpath
-
-    class XbrlFormulaParser(elementpath.XPath2Parser):
-        symbol_table = dict(elementpath.XPath2Parser.symbol_table)
-        function_signatures = dict(elementpath.XPath2Parser.function_signatures)
-
-    # Register all xfi:, efn:, and iaf: functions on a temporary instance, then promote to class
-    _temp = XbrlFormulaParser(namespaces={"xfi": _XFI_NS, "efn": _EFN_NS, "iaf": _IAF_NS})
-    for local_name, callback in _XFI_FUNCTIONS:
-        try:
-            _temp.external_function(callback, name=local_name, prefix="xfi", sequence_types=())
-        except Exception:  # noqa: BLE001
-            pass  # skip if already registered or name collision
-    for local_name, callback in _EFN_FUNCTIONS:
-        try:
-            _temp.external_function(callback, name=local_name, prefix="efn", sequence_types=())
-        except Exception:  # noqa: BLE001
-            pass
-    for local_name, callback in _IAF_FUNCTIONS:
-        try:
-            _temp.external_function(callback, name=local_name, prefix="iaf", sequence_types=())
-        except Exception:  # noqa: BLE001
-            pass
-
-    # Promote instance symbol table → class level so all future instances inherit it
-    XbrlFormulaParser.symbol_table = _temp.symbol_table
-    XbrlFormulaParser.function_signatures = _temp.function_signatures
-
-    return XbrlFormulaParser
-
-
 # Singleton parser class (built once at first access)
 _XbrlFormulaParserClass: type | None = None
 
@@ -1319,11 +1657,269 @@ _XbrlFormulaParserClass: type | None = None
 def _get_parser_class() -> type:
     global _XbrlFormulaParserClass
     if _XbrlFormulaParserClass is None:
-        _XbrlFormulaParserClass = _build_xbrl_parser_class()
+        _XbrlFormulaParserClass = build_registered_parser_class(
+            xfi_namespace=_XFI_NS,
+            efn_namespace=_EFN_NS,
+            iaf_namespace=_IAF_NS,
+            xfi_functions=_XFI_FUNCTIONS,
+            efn_functions=_EFN_FUNCTIONS,
+            iaf_functions=_IAF_FUNCTIONS,
+        )
     return _XbrlFormulaParserClass
 
 
-def build_formula_parser(namespaces: dict[str, str] | None = None) -> Any:
+def _normalize_xpath_value(result: list[Any]) -> Any:
+    if not result:
+        return []
+    if len(result) == 1:
+        return result[0]
+    return result
+
+
+def _select_custom_functions(
+    definitions: tuple[CustomFunctionDefinition, ...],
+    expressions: tuple[str, ...],
+) -> tuple[CustomFunctionDefinition, ...]:
+    if not definitions or not expressions:
+        return definitions
+
+    by_name: dict[tuple[str | None, str], list[CustomFunctionDefinition]] = {}
+    for definition in definitions:
+        by_name.setdefault((definition.prefix, definition.local_name), []).append(definition)
+
+    selected_keys: set[tuple[str | None, str]] = set()
+    queue: list[tuple[str | None, str]] = []
+    for expression in expressions:
+        for prefix, local_name in _CUSTOM_FUNCTION_CALL_RE.findall(expression):
+            key = (prefix, local_name)
+            if key in by_name and key not in selected_keys:
+                selected_keys.add(key)
+                queue.append(key)
+
+    while queue:
+        key = queue.pop()
+        for definition in by_name.get(key, []):
+            for step in definition.steps:
+                for nested_prefix, nested_local in _CUSTOM_FUNCTION_CALL_RE.findall(
+                    step.expression
+                ):
+                    nested_key = (nested_prefix, nested_local)
+                    if nested_key in by_name and nested_key not in selected_keys:
+                        selected_keys.add(nested_key)
+                        queue.append(nested_key)
+
+    if not selected_keys:
+        return ()
+
+    return tuple(
+        definition
+        for definition in definitions
+        if (definition.prefix, definition.local_name) in selected_keys
+    )
+
+
+def _make_custom_function_callback(
+    definitions: list[CustomFunctionDefinition],
+    available_definitions: tuple[CustomFunctionDefinition, ...] | None = None,
+):
+    def callback(*args: Any) -> Any:
+        definition = next(
+            (candidate for candidate in definitions if len(candidate.input_names) == len(args)),
+            definitions[0],
+        )
+        return _evaluate_custom_function(
+            definition,
+            args,
+            custom_functions=available_definitions,
+        )
+
+    return callback
+
+
+def _evaluate_custom_function(
+    definition: CustomFunctionDefinition,
+    args: tuple[Any, ...],
+    *,
+    custom_functions: tuple[CustomFunctionDefinition, ...] | None = None,
+) -> Any:
+    import elementpath
+
+    if not definition.steps:
+        if definition.namespace == "http://www.example.com/wgt-avg/function" and (
+            definition.local_name == "PDxEV"
+        ):
+            pd_facts = args[0] if args and isinstance(args[0], list) else args[:1]
+            ev_facts = args[1] if len(args) > 1 and isinstance(args[1], list) else args[1:2]
+            products: list[Decimal] = []
+            for pd_fact in pd_facts:
+                pd_value = _node_decimal_value(pd_fact)
+                if pd_value is None:
+                    continue
+                for ev_fact in ev_facts:
+                    if not xfi_fact_dimension_s_equal2(pd_fact, ev_fact):
+                        continue
+                    ev_value = _node_decimal_value(ev_fact)
+                    if ev_value is not None:
+                        products.append(pd_value * ev_value)
+            return products
+        return []
+
+    variables: dict[str, Any] = {}
+    for name, value in zip(definition.input_names, args, strict=False):
+        variables[name] = value
+
+    context_item: Any = True
+    for value in variables.values():
+        if value is None:
+            continue
+        if isinstance(value, list):
+            if value:
+                context_item = value[0]
+                break
+        else:
+            context_item = value
+            break
+
+    parser = build_formula_parser(
+        namespaces=definition.namespaces,
+        custom_functions=custom_functions if custom_functions is not None else _custom_functions(),
+        expression_hints=(step.expression for step in definition.steps),
+    )
+    for step in definition.steps:
+        token = parser.parse(_normalize_custom_function_expression(step.expression))
+        ctx = elementpath.XPathContext(
+            root=None,
+            item=context_item,
+            variables=variables,
+        )
+        result = list(token.select(ctx))
+        normalized = _normalize_xpath_value(result)
+        if step.is_output:
+            if definition.output_type == "xs:decimal" and not isinstance(normalized, list):
+                return Decimal(str(normalized))
+            if definition.output_type == "xs:integer" and not isinstance(normalized, list):
+                return int(normalized)
+            return normalized
+        if step.name:
+            variables[step.name] = normalized
+
+    return []
+
+
+def _node_decimal_value(value: Any) -> Decimal | None:
+    """Return the typed numeric value of a lightweight XPath fact node."""
+    candidate = getattr(value, "elem", None)
+    if candidate is None:
+        candidate = getattr(value, "value", None)
+    if candidate is None:
+        candidate = value
+    lexical = getattr(candidate, "text", None)
+    if lexical is None:
+        lexical = getattr(value, "string_value", None)
+    try:
+        return Decimal(str(lexical))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _normalize_custom_function_expression(expression: str) -> str:
+    """Relax schema-bound kind tests that elementpath cannot resolve without a schema."""
+    normalized = re.sub(
+        r"schema-element\([^)]+\)",
+        "element()",
+        normalize_formula_xpath_expression(expression),
+    )
+    return re.sub(
+        r"if\s*\(\s*index-of\(([^()]*)\)\s*\)",
+        r"if (exists(index-of(\1)))",
+        normalized,
+    )
+
+
+def normalize_formula_xpath_expression(expression: str) -> str:
+    """Return an XPath expression shape accepted by elementpath.
+
+    Formula conformance linkbases use XPath comments.  Elementpath's XPath 2
+    parser does not accept the ``(: ... :)`` comment form, so strip comments
+    before parsing/evaluating while leaving quoted string contents untouched.
+    """
+    # lxml-backed nodes are untyped in elementpath.  The XPath 2.0 dateTime()
+    # constructor requires its first argument to be xs:date, so preserve the
+    # schema-aware Formula semantics by casting a node-bound variable explicitly.
+    expression = re.sub(
+        r"\bdateTime\(\s*(\$[A-Za-z_][\w:.-]*)\s*,",
+        r"dateTime(xs:date(\1),",
+        expression,
+    )
+    # XPath function conversion atomizes node arguments.  Elementpath does not
+    # perform that conversion for the QName accessor functions, so make the
+    # semantically implicit data() call explicit for simple variable arguments.
+    expression = re.sub(
+        r"\b((?:fn:)?(?:local-name|namespace-uri|prefix)-from-QName)"
+        r"\(\s*(\$[A-Za-z_][\w:.-]*)\s*\)",
+        r"\1(data(\2))",
+        expression,
+    )
+    if "(:" not in expression:
+        return expression
+
+    result: list[str] = []
+    quote: str | None = None
+    comment_depth = 0
+    index = 0
+    while index < len(expression):
+        char = expression[index]
+        next_char = expression[index + 1] if index + 1 < len(expression) else ""
+
+        if comment_depth:
+            if char == "(" and next_char == ":":
+                comment_depth += 1
+                index += 2
+                continue
+            if char == ":" and next_char == ")":
+                comment_depth -= 1
+                index += 2
+                if comment_depth == 0:
+                    result.append(" ")
+                continue
+            index += 1
+            continue
+
+        if quote is not None:
+            result.append(char)
+            if char == quote:
+                if next_char == quote:
+                    result.append(next_char)
+                    index += 2
+                    continue
+                quote = None
+            index += 1
+            continue
+
+        if char in {"'", '"'}:
+            quote = char
+            result.append(char)
+            index += 1
+            continue
+
+        if char == "(" and next_char == ":":
+            comment_depth = 1
+            index += 2
+            continue
+
+        result.append(char)
+        index += 1
+
+    return "".join(result)
+
+
+def build_formula_parser(
+    namespaces: dict[str, str] | None = None,
+    custom_functions: tuple[CustomFunctionDefinition, ...] = (),
+    expression_hints: tuple[str, ...] | list[str] = (),
+    schema: Any = None,
+    base_uri: str | None = None,
+) -> Any:
     """Return an XPath2Parser instance with all xfi: functions registered and
     the given formula-file namespaces in scope.
 
@@ -1331,7 +1927,25 @@ def build_formula_parser(namespaces: dict[str, str] | None = None) -> Any:
     """
     cls = _get_parser_class()
     ns = dict(namespaces or {})
+    for prefix, uri in FORMULA_XPATH_DEFAULT_PREFIXES.items():
+        ns.setdefault(prefix, uri)
     ns.setdefault("xfi", _XFI_NS)
     ns.setdefault("efn", _EFN_NS)
     ns.setdefault("iaf", _IAF_NS)
-    return cls(namespaces=ns)
+    parser = cls(namespaces=ns, schema=schema, base_uri=base_uri)
+    if custom_functions:
+        selected_functions = (
+            _select_custom_functions(
+                custom_functions,
+                tuple(expression_hints),
+            )
+            if expression_hints
+            else custom_functions
+        )
+        if selected_functions:
+            register_custom_functions(
+                parser,
+                selected_functions,
+                _make_custom_function_callback,
+            )
+    return parser

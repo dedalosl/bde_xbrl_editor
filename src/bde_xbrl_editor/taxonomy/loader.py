@@ -6,59 +6,222 @@ taxonomy module remains PySide6-free.
 
 from __future__ import annotations
 
+import os
+import re
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from lxml import etree
 
 from bde_xbrl_editor.taxonomy.cache import TaxonomyCache
 from bde_xbrl_editor.taxonomy.constants import (
     ARCROLE_ALL,
+    ARCROLE_ASSERTION_SATISFIED_MESSAGE,
+    ARCROLE_ASSERTION_UNSATISFIED_MESSAGE,
     ARCROLE_DIMENSION_DEFAULT,
     ARCROLE_DIMENSION_DOMAIN,
     ARCROLE_DOMAIN_MEMBER,
+    ARCROLE_ELEMENT_LABEL,
     ARCROLE_HYPERCUBE_DIMENSION,
     ARCROLE_NOT_ALL,
-    NS_FORMULA,
-    NS_TABLE_PWD,
+    NS_LINK,
+    NS_TABLE_NAMESPACES,
     NS_XBRLDT,
+    NS_XBRLI,
+    NS_XSD,
 )
-from bde_xbrl_editor.taxonomy.discovery import discover_dts
+from bde_xbrl_editor.taxonomy.discovery import (
+    _resolve_href,
+    _should_skip_linkbase,
+    discover_dts,
+    find_taxonomy_cache_root,
+)
 from bde_xbrl_editor.taxonomy.label_resolver import LabelResolver
-from bde_xbrl_editor.taxonomy.linkbases.calculation import parse_calculation_linkbase
+from bde_xbrl_editor.taxonomy.linkbases.assertion_resources import (
+    parse_assertion_resource_linkbase,
+)
+from bde_xbrl_editor.taxonomy.linkbases.calculation import (
+    parse_calculation_linkbase,
+    parse_calculation_linkbase_from_root,
+)
+from bde_xbrl_editor.taxonomy.linkbases.custom_functions import (
+    linkbase_contains_custom_functions,
+    parse_custom_function_linkbase,
+)
 from bde_xbrl_editor.taxonomy.linkbases.definition import parse_definition_linkbase
-from bde_xbrl_editor.taxonomy.linkbases.formula import parse_formula_linkbase
+from bde_xbrl_editor.taxonomy.linkbases.formula import (
+    linkbase_contains_formula_assertions,
+    parse_assertion_table_mappings,
+    parse_formula_linkbase,
+    parse_formula_linkbase_bundle,
+)
 from bde_xbrl_editor.taxonomy.linkbases.generic_label import parse_generic_label_linkbase
 from bde_xbrl_editor.taxonomy.linkbases.label import parse_label_linkbase
-from bde_xbrl_editor.taxonomy.linkbases.presentation import parse_presentation_linkbase
-from bde_xbrl_editor.taxonomy.linkbases.table_pwd import parse_table_linkbase
+from bde_xbrl_editor.taxonomy.linkbases.presentation import (
+    PresentationLinkbaseParseResult,
+    parse_presentation_linkbase,
+)
+from bde_xbrl_editor.taxonomy.linkbases.table import parse_table_linkbase
 from bde_xbrl_editor.taxonomy.models import (
+    AssertionTextResource,
+    CalculationArc,
     Concept,
+    CustomFunctionDefinition,
+    DefinitionArc,
     DimensionModel,
     DomainMember,
+    HypercubeModel,
     QName,
+    SchemaElementDefaults,
     TaxonomyMetadata,
     TaxonomyParseError,
     TaxonomyStructure,
     UnsupportedTaxonomyFormatError,
 )
-from bde_xbrl_editor.taxonomy.schema import XBRL_SG_ROOTS, parse_schema_raw
-from bde_xbrl_editor.taxonomy.settings import LoaderSettings
+from bde_xbrl_editor.taxonomy.schema import (
+    XBRL_SG_ROOTS,
+    build_global_named_type_registry,
+    build_named_type_base_map,
+    collect_schema_element_defaults,
+    extract_concept_enumerations_for_schema,
+    extract_monetary_value_type_qnames,
+    parse_schema_raw,
+)
+from bde_xbrl_editor.taxonomy.settings import CacheMode, LoaderSettings
+from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import (
+    archive_glob,
+    relative_archive_url,
+    staged_entry_url,
+    staged_url,
+    zip_cache_revision,
+)
 
 ProgressCallback = Callable[[str, int, int], None]
+FormulaChunkCallback = Callable[[Any], None]
+FormulaCancelCallback = Callable[[], bool]
 
-# Total loading steps for progress reporting (at least 6)
-_TOTAL_STEPS = 7
+# Total loading steps for progress reporting.
+_TOTAL_STEPS = 10
 
 _NS_XLINK = "http://www.w3.org/1999/xlink"
 _XLINK_HREF = f"{{{_NS_XLINK}}}href"
+_XSD_ELEMENT = f"{{{NS_XSD}}}element"
+_XSD_COMPLEX_TYPE = f"{{{NS_XSD}}}complexType"
+_XSD_SIMPLE_TYPE = f"{{{NS_XSD}}}simpleType"
+
+_XBRLI_PREFIX_COLON_RE = re.compile(r"\bxbrli\s*:")
+_XBRLI_INSTANCE_IMPORT_NS_RE = re.compile(
+    r"""namespace\s*=\s*["']http://www\.xbrl\.org/2003/instance["']""",
+    re.IGNORECASE,
+)
+
+
+def _is_true(raw: str | None) -> bool:
+    return str(raw or "").strip().lower() in {"true", "1"}
+
+
+def _schema_declares_xsd_model_tags(path: Path) -> bool:
+    """True when the file looks like a vocabulary/taxonomy schema (not an empty shell)."""
+    try:
+        snippet = path.read_text(encoding="utf-8", errors="ignore")[:524_288]
+    except OSError:
+        return False
+    return bool(
+        re.search(r"<\s*(?:xs:)?(?:element|simpleType|complexType)\b", snippet, re.IGNORECASE)
+    )
+
+
+def _schema_text_references_xbrl_linkbase_namespace(path: Path) -> bool:
+    """True when the XSD text references the XBRL linkbase namespace URI."""
+    try:
+        snippet = path.read_text(encoding="utf-8", errors="ignore")[:524_288]
+    except OSError:
+        return False
+    return NS_LINK in snippet
+
+
+_XSD_APPINFO = f"{{{NS_XSD}}}appinfo"
+_EMBEDDED_LINKBASE = f"{{{NS_LINK}}}linkbase"
+
+
+def _parse_embedded_calculation_linkbases(
+    schema_paths: list[Path],
+    concept_id_map: dict[str, QName],
+) -> dict[str, list[CalculationArc]]:
+    """Parse calculation links embedded in XSD annotation/appinfo."""
+    merged: dict[str, list[CalculationArc]] = {}
+    for schema_path in schema_paths:
+        try:
+            tree = parse_xml_file(schema_path)
+        except etree.XMLSyntaxError:
+            continue
+        for appinfo in tree.getroot().iter(_XSD_APPINFO):
+            for child in appinfo:
+                if child.tag != _EMBEDDED_LINKBASE:
+                    continue
+                parsed = parse_calculation_linkbase_from_root(child, concept_id_map)
+                for elr, arc_list in parsed.items():
+                    merged.setdefault(elr, []).extend(arc_list)
+    return merged
+
+
+def _schema_embeds_linkbase_or_role_declarations(path: Path) -> bool:
+    """Return True when XSD text contains XBRL link metadata from the DTS model."""
+    try:
+        snippet = path.read_text(encoding="utf-8", errors="ignore")[:524_288]
+    except OSError:
+        return False
+    return any(
+        marker in snippet
+        for marker in (
+            "link:linkbaseRef",
+            "link:roleType",
+            "link:arcroleType",
+        )
+    )
+
+
+def _schema_text_references_xbrl_instance_model(path: Path) -> bool:
+    """Return True when XSD text ties to the XBRL instance schema model.
+
+    Segment-only vocabulary schemas (XBRL conformance 302.01) often declare
+    ``xmlns:xbrli`` for documentation but do not reference ``xbrli:`` QNames or
+    import the instance namespace. Stub files such as ``Nautilus.xsd`` do, and
+    must still be rejected when they yield no item/tuple concepts.
+    """
+    try:
+        snippet = path.read_text(encoding="utf-8", errors="ignore")[:524_288]
+    except OSError:
+        return False
+    return bool(_XBRLI_PREFIX_COLON_RE.search(snippet))
+
+
+def _schema_defines_xbrli_item_type(path: Path) -> bool:
+    try:
+        snippet = path.read_text(encoding="utf-8", errors="ignore")[:524_288]
+    except OSError:
+        return False
+    return bool(re.search(r"""base\s*=\s*["']xbrli:[A-Za-z0-9]+ItemType["']""", snippet))
 
 
 def _sniff_linkbase_type(path: Path) -> str:
-    """Return a crude type string for a linkbase file: label/generic/pres/calc/def/table/formula/unknown."""
+    """Return a crude type string for a linkbase file: label/generic/pres/calc/def/table/unknown.
+
+    Formula / validation assertions are **not** classified here; they are detected
+    structurally via :func:`linkbase_contains_formula_assertions` on every discovered
+    ``.xml`` linkbase (see ``_do_load``).
+    """
     name = path.stem.lower()
+    if re.search(r"(?:^|[-_])pre(?:sentation)?(?:$|[-_])", name):
+        return "pres"
     if "label" in name or "lab" in name:
         if "gen" in name:
             return "generic"
@@ -71,140 +234,193 @@ def _sniff_linkbase_type(path: Path) -> str:
         return "def"
     if "table" in name or "tbl" in name or "rend" in name:
         return "table"
-    if "formula" in name or "form" in name:
-        return "formula"
 
-    # BDE places all formula linkbases under a subdirectory named "formula/"
-    if path.parent.name.lower() == "formula":
-        return "formula"
-
-    # Fallback: scan child elements for formula/assertion namespaces
-    _FORMULA_NS = {
-        "http://xbrl.org/2008/formula",
-        "http://xbrl.org/2008/assertion/value",
-        "http://xbrl.org/2008/assertion/existence",
-        "http://xbrl.org/2008/assertion/consistency",
-    }
     try:
-        ctx = etree.iterparse(str(path), events=("start",))
+        ctx = etree.iterparse(BytesIO(path.read_bytes()), events=("start",))
         for _, el in ctx:
             tag = str(el.tag)
-            if NS_TABLE_PWD in tag:
+            local = tag.split("}")[-1] if "}" in tag else tag
+            if local == "presentationLink":
+                return "pres"
+            if any(table_ns in tag for table_ns in NS_TABLE_NAMESPACES):
                 return "table"
-            ns = tag[1:tag.index("}")] if tag.startswith("{") else ""
-            if ns in _FORMULA_NS or NS_FORMULA in tag:
-                return "formula"
     except Exception:  # noqa: BLE001
         pass
     return "unknown"
 
 
-_ARCROLE_GROUP_TABLE = "http://www.eurofiling.info/xbrl/arcrole/group-table"
-_NS_XLINK_FULL = "http://www.w3.org/1999/xlink"
+def _classify_linkbases(linkbase_paths: list[Path]) -> dict[str, list[Path]]:
+    """Group linkbase paths by type while preserving the original order."""
+    classified = {
+        "label": [],
+        "generic": [],
+        "pres": [],
+        "calc": [],
+        "def": [],
+        "table": [],
+        "unknown": [],
+    }
+    for path in linkbase_paths:
+        lb_type = _sniff_linkbase_type(path)
+        classified.setdefault(lb_type, []).append(path)
+    return classified
 
 
-def _parse_group_table_order(linkbase_paths: list[Path]) -> dict[str, int]:
-    """Parse presentation linkbases for group-table arcrole arcs.
+def _find_companion_tab_presentation_linkbases(
+    entry_point: Path,
+    known_linkbases: list[Path],
+    settings: LoaderSettings | None = None,
+) -> list[Path]:
+    """Find sibling ``tab/*pre*.xml`` files that DTS discovery may miss."""
+    known = set(known_linkbases)
+    search_roots: list[Path] = []
+    if entry_point.parent.name in {"mod", "tab"}:
+        search_roots.append(entry_point.parent.parent)
+    search_roots.append(entry_point.parent)
 
-    The BDE taxonomy uses a two-level tree in the presentation linkbase:
-      root_concept --[order=N]--> table_group --[order=M]--> table
-    or directly:
-      root_concept --[order=N]--> table
+    discovered: list[Path] = []
+    seen: set[Path] = set()
+    for root in search_roots:
+        tab_dir = root / "tab"
+        paths = set(tab_dir.glob("*pre*.xml"))
+        if settings is not None and settings.cache_mode == "zip":
+            cache_root = find_taxonomy_cache_root(entry_point)
+            remote = relative_archive_url(tab_dir.resolve(), cache_root, settings.local_catalog)
+            if remote is not None:
+                roots = (cache_root,) if cache_root is not None else ()
+                paths.update(archive_glob(remote, "*pre*.xml", settings.local_catalog, roots))
+        for path in sorted(paths):
+            if path in known or path in seen:
+                continue
+            if _sniff_linkbase_type(path) != "pres":
+                continue
+            seen.add(path)
+            discovered.append(path)
+    return discovered
 
-    This function performs a DFS traversal of that tree (ordered by arc order)
-    and assigns each leaf table a flat sequential position (0, 1, 2, ...).
 
-    Returns a mapping of table XML id (fragment) → flat display position.
-    Used to sort TaxonomyStructure.tables in the intended display order.
-    Tables not referenced in any presentation linkbase are placed last.
-    """
-    # children[parent_fragment] = [(order, child_fragment)]
+def _build_group_table_order(
+    presentation_results: list[PresentationLinkbaseParseResult],
+) -> dict[str, int]:
+    """Compute flat table order from already-parsed presentation metadata."""
     children: dict[str, list[tuple[float, str]]] = {}
-    # label_to_href_fragment: xlink:label → href#fragment (only for *-rend.xml locs)
-    label_to_fragment: dict[str, str] = {}
-    # label_to_is_rend: whether the locator points to a *-rend.xml (i.e., a real table)
-    label_is_rend: set[str] = set()
-    # Root concept fragment (the "from" side of root→group/table arcs)
-    root_fragment: str | None = None
+    rend_fragments: set[str] = set()
+    fallback_roots: list[str] = []
+    child_fragments: set[str] = set()
 
-    for lb_path in linkbase_paths:
-        lb_type = _sniff_linkbase_type(lb_path)
-        if lb_type not in ("pres", "unknown"):
-            continue
-        try:
-            tree = etree.parse(str(lb_path))  # noqa: S320
-        except Exception:  # noqa: BLE001
-            continue
-        root_el = tree.getroot()
-        # Build label → href-fragment map from all loc elements
-        local_label_to_fragment: dict[str, str] = {}
-        local_label_is_rend: set[str] = set()
-        for loc in root_el.iter():
-            if not isinstance(loc.tag, str):
-                continue
-            if loc.tag.split("}")[-1] != "loc":
-                continue
-            label = loc.get(f"{{{_NS_XLINK_FULL}}}label") or ""
-            href = loc.get(f"{{{_NS_XLINK_FULL}}}href") or ""
-            if label and "#" in href:
-                fragment = href.split("#", 1)[1]
-                local_label_to_fragment[label] = fragment
-                if "-rend.xml" in href:
-                    local_label_is_rend.add(label)
-        label_to_fragment.update(local_label_to_fragment)
-        label_is_rend.update(local_label_is_rend)
-        # Collect group-table arcs
-        for arc in root_el.iter():
-            if not isinstance(arc.tag, str):
-                continue
-            if arc.tag.split("}")[-1] != "arc":
-                continue
-            if arc.get(f"{{{_NS_XLINK_FULL}}}arcrole") != _ARCROLE_GROUP_TABLE:
-                continue
-            from_label = arc.get(f"{{{_NS_XLINK_FULL}}}from") or ""
-            to_label = arc.get(f"{{{_NS_XLINK_FULL}}}to") or ""
-            from_frag = local_label_to_fragment.get(from_label, from_label)
-            to_frag = local_label_to_fragment.get(to_label)
-            if not to_frag:
-                continue
-            try:
-                arc_order = float(arc.get("order", "1"))
-            except (TypeError, ValueError):
-                arc_order = 1.0
-            children.setdefault(from_frag, []).append((arc_order, to_frag))
-            # The first "from" side that is NOT a rend table is the root
-            if root_fragment is None and from_label not in local_label_is_rend:
-                root_fragment = from_frag
+    for result in presentation_results:
+        for parent, child_entries in result.group_table_children.items():
+            children.setdefault(parent, []).extend(child_entries)
+            child_fragments.update(child for _, child in child_entries)
+        rend_fragments.update(result.group_table_rend_fragments)
+        if (
+            result.group_table_root_fragment is not None
+            and result.group_table_root_fragment not in fallback_roots
+        ):
+            fallback_roots.append(result.group_table_root_fragment)
 
-    if not children or root_fragment is None:
+    if not children:
         return {}
 
-    # Sort children by arc order
     for parent in children:
-        children[parent].sort(key=lambda x: x[0])
+        children[parent].sort(key=lambda item: item[0])
 
-    # Pre-order DFS traversal to assign flat positions to leaf tables.
-    # Stack holds items in LIFO order; push children in reverse so the first
-    # child (lowest order) is processed next.
-    rend_fragments = set(label_to_fragment[lbl] for lbl in label_is_rend)
+    root_fragments = [parent for parent in children if parent not in child_fragments]
+    if not root_fragments:
+        root_fragments = [root for root in fallback_roots if root in children]
+    else:
+        for root in fallback_roots:
+            if root in children and root not in root_fragments:
+                root_fragments.append(root)
+
+    if not root_fragments:
+        root_fragments = list(children)
+
     flat_order: dict[str, int] = {}
     counter = 0
-    stack: list[str] = [root_fragment]
     visited: set[str] = set()
-    while stack:
-        node = stack.pop()  # LIFO
-        if node in visited:
-            continue
-        visited.add(node)
-        if node in rend_fragments:
-            flat_order[node] = counter
-            counter += 1
-        # Push children in REVERSE order so first child (lowest arc order) is on top
-        node_children = children.get(node, [])
-        for _, child_frag in reversed(node_children):
-            if child_frag not in visited:
-                stack.append(child_frag)
+
+    for root_fragment in root_fragments:
+        stack: list[str] = [root_fragment]
+        while stack:
+            node = stack.pop()
+            if node in visited:
+                continue
+            visited.add(node)
+            if node in rend_fragments:
+                flat_order[node] = counter
+                counter += 1
+            for _, child_frag in reversed(children.get(node, [])):
+                if child_frag not in visited:
+                    stack.append(child_frag)
     return flat_order
+
+
+def _preferred_group_table_results(
+    presentation_results: list[tuple[Path, PresentationLinkbaseParseResult]],
+) -> list[PresentationLinkbaseParseResult]:
+    """Choose the presentation results that should drive table ordering.
+
+    When a taxonomy ships both a module-level ``*-pre.xml`` and a dedicated
+    ``tab/tab-pre.xml``, the latter reflects the table browser order users
+    expect. Prefer presentation linkbases discovered under a ``tab`` folder
+    when they provide ``group-table`` metadata; otherwise fall back to every
+    presentation result that contains such metadata.
+    """
+
+    tab_results = [
+        result
+        for path, result in presentation_results
+        if result.group_table_children and "tab" in path.parts
+    ]
+    if tab_results:
+        return tab_results
+    return [result for _path, result in presentation_results if result.group_table_children]
+
+
+def _find_cache_root(entry_point: Path) -> Path | None:
+    """Return the nearest ancestor named ``cache`` for *entry_point*, if any."""
+    for parent in entry_point.resolve().parents:
+        if parent.name == "cache":
+            return parent
+    return None
+
+
+def _loader_cache_key(entry_point: Path, seed_paths: tuple[Path, ...]) -> str:
+    cache_key = str(entry_point)
+    if seed_paths:
+        seed_key = ";".join(str(path) for path in seed_paths)
+        cache_key = f"{cache_key}|linkbase-seeds={seed_key}"
+    return cache_key
+
+
+def _normalize_seed_paths(seed_paths: list[Path] | tuple[Path, ...] | None) -> tuple[Path, ...]:
+    return tuple(sorted({Path(path).resolve() for path in (seed_paths or ())}))
+
+
+def _infer_local_catalog_from_cache(entry_point: Path) -> dict[str, Path]:
+    """Infer a URL-prefix mapping for the cache host that contains *entry_point*.
+
+    Other mirrored hosts (e.g. ``www.eba.europa.eu``) are resolved on demand during
+    DTS discovery via :func:`bde_xbrl_editor.taxonomy.discovery.find_taxonomy_cache_root`
+    so we do not pre-register every directory under ``cache/``.
+    """
+    cache_root = _find_cache_root(entry_point)
+    if cache_root is None or not cache_root.is_dir():
+        return {}
+
+    try:
+        host = entry_point.resolve().relative_to(cache_root).parts[0]
+    except ValueError:
+        return {}
+    host_dir = cache_root / host
+    if not host_dir.is_dir():
+        return {}
+
+    catalog: dict[str, Path] = {}
+    for scheme in ("http", "https", "ftp"):
+        catalog[f"{scheme}://{host}/"] = host_dir
+    return catalog
 
 
 def _build_concept_id_map(concepts: dict[QName, Concept]) -> dict[str, QName]:
@@ -225,6 +441,7 @@ def _build_concept_id_map(concepts: dict[QName, Concept]) -> dict[str, QName]:
     Achieve this by sorting so dimensional concepts are written last and
     therefore overwrite any earlier entry with the same key.
     """
+
     def _sg_priority(item: tuple[QName, Concept]) -> int:
         sg = item[1].substitution_group
         return 1 if (sg and sg.namespace == NS_XBRLDT) else 0
@@ -244,6 +461,29 @@ def _build_concept_id_map(concepts: dict[QName, Concept]) -> dict[str, QName]:
     return id_map
 
 
+def _build_concept_prefix_map(concepts: dict[QName, Concept]) -> dict[str, str]:
+    """Return preferred QName prefixes declared by parsed taxonomy concepts."""
+    prefix_map: dict[str, str] = {}
+    for qname in concepts:
+        if qname.prefix and qname.namespace:
+            prefix_map.setdefault(qname.prefix, qname.namespace)
+    return prefix_map
+
+
+def _build_schema_prefix_map(schema_paths: list[Path]) -> dict[str, str]:
+    """Return prefix declarations from DTS schema roots."""
+    prefix_map: dict[str, str] = {}
+    for schema_path in schema_paths:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except (OSError, etree.XMLSyntaxError):
+            continue
+        for prefix, namespace in (root.nsmap or {}).items():
+            if prefix and namespace:
+                prefix_map.setdefault(prefix, namespace)
+    return prefix_map
+
+
 def _extract_metadata(entry_point: Path, declared_languages: list[str]) -> TaxonomyMetadata:
     """Extract taxonomy name, version, publisher from the entry-point schema annotations."""
     name = entry_point.stem
@@ -252,7 +492,7 @@ def _extract_metadata(entry_point: Path, declared_languages: list[str]) -> Taxon
     period_type = None
 
     try:
-        tree = etree.parse(str(entry_point))  # noqa: S320
+        tree = parse_xml_file(entry_point)
         root = tree.getroot()
         # Try to find annotation/documentation with taxonomy info
         for doc in root.iter("{http://www.w3.org/2001/XMLSchema}documentation"):
@@ -276,93 +516,224 @@ def _extract_metadata(entry_point: Path, declared_languages: list[str]) -> Taxon
     )
 
 
+def _best_assertion_resources(
+    resources: list[AssertionTextResource],
+    *,
+    arcrole: str,
+    language_preference: list[str],
+) -> tuple[AssertionTextResource, ...]:
+    """Select the best assertion resources for one arcrole."""
+    matched = [resource for resource in resources if resource.arcrole == arcrole]
+    if not matched:
+        return ()
+
+    for language in language_preference:
+        localized = [resource for resource in matched if resource.language == language]
+        if localized:
+            return tuple(sorted(localized, key=lambda item: item.priority, reverse=True))
+
+    return tuple(sorted(matched, key=lambda item: item.priority, reverse=True))
+
+
+def _collect_schema_fragment_index(
+    schema_paths: list[Path],
+) -> tuple[dict[tuple[str, str], tuple[QName, bool]], dict[tuple[str, str], str]]:
+    """Index schema fragments needed for xbrldt:typedDomainRef checks."""
+    global_elements: dict[tuple[str, str], tuple[QName, bool]] = {}
+    fragment_kinds: dict[tuple[str, str], str] = {}
+
+    for schema_path in schema_paths:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except etree.XMLSyntaxError:
+            continue
+        schema_key = str(schema_path.resolve())
+        target_ns = root.get("targetNamespace", "")
+
+        for child in root:
+            if not isinstance(child.tag, str):
+                continue
+            fragment = child.get("id")
+            if child.tag == _XSD_ELEMENT:
+                name = child.get("name")
+                if name:
+                    fragment = fragment or name
+                    if fragment:
+                        qname = QName(namespace=target_ns, local_name=name)
+                        global_elements[(schema_key, fragment)] = (
+                            qname,
+                            _is_true(child.get("abstract")),
+                        )
+                        fragment_kinds[(schema_key, fragment)] = "global-element"
+                continue
+            if child.tag in {_XSD_COMPLEX_TYPE, _XSD_SIMPLE_TYPE} and fragment:
+                fragment_kinds[(schema_key, fragment)] = "type"
+
+        for el in root.iter(_XSD_ELEMENT):
+            if el.getparent() is root:
+                continue
+            fragment = el.get("id")
+            if fragment:
+                fragment_kinds.setdefault((schema_key, fragment), "local-element")
+
+    return global_elements, fragment_kinds
+
+
+def _resolve_typed_domain_ref_path(
+    source_schema_path: str | None,
+    typed_domain_ref: str,
+    local_catalog: dict[str, Path] | None = None,
+    *,
+    cache_root: Path | None = None,
+    cache_mode: CacheMode = "folders",
+) -> Path | None:
+    if not source_schema_path or "#" not in typed_domain_ref:
+        return None
+    ref_path, _fragment = typed_domain_ref.rsplit("#", 1)
+    if not ref_path:
+        return Path(source_schema_path).resolve()
+    return _resolve_href(
+        ref_path,
+        Path(source_schema_path).parent,
+        LoaderSettings(local_catalog=local_catalog, cache_mode=cache_mode),
+        cache_root=cache_root,
+    )
+
+
+def _apply_and_check_typed_domain_refs(
+    concepts: dict[QName, Concept],
+    dimension_qnames: set[QName],
+    schema_paths: list[Path],
+    local_catalog: dict[str, Path] | None = None,
+    *,
+    cache_root: Path | None = None,
+    cache_mode: CacheMode = "folders",
+) -> dict[QName, Concept]:
+    """Validate typedDomainRef syntax rules and attach resolved domain elements."""
+    global_elements, fragment_kinds = _collect_schema_fragment_index(schema_paths)
+    dts_schema_paths = {str(path.resolve()) for path in schema_paths}
+    updated: dict[QName, Concept] = {}
+
+    for qname, concept in concepts.items():
+        typed_domain_ref = concept.typed_domain_ref
+        if not typed_domain_ref:
+            updated[qname] = concept
+            continue
+
+        if qname not in dimension_qnames:
+            raise TaxonomyParseError(
+                file_path=concept.schema_path or "",
+                message=(
+                    "xbrldte:TypedDomainRefError: "
+                    f"typedDomainRef appears on non-dimension declaration {qname}"
+                ),
+            )
+
+        target_path = _resolve_typed_domain_ref_path(
+            concept.schema_path,
+            typed_domain_ref,
+            local_catalog,
+            cache_root=cache_root,
+            cache_mode=cache_mode,
+        )
+        if target_path is None or "#" not in typed_domain_ref:
+            raise TaxonomyParseError(
+                file_path=concept.schema_path or "",
+                message=(
+                    "xbrldte:TypedDimensionError: "
+                    f"typedDomainRef '{typed_domain_ref}' does not locate a global element"
+                ),
+            )
+        _ref_path, fragment = typed_domain_ref.rsplit("#", 1)
+        target_key = str(target_path)
+        if target_key not in dts_schema_paths:
+            raise TaxonomyParseError(
+                file_path=concept.schema_path or "",
+                message=(
+                    "xbrldte:OutOfDTSSchemaError: "
+                    f"typedDomainRef '{typed_domain_ref}' points outside the DTS"
+                ),
+            )
+
+        element_info = global_elements.get((target_key, fragment))
+        if element_info is None:
+            kind = fragment_kinds.get((target_key, fragment), "missing")
+            raise TaxonomyParseError(
+                file_path=concept.schema_path or "",
+                message=(
+                    "xbrldte:TypedDimensionError: "
+                    f"typedDomainRef '{typed_domain_ref}' locates {kind}, not a "
+                    "non-abstract global element"
+                ),
+            )
+
+        typed_domain_element, is_abstract = element_info
+        if is_abstract:
+            raise TaxonomyParseError(
+                file_path=concept.schema_path or "",
+                message=(
+                    "xbrldte:TypedDimensionError: "
+                    f"typedDomainRef '{typed_domain_ref}' locates an abstract element"
+                ),
+            )
+
+        updated[qname] = replace(concept, typed_domain_element=typed_domain_element)
+
+    return updated
+
+
 _SG_HYPERCUBE = QName(NS_XBRLDT, "hypercubeItem")
 _SG_DIMENSION = QName(NS_XBRLDT, "dimensionItem")
 
-_NS_LINK = "http://www.xbrl.org/2003/linkbase"
-_ROLE_REF_TAG = f"{{{_NS_LINK}}}roleRef"
-
-
 # XBRL 2.1 §5.1.3 — predefined roles that are always resolved without needing a roleRef.
-_PREDEFINED_XBRL_ROLES: frozenset[str] = frozenset({
-    "http://www.xbrl.org/2003/role/link",
-    "http://www.xbrl.org/2003/role/label",
-    "http://www.xbrl.org/2003/role/terseLabel",
-    "http://www.xbrl.org/2003/role/verboseLabel",
-    "http://www.xbrl.org/2003/role/positiveLabel",
-    "http://www.xbrl.org/2003/role/positiveTerseLabel",
-    "http://www.xbrl.org/2003/role/positiveVerboseLabel",
-    "http://www.xbrl.org/2003/role/negativeLabel",
-    "http://www.xbrl.org/2003/role/negativeTerseLabel",
-    "http://www.xbrl.org/2003/role/negativeVerboseLabel",
-    "http://www.xbrl.org/2003/role/zeroLabel",
-    "http://www.xbrl.org/2003/role/zeroTerseLabel",
-    "http://www.xbrl.org/2003/role/zeroVerboseLabel",
-    "http://www.xbrl.org/2003/role/totalLabel",
-    "http://www.xbrl.org/2003/role/periodStartLabel",
-    "http://www.xbrl.org/2003/role/periodEndLabel",
-    "http://www.xbrl.org/2003/role/documentation",
-    "http://www.xbrl.org/2003/role/definitionGuidance",
-    "http://www.xbrl.org/2003/role/disclosureGuidance",
-    "http://www.xbrl.org/2003/role/presentationGuidance",
-    "http://www.xbrl.org/2003/role/measurementGuidance",
-    "http://www.xbrl.org/2003/role/commentaryGuidance",
-    "http://www.xbrl.org/2003/role/exampleGuidance",
-    "http://www.xbrl.org/2003/role/reference",
-    "http://www.xbrl.org/2003/role/definitionRef",
-    "http://www.xbrl.org/2003/role/disclosureRef",
-    "http://www.xbrl.org/2003/role/mandatoryDisclosureRef",
-    "http://www.xbrl.org/2003/role/recommendedDisclosureRef",
-    "http://www.xbrl.org/2003/role/unspecifiedDisclosureRef",
-    "http://www.xbrl.org/2003/role/presentationRef",
-    "http://www.xbrl.org/2003/role/measurementRef",
-    "http://www.xbrl.org/2003/role/commentaryRef",
-    "http://www.xbrl.org/2003/role/exampleRef",
-})
-
-
-def _collect_declared_roles(linkbase_paths: list[Path]) -> set[str]:
-    """Scan all linkbases for roleRef elements and return declared role URIs.
-
-    Always includes the predefined XBRL 2.1 roles which never need a roleRef.
-    Used by _check_dimensional_constraints to validate xbrldt:targetRole values.
-    """
-    declared: set[str] = set(_PREDEFINED_XBRL_ROLES)
-    for lb_path in linkbase_paths:
-        try:
-            tree = etree.parse(str(lb_path))  # noqa: S320
-            for el in tree.getroot().iter(_ROLE_REF_TAG):
-                uri = el.get("roleURI")
-                if uri:
-                    declared.add(uri)
-        except Exception:  # noqa: BLE001
-            pass
-    return declared
-
-
-def _check_dimensional_constraints(
-    concepts: dict[QName, Concept],
-    definition_arcs: dict[str, list],
-    declared_roles: set[str] | None = None,
-) -> None:
-    """Check XBRL Dimensions 1.0 taxonomy structure constraints (xbrldte:* errors).
-
-    Raises TaxonomyParseError with the appropriate xbrldte: error code in the
-    message when a constraint is violated. The conformance runner's
-    _match_outcome() detects these codes in the exception message.
-    """
-    # Build substitution group chain map for transitive closure computation.
-    sg_map: dict[QName, QName] = {
-        q: c.substitution_group
-        for q, c in concepts.items()
-        if c.substitution_group is not None
+_PREDEFINED_XBRL_ROLES: frozenset[str] = frozenset(
+    {
+        "http://www.xbrl.org/2003/role/link",
+        "http://www.xbrl.org/2003/role/label",
+        "http://www.xbrl.org/2003/role/terseLabel",
+        "http://www.xbrl.org/2003/role/verboseLabel",
+        "http://www.xbrl.org/2003/role/positiveLabel",
+        "http://www.xbrl.org/2003/role/positiveTerseLabel",
+        "http://www.xbrl.org/2003/role/positiveVerboseLabel",
+        "http://www.xbrl.org/2003/role/negativeLabel",
+        "http://www.xbrl.org/2003/role/negativeTerseLabel",
+        "http://www.xbrl.org/2003/role/negativeVerboseLabel",
+        "http://www.xbrl.org/2003/role/zeroLabel",
+        "http://www.xbrl.org/2003/role/zeroTerseLabel",
+        "http://www.xbrl.org/2003/role/zeroVerboseLabel",
+        "http://www.xbrl.org/2003/role/totalLabel",
+        "http://www.xbrl.org/2003/role/periodStartLabel",
+        "http://www.xbrl.org/2003/role/periodEndLabel",
+        "http://www.xbrl.org/2003/role/documentation",
+        "http://www.xbrl.org/2003/role/definitionGuidance",
+        "http://www.xbrl.org/2003/role/disclosureGuidance",
+        "http://www.xbrl.org/2003/role/presentationGuidance",
+        "http://www.xbrl.org/2003/role/measurementGuidance",
+        "http://www.xbrl.org/2003/role/commentaryGuidance",
+        "http://www.xbrl.org/2003/role/exampleGuidance",
+        "http://www.xbrl.org/2003/role/reference",
+        "http://www.xbrl.org/2003/role/definitionRef",
+        "http://www.xbrl.org/2003/role/disclosureRef",
+        "http://www.xbrl.org/2003/role/mandatoryDisclosureRef",
+        "http://www.xbrl.org/2003/role/recommendedDisclosureRef",
+        "http://www.xbrl.org/2003/role/unspecifiedDisclosureRef",
+        "http://www.xbrl.org/2003/role/presentationRef",
+        "http://www.xbrl.org/2003/role/measurementRef",
+        "http://www.xbrl.org/2003/role/commentaryRef",
+        "http://www.xbrl.org/2003/role/exampleRef",
     }
+)
 
-    # Compute transitive hypercube and dimension sets — a concept is a hypercube
-    # (dimension) item if its substitution group chain reaches xbrldt:hypercubeItem
-    # (xbrldt:dimensionItem), regardless of how many hops.
-    hypercube_qnames: set[QName] = set()
+
+def _dimension_and_hypercube_qnames(
+    concepts: dict[QName, Concept],
+) -> tuple[set[QName], set[QName]]:
+    """Return transitive dimension and hypercube concept sets."""
+    sg_map: dict[QName, QName] = {
+        q: c.substitution_group for q, c in concepts.items() if c.substitution_group is not None
+    }
     dimension_qnames: set[QName] = set()
+    hypercube_qnames: set[QName] = set()
     for q in concepts:
         sg = sg_map.get(q)
         while sg is not None:
@@ -373,6 +744,25 @@ def _check_dimensional_constraints(
                 dimension_qnames.add(q)
                 break
             sg = sg_map.get(sg)
+    return dimension_qnames, hypercube_qnames
+
+
+def _check_dimensional_constraints(
+    concepts: dict[QName, Concept],
+    definition_arcs: dict[str, list],
+    hypercubes: list[HypercubeModel] | None = None,
+    declared_roles: set[str] | None = None,
+) -> None:
+    """Check XBRL Dimensions 1.0 taxonomy structure constraints (xbrldte:* errors).
+
+    Raises TaxonomyParseError with the appropriate xbrldte: error code in the
+    message when a constraint is violated. The conformance runner's
+    _match_outcome() detects these codes in the exception message.
+    """
+    # Compute transitive hypercube and dimension sets — a concept is a hypercube
+    # (dimension) item if its substitution group chain reaches xbrldt:hypercubeItem
+    # (xbrldt:dimensionItem), regardless of how many hops.
+    dimension_qnames, hypercube_qnames = _dimension_and_hypercube_qnames(concepts)
 
     # Check 1: hypercube items (including transitive) must be abstract
     # (xbrldte:HypercubeElementIsNotAbstractError)
@@ -499,12 +889,15 @@ def _check_dimensional_constraints(
             # Check 7: source of dimension-domain arc must be a dimension item
             # (xbrldte:DimensionDomainSourceError)
             if arcrole == ARCROLE_DIMENSION_DOMAIN:
-                if arc.source in concepts and arc.source not in dimension_qnames:
+                if arc.source in concepts and (
+                    arc.source not in dimension_qnames
+                    or concepts[arc.source].typed_domain_ref is not None
+                ):
                     raise TaxonomyParseError(
                         file_path="",
                         message=(
                             f"xbrldte:DimensionDomainSourceError: "
-                            f"Source of dimension-domain arc must be a dimension item, "
+                            f"Source of dimension-domain arc must be an explicit dimension item, "
                             f"got {arc.source}"
                         ),
                     )
@@ -604,9 +997,152 @@ def _check_dimensional_constraints(
                         ),
                     )
 
+    _check_drs_directed_cycles(definition_arcs)
+    if hypercubes is not None:
+        _check_primary_item_polymorphism(definition_arcs, hypercubes)
 
 
-def _rebuild_dimensions(definition_arcs: dict[str, list]) -> dict[QName, DimensionModel]:
+def _check_drs_directed_cycles(definition_arcs: dict[str, list[DefinitionArc]]) -> None:
+    drs_elrs = {
+        arc.target_role or elr
+        for elr, arcs in definition_arcs.items()
+        for arc in arcs
+        if arc.arcrole in (ARCROLE_ALL, ARCROLE_NOT_ALL)
+    }
+    if not drs_elrs:
+        return
+
+    graph: dict[QName, set[QName]] = {}
+    for start_elr in drs_elrs:
+        reachable_elrs: set[str] = set()
+        queue: deque[str] = deque([start_elr])
+        while queue:
+            elr = queue.popleft()
+            if elr in reachable_elrs:
+                continue
+            reachable_elrs.add(elr)
+            for arc in definition_arcs.get(elr, []):
+                if (
+                    arc.arcrole
+                    in (
+                        ARCROLE_HYPERCUBE_DIMENSION,
+                        ARCROLE_DIMENSION_DOMAIN,
+                        ARCROLE_DOMAIN_MEMBER,
+                    )
+                    and arc.target_role
+                ):
+                    queue.append(arc.target_role)
+
+        for elr in reachable_elrs:
+            for arc in definition_arcs.get(elr, []):
+                if arc.arcrole in (ARCROLE_DIMENSION_DOMAIN, ARCROLE_DOMAIN_MEMBER):
+                    graph.setdefault(arc.source, set()).add(arc.target)
+
+    visiting: set[QName] = set()
+    visited: set[QName] = set()
+
+    def visit(node: QName) -> bool:
+        if node in visiting:
+            return True
+        if node in visited:
+            return False
+        visiting.add(node)
+        for child in graph.get(node, ()):
+            if visit(child):
+                return True
+        visiting.remove(node)
+        visited.add(node)
+        return False
+
+    if any(visit(node) for node in graph):
+        raise TaxonomyParseError(
+            file_path="",
+            message="xbrldte:DRSDirectedCycleError: directed cycle in dimensional DRS",
+        )
+
+
+def _collect_drs_members(
+    definition_arcs: dict[str, list[DefinitionArc]],
+    root: QName,
+    start_elr: str,
+    *,
+    start_usable: bool = True,
+) -> set[QName]:
+    members: set[QName] = set()
+    queue: deque[tuple[QName, str, bool]] = deque([(root, start_elr, start_usable)])
+    seen: set[tuple[QName, str, bool]] = {(root, start_elr, start_usable)}
+    while queue:
+        current, elr, inherited_usable = queue.popleft()
+        if inherited_usable:
+            members.add(current)
+        for arc in definition_arcs.get(elr, []):
+            if arc.arcrole != ARCROLE_DOMAIN_MEMBER or arc.source != current:
+                continue
+            effective_usable = inherited_usable and (arc.usable is not False)
+            next_elr = arc.target_role or elr
+            state = (arc.target, next_elr, effective_usable)
+            if state not in seen:
+                seen.add(state)
+                queue.append(state)
+    return members
+
+
+def _check_primary_item_polymorphism(
+    definition_arcs: dict[str, list[DefinitionArc]],
+    hypercubes: list[HypercubeModel],
+) -> None:
+    for hc in hypercubes:
+        if hc.arcrole not in {"all", "notAll"}:
+            continue
+        primary_items = set(hc.primary_items)
+        if not primary_items:
+            continue
+        dimension_elr = hc.dimension_link_role or hc.extended_link_role
+        dimension_members: set[QName] = set()
+        for dim_qname in hc.dimensions:
+            hc_dim_arcs = [
+                arc
+                for arc in definition_arcs.get(dimension_elr, [])
+                if arc.arcrole == ARCROLE_HYPERCUBE_DIMENSION
+                and arc.source == hc.qname
+                and arc.target == dim_qname
+            ]
+            if not hc_dim_arcs:
+                hc_dim_arcs = [
+                    arc
+                    for arc in definition_arcs.get(hc.extended_link_role, [])
+                    if arc.arcrole == ARCROLE_HYPERCUBE_DIMENSION
+                    and arc.source == hc.qname
+                    and arc.target == dim_qname
+                ]
+            for hc_dim_arc in hc_dim_arcs:
+                dim_elr = hc_dim_arc.target_role or hc_dim_arc.extended_link_role
+                for arc in definition_arcs.get(dim_elr, []):
+                    if arc.arcrole != ARCROLE_DIMENSION_DOMAIN or arc.source != dim_qname:
+                        continue
+                    domain_usable = arc.usable is not False
+                    dimension_members.update(
+                        _collect_drs_members(
+                            definition_arcs,
+                            arc.target,
+                            arc.target_role or dim_elr,
+                            start_usable=domain_usable,
+                        )
+                    )
+        if primary_items & dimension_members:
+            raise TaxonomyParseError(
+                file_path="",
+                message=(
+                    "xbrldte:PrimaryItemPolymorphismError: primary item is also "
+                    "a member of a declared dimension domain"
+                ),
+            )
+
+
+def _rebuild_dimensions(
+    definition_arcs: dict[str, list],
+    concepts: dict[QName, Concept],
+) -> dict[QName, DimensionModel]:
     """Build DimensionModel objects by BFS-walking the complete merged definition arc set.
 
     The per-file approach in parse_definition_linkbase cannot associate domain-member
@@ -614,9 +1150,10 @@ def _rebuild_dimensions(definition_arcs: dict[str, list]) -> dict[QName, Dimensi
     parent dimensions.  By using the globally merged definition_arcs we see all arcs
     across all files and correctly populate every dimension's member set.
     """
-    # dimension → (root domain concept, domain_usable)
+    # dimension → list of (root domain concept, order, domain_usable)
     # Preserves xbrldt:usable on the dimension-domain arc for the domain root.
-    dim_domain: dict[QName, tuple[QName, bool]] = {}
+    # Some taxonomies declare multiple direct roots for one explicit dimension.
+    dim_domain_roots: dict[QName, list[tuple[QName, float, bool]]] = {}
     dim_defaults: dict[QName, QName] = {}
     # Children in the domain-member arc graph, indexed by parent concept.
     # For duplicate (parent, child) pairs (e.g. after arc override/prohibition),
@@ -627,9 +1164,10 @@ def _rebuild_dimensions(definition_arcs: dict[str, list]) -> dict[QName, Dimensi
     for _elr, arcs in definition_arcs.items():
         for arc in arcs:
             if arc.arcrole == ARCROLE_DIMENSION_DOMAIN:
-                if arc.source not in dim_domain:
-                    domain_usable = arc.usable if arc.usable is not None else True
-                    dim_domain[arc.source] = (arc.target, domain_usable)
+                domain_usable = arc.usable if arc.usable is not None else True
+                dim_domain_roots.setdefault(arc.source, []).append(
+                    (arc.target, arc.order, domain_usable)
+                )
             elif arc.arcrole == ARCROLE_DOMAIN_MEMBER:
                 usable = arc.usable if arc.usable is not None else True
                 parent_map = dm_children_usable.setdefault(arc.source, {})
@@ -648,14 +1186,15 @@ def _rebuild_dimensions(definition_arcs: dict[str, list]) -> dict[QName, Dimensi
     }
 
     dimensions: dict[QName, DimensionModel] = {}
-    for dim_q, (domain_q, domain_usable) in dim_domain.items():
-        # BFS from the root domain concept to collect all members transitively
+    for dim_q, roots in dim_domain_roots.items():
+        # BFS from every root domain concept to collect all members transitively.
         all_members: list[DomainMember] = []
         visited: set[QName] = set()
         # queue entries: (concept, parent, order, usable)
-        queue: list[tuple[QName, QName | None, float, bool]] = [
-            (domain_q, None, 1.0, domain_usable)
-        ]
+        queue: list[tuple[QName, QName | None, float, bool]] = sorted(
+            [(domain_q, None, order, domain_usable) for domain_q, order, domain_usable in roots],
+            key=lambda item: item[2],
+        )
         while queue:
             current_q, parent_q, order, usable = queue.pop(0)
             if current_q in visited:
@@ -670,13 +1209,398 @@ def _rebuild_dimensions(definition_arcs: dict[str, list]) -> dict[QName, Dimensi
 
         dimensions[dim_q] = DimensionModel(
             qname=dim_q,
-            dimension_type="explicit",
+            dimension_type="typed"
+            if concepts.get(dim_q) and concepts[dim_q].typed_domain_ref
+            else "explicit",
             default_member=dim_defaults.get(dim_q),
-            domain=domain_q,
+            domain=roots[0][0],
             members=tuple(all_members),
         )
 
     return dimensions
+
+
+def _collect_primary_descendant_states(
+    source: QName,
+    start_elr: str,
+    definition_arcs: dict[str, list[DefinitionArc]],
+) -> list[tuple[QName, str]]:
+    descendants: list[tuple[QName, str]] = []
+    queue: deque[tuple[QName, str]] = deque([(source, start_elr)])
+    seen_states: set[tuple[QName, str]] = {(source, start_elr)}
+    seen_targets: set[tuple[QName, str]] = set()
+
+    while queue:
+        current, current_elr = queue.popleft()
+        for arc in definition_arcs.get(current_elr, []):
+            if arc.arcrole != ARCROLE_DOMAIN_MEMBER or arc.source != current:
+                continue
+
+            next_elr = arc.target_role or current_elr
+            target = (arc.target, next_elr)
+            if target not in seen_targets:
+                seen_targets.add(target)
+                descendants.append(target)
+
+            state = (arc.target, next_elr)
+            if state not in seen_states:
+                seen_states.add(state)
+                queue.append(state)
+
+    return descendants
+
+
+def _rebuild_hypercubes(definition_arcs: dict[str, list]) -> list[HypercubeModel]:
+    """Build hypercubes from the complete merged definition arc set."""
+    hc_primary: dict[str, list[tuple[QName, QName, str, bool, str, str | None, str]]] = {}
+    hc_dims: dict[str, list[tuple[QName, QName]]] = {}
+
+    for elr, arcs in definition_arcs.items():
+        for arc in arcs:
+            if arc.arcrole in (ARCROLE_ALL, ARCROLE_NOT_ALL):
+                hc_primary.setdefault(elr, []).append(
+                    (
+                        arc.source,
+                        arc.target,
+                        arc.arcrole,
+                        bool(arc.closed),
+                        arc.context_element or "segment",
+                        arc.target_role,
+                        elr,
+                    )
+                )
+            elif arc.arcrole == ARCROLE_HYPERCUBE_DIMENSION:
+                hc_dims.setdefault(elr, []).append((arc.source, arc.target))
+
+    hypercubes: list[HypercubeModel] = []
+    for elr, prim_list in hc_primary.items():
+        direct_primary_by_hc: dict[QName, list[QName]] = {}
+        for primary, hc, *_rest in prim_list:
+            direct_primary_by_hc.setdefault(hc, []).append(primary)
+
+        expanded_relationships: set[tuple[QName, QName, str, bool, str, str | None, str]] = set(
+            prim_list
+        )
+        bfs_queue: list[tuple[QName, QName, str, bool, str, str | None, str]] = list(prim_list)
+        for primary, hc, arcrole, closed, ctx, tgt_role, inheritance_elr in bfs_queue:
+            start_elrs = [inheritance_elr]
+            if inheritance_elr == elr and tgt_role and tgt_role != elr:
+                start_elrs.append(tgt_role)
+            for start_elr in start_elrs:
+                for child, child_elr in _collect_primary_descendant_states(
+                    primary,
+                    start_elr,
+                    definition_arcs,
+                ):
+                    new_entry = (child, hc, arcrole, closed, ctx, tgt_role, child_elr)
+                    if new_entry not in expanded_relationships:
+                        expanded_relationships.add(new_entry)
+                        prim_list.append(new_entry)
+                        bfs_queue.append(new_entry)
+
+        hc_map: dict[QName, tuple[str, bool, str, str | None]] = {}
+        primary_by_hc: dict[QName, list[QName]] = {}
+        for primary, hc, arcrole, closed, ctx, tgt_role, _inheritance_elr in prim_list:
+            hc_map[hc] = (arcrole, closed, ctx, tgt_role)
+            primary_by_hc.setdefault(hc, []).append(primary)
+
+        dims_by_hc: dict[QName, list[QName]] = {}
+        dim_elr_by_hc: dict[QName, str] = {}
+        for hc, (_arcrole, _closed, _ctx, tgt_role) in hc_map.items():
+            lookup_elr = tgt_role if tgt_role else elr
+            for hc_q, dim_q in hc_dims.get(lookup_elr, []):
+                if hc_q == hc:
+                    dims_by_hc.setdefault(hc, []).append(dim_q)
+                    dim_elr_by_hc[hc] = lookup_elr
+
+        for hc, (arcrole, closed, ctx, _tgt_role) in hc_map.items():
+            hypercubes.append(
+                HypercubeModel(
+                    qname=hc,
+                    arcrole="all" if arcrole == ARCROLE_ALL else "notAll",
+                    closed=closed,
+                    context_element="segment" if ctx == "segment" else "scenario",
+                    primary_items=tuple(primary_by_hc.get(hc, [])),
+                    dimensions=tuple(dims_by_hc.get(hc, [])),
+                    extended_link_role=elr,
+                    dimension_link_role=dim_elr_by_hc.get(hc, elr),
+                    direct_primary_items=tuple(direct_primary_by_hc.get(hc, ())),
+                )
+            )
+
+    return hypercubes
+
+
+def _member_qname_to_expanded_name_uri(member: QName) -> str:
+    """EE 2.0 expanded name URI: ``namespace-uri#localname``."""
+    return f"{member.namespace}#{member.local_name}"
+
+
+def _collect_enumeration_domain_members(
+    linkrole: str,
+    domain_head: QName,
+    *,
+    head_usable: bool,
+    definition_arcs: dict[str, list],
+) -> list[QName]:
+    """Domain of allowed values per Extensible Enumerations 1.0/2.0 (XDT domain-member walk)."""
+    queue: deque[tuple[QName, str]] = deque([(domain_head, linkrole)])
+    seen_states: set[tuple[QName, str]] = set()
+    emitted: set[QName] = set()
+    result: list[QName] = []
+
+    while queue:
+        node, elr = queue.popleft()
+        state = (node, elr)
+        if state in seen_states:
+            continue
+        seen_states.add(state)
+
+        if node == domain_head:
+            if head_usable and node not in emitted:
+                emitted.add(node)
+                result.append(node)
+        elif node not in emitted:
+            emitted.add(node)
+            result.append(node)
+
+        for arc in definition_arcs.get(elr, []):
+            if arc.arcrole != ARCROLE_DOMAIN_MEMBER or arc.source != node:
+                continue
+            if arc.usable is False:
+                continue
+            next_elr = arc.target_role or elr
+            queue.append((arc.target, next_elr))
+
+    return result
+
+
+def _apply_extensible_enumeration_values(
+    concepts: dict[QName, Concept],
+    definition_arcs: dict[str, list],
+) -> dict[QName, Concept]:
+    """Populate ``enumeration_values`` from EE domain-member networks (overrides XSD-only enums)."""
+    updated: dict[QName, Concept] = {}
+    for qn, c in concepts.items():
+        if not c.enumeration_linkrole or c.enumeration_domain is None:
+            updated[qn] = c
+            continue
+        members = _collect_enumeration_domain_members(
+            c.enumeration_linkrole,
+            c.enumeration_domain,
+            head_usable=c.enumeration_head_usable,
+            definition_arcs=definition_arcs,
+        )
+        if not members:
+            updated[qn] = c
+            continue
+        uris = tuple(_member_qname_to_expanded_name_uri(m) for m in members)
+        updated[qn] = replace(c, enumeration_values=uris)
+    return updated
+
+
+def _schema_parse_workers(schema_count: int) -> int:
+    """Return a bounded worker count for concurrent schema parsing."""
+    if schema_count <= 1:
+        return 1
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(schema_count, cpu_count, 8))
+
+
+def _linkbase_parse_workers(linkbase_count: int) -> int:
+    """Return a bounded worker count for concurrent linkbase parsing."""
+    if linkbase_count <= 1:
+        return 1
+    cpu_count = os.cpu_count() or 1
+    return max(1, min(linkbase_count, cpu_count, 8))
+
+
+# Large BDE taxonomies (e.g. FINREP) ship thousands of formula/message linkbases.
+# Parallel parsing duplicates full DOM trees in memory and can exceed tens of GB.
+_LARGE_LINKBASE_SEQUENTIAL_THRESHOLD = 64
+_SKIP_ASSERTION_MESSAGES_THRESHOLD = 1000
+_SKIP_FORMULA_ENRICHMENT_THRESHOLD = 256
+_SKIP_EAGER_FORMULA_PARSE_THRESHOLD = 1000
+_FORMULA_CHUNK_ASSERTION_THRESHOLD = 1000
+
+
+def _is_assertion_message_linkbase(path: Path) -> bool:
+    name = path.name.lower()
+    return "-err-" in name or "-lab-" in name
+
+
+def _assertion_message_linkbases(paths: list[Path]) -> list[Path]:
+    """Linkbases that carry formula assertion labels or validation messages."""
+    return [
+        path
+        for path in paths
+        if path.suffix.lower() in (".xml", ".xbrl") and _is_assertion_message_linkbase(path)
+    ]
+
+
+def _discover_formula_linkbases(linkbase_paths: list[Path]) -> list[Path]:
+    """Return the complete local Formula relationship graph."""
+    candidates = [
+        path
+        for path in linkbase_paths
+        if path.suffix.lower() in (".xml", ".xbrl")
+        and not _should_skip_linkbase(path)
+        and not _is_assertion_message_linkbase(path)
+    ]
+    if len(candidates) <= _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
+        formula_paths = [path for path in candidates if linkbase_contains_formula_assertions(path)]
+        return _include_formula_locator_targets(formula_paths, candidates)
+
+    # FINREP/EBA: thousands of label/presentation files — skip iterparse when the
+    # path cannot be a validation-rule linkbase.
+    likely: list[Path] = []
+    uncertain: list[Path] = []
+    for path in candidates:
+        name = path.name.lower()
+        path_text = str(path).lower()
+        if (
+            name.startswith("vr-")
+            or "/val/" in path_text
+            or "assertion" in name
+            or "formula" in name
+        ):
+            likely.append(path)
+        elif any(
+            token in name for token in ("-pre", "-calc", "-def", "-ref", "-lab", "presentation")
+        ):
+            continue
+        else:
+            uncertain.append(path)
+
+    formula_paths = list(dict.fromkeys(likely))
+    for path in uncertain:
+        if linkbase_contains_formula_assertions(path):
+            formula_paths.append(path)
+    return _include_formula_locator_targets(formula_paths, candidates)
+
+
+def _include_formula_locator_targets(
+    formula_paths: list[Path],
+    candidates: list[Path],
+) -> list[Path]:
+    """Include local linkbases reached by ``link:loc`` from Formula files.
+
+    Formula resources and their relationship arcs may be split across linkbases.
+    A target file containing only a parameter or filter is therefore part of the
+    Formula graph even though it has no assertion or output-formula resource of
+    its own.
+    """
+    candidate_by_path = {path.resolve(): path for path in candidates}
+    discovered = list(dict.fromkeys(formula_paths))
+    seen = {path.resolve() for path in discovered}
+    pending = deque(discovered)
+    locator_tag = f"{{{NS_LINK}}}loc"
+
+    while pending:
+        source = pending.popleft()
+        try:
+            root = parse_xml_file(source).getroot()
+        except (OSError, etree.XMLSyntaxError):
+            continue
+        for locator in root.iter(locator_tag):
+            href = (locator.get(_XLINK_HREF) or "").strip()
+            parsed_href = urlsplit(href)
+            if not parsed_href.path or parsed_href.scheme not in {"", "file"}:
+                continue
+            href_path = Path(unquote(parsed_href.path))
+            target_path = href_path if href_path.is_absolute() else source.parent / href_path
+            target = candidate_by_path.get(target_path.resolve())
+            if target is None or target.resolve() in seen:
+                continue
+            seen.add(target.resolve())
+            discovered.append(target)
+            pending.append(target)
+
+    return discovered
+
+
+def _discover_custom_function_linkbases(
+    linkbase_paths: list[Path],
+    formula_linkbases: list[Path] | tuple[Path, ...] = (),
+) -> list[Path]:
+    """Return linkbases that may declare Formula custom functions.
+
+    Function-only DTS files such as Eurofiling interval-arithmetics.xml do not
+    contain assertions, so they are not discovered by _discover_formula_linkbases.
+    """
+    candidates = [
+        path
+        for path in linkbase_paths
+        if path.suffix.lower() in (".xml", ".xbrl")
+        and not _should_skip_linkbase(path)
+        and not _is_assertion_message_linkbase(path)
+    ]
+    if len(candidates) <= _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
+        function_paths = [path for path in candidates if linkbase_contains_custom_functions(path)]
+    else:
+        function_paths = []
+        for path in candidates:
+            name = path.name.lower()
+            path_text = str(path).lower()
+            if (
+                "/func/" in path_text or "function" in name or "arith" in name
+            ) and linkbase_contains_custom_functions(path):
+                function_paths.append(path)
+
+    if len(candidates) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
+        formula_candidates = [
+            path for path in formula_linkbases if path in candidates and path not in function_paths
+        ]
+        if len(formula_candidates) <= _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
+            function_paths.extend(
+                path for path in formula_candidates if linkbase_contains_custom_functions(path)
+            )
+
+    return list(dict.fromkeys(function_paths))
+
+
+def _run_path_jobs(
+    paths: list[Path],
+    parse_fn: Callable[[Path], Any],
+    *,
+    workers: int,
+    error_message_factory: Callable[[Exception], str] | None = None,
+) -> list[tuple[Path, Any]]:
+    """Run independent file parses concurrently while preserving input order."""
+    if not paths:
+        return []
+    if workers <= 1 or len(paths) <= 1:
+        results: list[tuple[Path, Any]] = []
+        for path in paths:
+            try:
+                results.append((path, parse_fn(path)))
+            except TaxonomyParseError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                message = (
+                    error_message_factory(exc)
+                    if error_message_factory is not None
+                    else f"Unexpected error: {exc}"
+                )
+                raise TaxonomyParseError(file_path=str(path), message=message) from exc
+        return results
+
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures: list[Future[Any]] = [executor.submit(parse_fn, path) for path in paths]
+        results = []
+        for path, future in zip(paths, futures, strict=False):
+            try:
+                results.append((path, future.result()))
+            except TaxonomyParseError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                message = (
+                    error_message_factory(exc)
+                    if error_message_factory is not None
+                    else f"Unexpected error: {exc}"
+                )
+                raise TaxonomyParseError(file_path=str(path), message=message) from exc
+        return results
 
 
 class TaxonomyLoader:
@@ -708,6 +1632,7 @@ class TaxonomyLoader:
         self,
         entry_point: str | Path,
         progress_callback: ProgressCallback | None = None,
+        instance_linkbase_seeds: list[Path] | tuple[Path, ...] | None = None,
     ) -> TaxonomyStructure:
         """Load the taxonomy at entry_point.
 
@@ -719,15 +1644,34 @@ class TaxonomyLoader:
             TaxonomyParseError — structural parse error.
         """
         entry_point = Path(entry_point).resolve()
-        cache_key = str(entry_point)
+        seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
+        cache_key = _loader_cache_key(entry_point, seed_paths)
+        if self._settings.cache_mode == "zip":
+            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
 
         cached = self._cache.get(cache_key)
         if cached is not None:
+            # Older cached structures lack provenance; the seed-keyed cache
+            # entry still identifies it. Repair by replacement, never mutation.
+            if not hasattr(cached, "instance_dts_roots") or (
+                seed_paths and cached.instance_dts_roots != seed_paths
+            ):
+                cached = replace(cached, instance_dts_roots=seed_paths)
+                self._cache.put(cache_key, cached)
             if progress_callback:
-                progress_callback("Loaded from cache", _TOTAL_STEPS, _TOTAL_STEPS)
+                progress_callback(
+                    (
+                        "Loaded from cache — "
+                        f"{len(cached.tables)} tables, {len(cached.concepts)} concepts"
+                    ),
+                    _TOTAL_STEPS,
+                    _TOTAL_STEPS,
+                )
             return cached
 
-        structure = self._do_load(entry_point, progress_callback)
+        structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        if seed_paths:
+            structure = replace(structure, instance_dts_roots=tuple(seed_paths))
         self._cache.put(cache_key, structure)
         return structure
 
@@ -735,30 +1679,204 @@ class TaxonomyLoader:
         self,
         entry_point: str | Path,
         progress_callback: ProgressCallback | None = None,
+        instance_linkbase_seeds: list[Path] | tuple[Path, ...] | None = None,
     ) -> TaxonomyStructure:
         """Force-reload the taxonomy, bypassing and replacing the cache entry."""
         entry_point = Path(entry_point).resolve()
-        cache_key = str(entry_point)
+        seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
+        cache_key = _loader_cache_key(entry_point, seed_paths)
+        if self._settings.cache_mode == "zip":
+            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
         self._cache.invalidate(cache_key)
-        structure = self._do_load(entry_point, progress_callback)
+        structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
+        if seed_paths:
+            structure = replace(structure, instance_dts_roots=tuple(seed_paths))
         self._cache.put(cache_key, structure)
         return structure
+
+    def has_deferred_formula_assertions(self, taxonomy: TaxonomyStructure) -> bool:
+        """Return True when taxonomy open intentionally skipped a large formula set."""
+        if taxonomy.formula_assertion_set.assertions:
+            return False
+        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files))
+        return len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD
+
+    def hydrate_deferred_formula_assertions(
+        self,
+        taxonomy: TaxonomyStructure,
+        progress_callback: ProgressCallback | None = None,
+        chunk_callback: FormulaChunkCallback | None = None,
+        cancel_callback: FormulaCancelCallback | None = None,
+    ) -> TaxonomyStructure:
+        """Load deferred formula assertions for a taxonomy already shown in the UI.
+
+        Large regulatory taxonomies are opened without eagerly materializing every
+        validation rule. This method performs that rule parsing later and emits
+        partial assertion sets so the UI can populate the Validations activity
+        while parsing continues.
+        """
+        from bde_xbrl_editor.taxonomy.models import (  # noqa: PLC0415
+            FormulaAssertion,
+            FormulaAssertionSet,
+            FormulaOutputDefinition,
+        )
+
+        if taxonomy.formula_assertion_set.assertions:
+            return taxonomy
+
+        formula_namespace_map = _build_schema_prefix_map(list(taxonomy.schema_files))
+        formula_namespace_map.update(
+            {
+                prefix: namespace
+                for prefix, namespace in _build_concept_prefix_map(taxonomy.concepts).items()
+                if prefix not in formula_namespace_map
+            }
+        )
+        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files))
+        total = len(formula_linkbases)
+        if not formula_linkbases:
+            if progress_callback:
+                progress_callback("No deferred formula assertions to load", 0, 0)
+            return taxonomy
+
+        assertions: list[FormulaAssertion] = []
+        output_formulas: list[FormulaOutputDefinition] = []
+        global_parameters = []
+        seen_assertion_ids: set[str] = set()
+        seen_formula_ids: set[str] = set()
+        seen_global_parameter_names: set[str] = set()
+        abstract_count = 0
+        pending_new_assertions = 0
+
+        def emit_chunk() -> None:
+            if chunk_callback is None:
+                return
+            chunk_callback(
+                FormulaAssertionSet(
+                    assertions=tuple(assertions),
+                    output_formulas=tuple(output_formulas),
+                    global_parameters=tuple(global_parameters),
+                    abstract_count=abstract_count,
+                )
+            )
+
+        if progress_callback:
+            progress_callback(f"Loading validation rules… 0/{total}", 0, total)
+
+        for index, linkbase_path in enumerate(formula_linkbases, start=1):
+            if cancel_callback is not None and cancel_callback():
+                break
+            formula_set = parse_formula_linkbase(
+                linkbase_path,
+                namespace_map=formula_namespace_map,
+            )
+            if cancel_callback is not None and cancel_callback():
+                break
+            for assertion in formula_set.assertions:
+                if assertion.assertion_id in seen_assertion_ids:
+                    continue
+                seen_assertion_ids.add(assertion.assertion_id)
+                assertions.append(assertion)
+                pending_new_assertions += 1
+                if assertion.abstract:
+                    abstract_count += 1
+            for formula in formula_set.output_formulas:
+                if formula.formula_id in seen_formula_ids:
+                    continue
+                seen_formula_ids.add(formula.formula_id)
+                output_formulas.append(formula)
+            for parameter in formula_set.global_parameters:
+                if parameter.parameter_name in seen_global_parameter_names:
+                    continue
+                seen_global_parameter_names.add(parameter.parameter_name)
+                global_parameters.append(parameter)
+
+            if pending_new_assertions >= _FORMULA_CHUNK_ASSERTION_THRESHOLD:
+                emit_chunk()
+                pending_new_assertions = 0
+
+            if progress_callback and (index == total or index % 50 == 0):
+                progress_callback(
+                    (
+                        f"Loading validation rules… {index}/{total} files, "
+                        f"{len(assertions)} assertions"
+                    ),
+                    index,
+                    total,
+                )
+
+        formula_assertion_set = FormulaAssertionSet(
+            assertions=tuple(assertions),
+            output_formulas=tuple(output_formulas),
+            global_parameters=tuple(global_parameters),
+            abstract_count=abstract_count,
+        )
+        emit_chunk()
+        if progress_callback:
+            progress_callback(
+                f"Loaded {len(assertions)} validation assertion(s)",
+                total,
+                total,
+            )
+        return replace(taxonomy, formula_assertion_set=formula_assertion_set)
 
     # ------------------------------------------------------------------
     # Internal loading pipeline
     # ------------------------------------------------------------------
 
-    def _do_load(self, entry_point: Path, cb: ProgressCallback | None) -> TaxonomyStructure:
+    def _do_load(
+        self,
+        entry_point: Path,
+        cb: ProgressCallback | None,
+        *,
+        seed_linkbases: tuple[Path, ...] = (),
+    ) -> TaxonomyStructure:
         def progress(msg: str, step: int) -> None:
             if cb:
                 cb(msg, step, _TOTAL_STEPS)
 
+        inferred_catalog = _infer_local_catalog_from_cache(entry_point) if self._settings.cache_mode == "folders" else {}
+        if self._settings.local_catalog:
+            local_catalog = dict(self._settings.local_catalog)
+            for prefix, local_root in inferred_catalog.items():
+                local_catalog.setdefault(prefix, local_root)
+        else:
+            local_catalog = inferred_catalog or None
+        effective_settings = (
+            self._settings
+            if local_catalog == self._settings.local_catalog
+            else replace(self._settings, local_catalog=local_catalog)
+        )
+
         # Step 1: DTS discovery
         progress("Discovering DTS…", 1)
-        schema_paths, linkbase_paths, skipped_urls, include_ns_map = discover_dts(
-            entry_point, self._settings, progress_callback=None,
+        schema_paths, linkbase_paths, skipped_urls, include_ns_map, discovered_roles = discover_dts(
+            entry_point,
+            effective_settings,
+            progress_callback=(lambda message, _current, _total: progress(message, 1)),
+            seed_linkbases=list(seed_linkbases),
         )
+        companion_tab_linkbases = _find_companion_tab_presentation_linkbases(
+            entry_point,
+            linkbase_paths,
+            effective_settings,
+        )
+        all_linkbase_paths = list(linkbase_paths)
+        all_linkbase_paths.extend(companion_tab_linkbases)
         self._last_skipped_urls: list[str] = skipped_urls
+        progress(
+            f"DTS discovered — {len(schema_paths)} schemas, {len(all_linkbase_paths)} linkbases",
+            1,
+        )
+        classified_linkbases = _classify_linkbases(all_linkbase_paths)
+        label_linkbases = classified_linkbases["label"]
+        generic_label_linkbases = classified_linkbases["generic"]
+        presentation_linkbases = classified_linkbases["pres"]
+        calculation_linkbases = classified_linkbases["calc"]
+        definition_linkbases = classified_linkbases["def"]
+        table_linkbases = classified_linkbases["table"]
+        formula_linkbases = _discover_formula_linkbases(all_linkbase_paths)
+        linkbase_workers = _linkbase_parse_workers(len(all_linkbase_paths))
 
         # Step 2: Parse schemas → concepts (with cross-schema transitive SG resolution)
         progress("Parsing schemas…", 2)
@@ -770,29 +1888,28 @@ class TaxonomyLoader:
         # schema_path_to_ns: local abs path → targetNamespace (used to build the
         # namespace-qualified concept map for unambiguous locator resolution).
         schema_path_to_ns: dict[str, str] = {}
-        for schema_path in schema_paths:
-            ns_override = include_ns_map.get(schema_path)
-            try:
-                raw, target_ns = parse_schema_raw(schema_path, ns_override)
-                all_candidates.update(raw)
-                if target_ns:
-                    schema_path_to_ns[str(schema_path)] = target_ns
-            except TaxonomyParseError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                raise TaxonomyParseError(
-                    file_path=str(schema_path),
-                    message=f"Unexpected error: {exc}",
-                ) from exc
+        schema_workers = _schema_parse_workers(len(schema_paths))
+        parsed_schemas = _run_path_jobs(
+            schema_paths,
+            lambda schema_path: parse_schema_raw(schema_path, include_ns_map.get(schema_path)),
+            workers=schema_workers,
+        )
+
+        for schema_path, (raw, target_ns) in parsed_schemas:
+            all_candidates.update(raw)
+            if target_ns:
+                schema_path_to_ns[str(schema_path)] = target_ns
+        schema_substitution_groups = {
+            qname: substitution_group
+            for qname, (_concept, substitution_group) in all_candidates.items()
+        }
 
         # Transitive closure: start with concepts whose SG is a known XBRL root,
         # then iteratively promote candidates whose SG is already resolved.
         concepts: dict[QName, Concept] = {
             qn: c for qn, (c, sg) in all_candidates.items() if sg in XBRL_SG_ROOTS
         }
-        pending = [
-            (qn, c, sg) for qn, (c, sg) in all_candidates.items() if sg not in XBRL_SG_ROOTS
-        ]
+        pending = [(qn, c, sg) for qn, (c, sg) in all_candidates.items() if sg not in XBRL_SG_ROOTS]
         prev = -1
         while prev != len(concepts):
             prev = len(concepts)
@@ -805,12 +1922,109 @@ class TaxonomyLoader:
             pending = still_pending
 
         if not concepts:
-            raise UnsupportedTaxonomyFormatError(
-                entry_point=str(entry_point),
-                reason="No XBRL concepts found — file may not be a valid XBRL taxonomy entry point",
+            # Allow empty item/tuple maps only for tiny segment-extension entry
+            # points (no linkbases, no xbrli QName/import wiring) — conformance
+            # 302.01.  Schemas that reference linkbases or the XBRL instance model
+            # must still surface as unsupported when nothing resolved to a concept.
+            metadata_only_taxonomy = bool(schema_paths) and any(
+                _schema_embeds_linkbase_or_role_declarations(p) for p in schema_paths
             )
+            type_only_taxonomy = bool(schema_paths) and any(
+                _schema_defines_xbrli_item_type(p) for p in schema_paths
+            )
+            segment_style_taxonomy = (
+                bool(schema_paths)
+                and not linkbase_paths
+                and any(_schema_declares_xsd_model_tags(p) for p in schema_paths)
+                and not any(
+                    _schema_text_references_xbrl_instance_model(p)
+                    or _schema_embeds_linkbase_or_role_declarations(p)
+                    or _schema_text_references_xbrl_linkbase_namespace(p)
+                    for p in schema_paths
+                )
+            )
+            if not segment_style_taxonomy and not metadata_only_taxonomy and not type_only_taxonomy:
+                raise UnsupportedTaxonomyFormatError(
+                    entry_point=str(entry_point),
+                    reason="No XBRL concepts found — file may not be a valid XBRL taxonomy entry point",
+                )
+        progress(f"Schemas parsed — {len(concepts)} concepts ready", 2)
+
+        element_defaults: dict[QName, SchemaElementDefaults] = {}
+        for schema_path in schema_paths:
+            element_defaults.update(
+                collect_schema_element_defaults(
+                    schema_path,
+                    include_ns_map.get(schema_path),
+                )
+            )
+        for concept in concepts.values():
+            if concept.schema_default_value and concept.qname not in element_defaults:
+                element_defaults[concept.qname] = SchemaElementDefaults(
+                    value=concept.schema_default_value,
+                    attributes=(),
+                )
+
+        monetary_workers = _schema_parse_workers(len(schema_paths))
+        parsed_monetary_types = _run_path_jobs(
+            schema_paths,
+            lambda p: extract_monetary_value_type_qnames(p, include_ns_map.get(p)),
+            workers=monetary_workers,
+        )
+        monetary_derived_types: set[QName] = set()
+        for _path, mt_set in parsed_monetary_types:
+            monetary_derived_types.update(mt_set)
+
+        type_enum_registry = build_global_named_type_registry(schema_paths, include_ns_map)
+        type_bases = build_named_type_base_map(type_enum_registry)
+        enum_workers = _schema_parse_workers(len(schema_paths))
+        parsed_concept_enums = _run_path_jobs(
+            schema_paths,
+            lambda p: extract_concept_enumerations_for_schema(
+                p, include_ns_map.get(p), type_enum_registry
+            ),
+            workers=enum_workers,
+        )
+        enum_by_concept: dict[QName, tuple[str, ...]] = {}
+        for _path, emap in parsed_concept_enums:
+            for qn, vals in emap.items():
+                if vals:
+                    enum_by_concept[qn] = vals
+
+        def _concept_is_monetary_item(c: Concept) -> bool:
+            if c.data_type.namespace == NS_XBRLI and c.data_type.local_name == "monetaryItemType":
+                return True
+            return c.data_type in monetary_derived_types
+
+        def _data_type_ancestry(data_type: QName) -> tuple[QName, ...]:
+            ancestry: list[QName] = []
+            seen: set[QName] = set()
+            current = type_bases.get(data_type)
+            while current is not None and current not in seen:
+                ancestry.append(current)
+                seen.add(current)
+                current = type_bases.get(current)
+            return tuple(ancestry)
+
+        concepts = {
+            qn: replace(
+                c,
+                monetary_item_type=_concept_is_monetary_item(c),
+                enumeration_values=enum_by_concept.get(qn, ()),
+                data_type_ancestry=_data_type_ancestry(c.data_type),
+            )
+            for qn, c in concepts.items()
+        }
 
         concept_id_map = _build_concept_id_map(concepts)
+        formula_namespace_map = _build_schema_prefix_map(schema_paths)
+        formula_namespace_map.update(
+            {
+                prefix: namespace
+                for prefix, namespace in _build_concept_prefix_map(concepts).items()
+                if prefix not in formula_namespace_map
+            }
+        )
 
         # Build namespace-qualified map: "{namespace}#{xml_id}" → QName
         # Used by parse_definition_linkbase to resolve locator hrefs unambiguously
@@ -824,8 +2038,15 @@ class TaxonomyLoader:
         # Keys are both the absolute local path string and, when the local_catalog
         # is configured, the corresponding HTTP URL string.
         schema_ns_map: dict[str, str] = dict(schema_path_to_ns)
-        if self._settings.local_catalog:
-            for url_prefix, local_root in self._settings.local_catalog.items():
+        if effective_settings.cache_mode == "zip":
+            for path_str, ns in schema_path_to_ns.items():
+                path = Path(path_str)
+                for remote in (staged_url(path), staged_entry_url(path)):
+                    if remote is not None and ":" in remote:
+                        for scheme in ("http", "https"):
+                            schema_ns_map[scheme + ":" + remote.split(":", 1)[1]] = ns
+        if effective_settings.local_catalog:
+            for url_prefix, local_root in effective_settings.local_catalog.items():
                 url_prefix_stripped = url_prefix.rstrip("/")
                 for path_str, ns in schema_path_to_ns.items():
                     try:
@@ -840,35 +2061,53 @@ class TaxonomyLoader:
         standard_labels: dict[QName, list] = {}
         generic_labels: dict[QName, list] = {}
         formula_linkbase_path: Path | None = None
-        formula_linkbase_paths: list[Path] = []
 
-        for lb_path in linkbase_paths:
-            lb_type = _sniff_linkbase_type(lb_path)
-            if lb_type == "formula":
-                formula_linkbase_paths.append(lb_path)
-                if formula_linkbase_path is None:
-                    formula_linkbase_path = lb_path
-                continue
-            if lb_type == "label":
-                parsed = parse_label_linkbase(lb_path, concept_id_map)
-                for qname, labels in parsed.items():
-                    standard_labels.setdefault(qname, []).extend(labels)
-            elif lb_type == "generic":
-                parsed = parse_generic_label_linkbase(lb_path, concept_id_map)
-                for qname, labels in parsed.items():
-                    generic_labels.setdefault(qname, []).extend(labels)
+        if formula_linkbases:
+            formula_linkbase_path = formula_linkbases[0]
 
-        declared_languages: list[str] = list({
-            lb.language
-            for labels in list(standard_labels.values()) + list(generic_labels.values())
-            for lb in labels
-            if lb.language
-        })
+        parsed_label_linkbases = _run_path_jobs(
+            label_linkbases,
+            lambda lb_path: parse_label_linkbase(
+                lb_path,
+                concept_id_map,
+                ns_qualified_map=ns_qualified_map,
+                schema_ns_map=schema_ns_map,
+            ),
+            workers=linkbase_workers,
+        )
+        for _lb_path, parsed in parsed_label_linkbases:
+            for qname, labels in parsed.items():
+                standard_labels.setdefault(qname, []).extend(labels)
+
+        parsed_generic_label_linkbases = _run_path_jobs(
+            generic_label_linkbases,
+            lambda lb_path: parse_generic_label_linkbase(
+                lb_path,
+                concept_id_map,
+                ns_qualified_map=ns_qualified_map,
+                schema_ns_map=schema_ns_map,
+            ),
+            workers=linkbase_workers,
+        )
+        for _lb_path, parsed in parsed_generic_label_linkbases:
+            for qname, labels in parsed.items():
+                generic_labels.setdefault(qname, []).extend(labels)
+
+        declared_languages: list[str] = list(
+            {
+                lb.language
+                for labels in list(standard_labels.values()) + list(generic_labels.values())
+                for lb in labels
+                if lb.language
+            }
+        )
 
         label_resolver = LabelResolver.build(
-            standard_labels, generic_labels,
+            standard_labels,
+            generic_labels,
             self._settings.language_preference,
         )
+        progress(f"Labels resolved — {len(declared_languages)} language set(s) available", 3)
 
         # Step 4: Parse structural linkbases
         progress("Parsing structural linkbases…", 4)
@@ -877,84 +2116,287 @@ class TaxonomyLoader:
         definition_arcs: dict[str, Any] = {}
         hypercubes: list[Any] = []
 
-        for lb_path in linkbase_paths:
-            lb_type = _sniff_linkbase_type(lb_path)
-            try:
-                if lb_type == "pres":
-                    nets = parse_presentation_linkbase(lb_path, concept_id_map)
-                    presentation.update(nets)
-                elif lb_type == "calc":
-                    arcs = parse_calculation_linkbase(lb_path, concept_id_map)
-                    for elr, arc_list in arcs.items():
-                        calculation.setdefault(elr, []).extend(arc_list)
-                elif lb_type == "def":
-                    arcs_by_elr, hcs, _dims = parse_definition_linkbase(
-                        lb_path, concept_id_map,
-                        ns_qualified_map=ns_qualified_map,
-                        schema_ns_map=schema_ns_map,
-                    )
-                    for elr, arc_list in arcs_by_elr.items():
-                        definition_arcs.setdefault(elr, []).extend(arc_list)
-                    hypercubes.extend(hcs)
-            except TaxonomyParseError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                raise TaxonomyParseError(
-                    file_path=str(lb_path),
-                    message=f"Unexpected error: {exc}",
-                ) from exc
+        parsed_presentation_linkbases = _run_path_jobs(
+            presentation_linkbases,
+            lambda lb_path: parse_presentation_linkbase(lb_path, concept_id_map),
+            workers=linkbase_workers,
+        )
+        presentation_parse_results: list[tuple[Path, PresentationLinkbaseParseResult]] = []
+        for _lb_path, result in parsed_presentation_linkbases:
+            presentation.update(result.networks)
+            presentation_parse_results.append((_lb_path, result))
+
+        parsed_calculation_linkbases = _run_path_jobs(
+            calculation_linkbases,
+            lambda lb_path: parse_calculation_linkbase(lb_path, concept_id_map),
+            workers=linkbase_workers,
+        )
+        for _lb_path, arcs in parsed_calculation_linkbases:
+            for elr, arc_list in arcs.items():
+                calculation.setdefault(elr, []).extend(arc_list)
+
+        for elr, arc_list in _parse_embedded_calculation_linkbases(
+            list(schema_paths),
+            concept_id_map,
+        ).items():
+            calculation.setdefault(elr, []).extend(arc_list)
+
+        parsed_definition_linkbases = _run_path_jobs(
+            definition_linkbases,
+            lambda lb_path: parse_definition_linkbase(
+                lb_path,
+                concept_id_map,
+                ns_qualified_map=ns_qualified_map,
+                schema_ns_map=schema_ns_map,
+            ),
+            workers=linkbase_workers,
+        )
+        for _lb_path, (arcs_by_elr, hcs, _dims) in parsed_definition_linkbases:
+            for elr, arc_list in arcs_by_elr.items():
+                definition_arcs.setdefault(elr, []).extend(arc_list)
+            hypercubes.extend(hcs)
+
+        dimension_qnames, _hypercube_qnames = _dimension_and_hypercube_qnames(concepts)
+        concepts = _apply_and_check_typed_domain_refs(
+            concepts,
+            dimension_qnames,
+            schema_paths,
+            effective_settings.local_catalog,
+            cache_root=find_taxonomy_cache_root(entry_point),
+            cache_mode=effective_settings.cache_mode,
+        )
+        concepts = _apply_extensible_enumeration_values(concepts, definition_arcs)
+        hypercubes = _rebuild_hypercubes(definition_arcs)
 
         # Build dimensions once from the complete merged arc set so that
         # domain-member arcs in extension linkbases are correctly associated
         # with their parent dimensions (which may be declared in a different file).
-        dimensions = _rebuild_dimensions(definition_arcs)
+        dimensions = _rebuild_dimensions(definition_arcs, concepts)
 
         # Step 4b: XBRL Dimensions 1.0 taxonomy constraint checks (xbrldte:* errors)
-        declared_roles = _collect_declared_roles(list(linkbase_paths))
-        _check_dimensional_constraints(concepts, definition_arcs, declared_roles=declared_roles)
+        declared_roles = set(_PREDEFINED_XBRL_ROLES)
+        declared_roles.update(discovered_roles)
+        _check_dimensional_constraints(
+            concepts,
+            definition_arcs,
+            hypercubes=hypercubes,
+            declared_roles=declared_roles,
+        )
+        progress(
+            f"Structure mapped — {len(dimensions)} dimensions, {len(hypercubes)} hypercubes",
+            4,
+        )
 
         # Step 5: Parse table linkbases
         progress("Parsing table linkbases…", 5)
         tables: list[Any] = []
-        for lb_path in linkbase_paths:
-            lb_type = _sniff_linkbase_type(lb_path)
-            if lb_type == "table":
-                try:
-                    parsed_tables = parse_table_linkbase(lb_path)
-                    tables.extend(parsed_tables)
-                except TaxonomyParseError:
-                    raise
-                except Exception as exc:  # noqa: BLE001
-                    raise TaxonomyParseError(
-                        file_path=str(lb_path),
-                        message=f"Unexpected error parsing table linkbase: {exc}",
-                    ) from exc
+        parsed_table_linkbases = _run_path_jobs(
+            table_linkbases,
+            lambda lb_path: parse_table_linkbase(
+                lb_path,
+                language_preference=tuple(effective_settings.language_preference),
+                settings=effective_settings,
+            ),
+            workers=linkbase_workers,
+            error_message_factory=lambda exc: f"Unexpected error parsing table linkbase: {exc}",
+        )
+        for _lb_path, parsed_tables in parsed_table_linkbases:
+            tables.extend(parsed_tables)
 
         # Sort tables by the order attribute on group-table arcs in presentation linkbases.
-        group_table_order = _parse_group_table_order(list(linkbase_paths))
+        group_table_order = _build_group_table_order(
+            _preferred_group_table_results(presentation_parse_results)
+        )
         if group_table_order:
             tables.sort(key=lambda t: group_table_order.get(t.table_id, float("inf")))
+        progress(f"Tables prepared — {len(tables)} available", 5)
 
-        # Step 6: Parse formula linkbase (if present)
-        progress("Assembling taxonomy structure…", 6)
+        # Steps 6–9: Formula linkbases (FINREP can expose thousands of DTS files;
+        # only parse formula/message subsets — not every presentation/calc linkbase).
         from bde_xbrl_editor.taxonomy.models import (  # noqa: PLC0415
             FormulaAssertion,
             FormulaAssertionSet,
+            FormulaOutputDefinition,
         )
 
         formula_assertion_set: FormulaAssertionSet
-        if formula_linkbase_paths:
-            all_assertions: list[FormulaAssertion] = []
-            for flp in formula_linkbase_paths:
-                fas = parse_formula_linkbase(flp)
-                all_assertions.extend(fas.assertions)
-            formula_assertion_set = FormulaAssertionSet(assertions=tuple(all_assertions))
+        if formula_linkbases and len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD:
+            formula_assertion_set = FormulaAssertionSet()
+            progress(
+                (
+                    "Skipping eager formula assertion parse "
+                    f"({len(formula_linkbases)} files; large taxonomy)"
+                ),
+                6,
+            )
+        elif formula_linkbases:
+            formula_workers = (
+                1
+                if len(formula_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
+                else linkbase_workers
+            )
+            progress(
+                f"Parsing formula linkbases ({len(formula_linkbases)} files)…",
+                6,
+            )
+            bundled_formula_set = parse_formula_linkbase_bundle(
+                formula_linkbases,
+                namespace_map=formula_namespace_map,
+            )
+            all_assertions = list(bundled_formula_set.assertions)
+            all_output_formulas = list(bundled_formula_set.output_formulas)
+            all_global_parameters = list(bundled_formula_set.global_parameters)
+
+            # Aggregator linkbases and their locator-discovered targets can expose
+            # the same formula resources more than once. Keep one effective copy so
+            # downstream static checks do not see duplicated variable/parameter sets.
+            _seen_assertion_ids: set[str] = set()
+            _deduped_assertions: list[FormulaAssertion] = []
+            for assertion in all_assertions:
+                if assertion.assertion_id in _seen_assertion_ids:
+                    continue
+                _seen_assertion_ids.add(assertion.assertion_id)
+                _deduped_assertions.append(assertion)
+            all_assertions = _deduped_assertions
+
+            _seen_formula_ids: set[str] = set()
+            _deduped_output_formulas: list[FormulaOutputDefinition] = []
+            for formula in all_output_formulas:
+                if formula.formula_id in _seen_formula_ids:
+                    continue
+                _seen_formula_ids.add(formula.formula_id)
+                _deduped_output_formulas.append(formula)
+            all_output_formulas = _deduped_output_formulas
+
+            _seen_global_parameter_names: set[str] = set()
+            _deduped_global_parameters = []
+            for parameter in all_global_parameters:
+                if parameter.parameter_name in _seen_global_parameter_names:
+                    continue
+                _seen_global_parameter_names.add(parameter.parameter_name)
+                _deduped_global_parameters.append(parameter)
+            all_global_parameters = _deduped_global_parameters
+
+            message_linkbases = _assertion_message_linkbases(all_linkbase_paths)
+            assertion_resources: dict[str, list[AssertionTextResource]] = {}
+            assertion_table_ids: dict[str, str] = {}
+            if len(message_linkbases) <= _SKIP_ASSERTION_MESSAGES_THRESHOLD:
+                message_workers = (
+                    1
+                    if len(message_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
+                    else linkbase_workers
+                )
+                progress(
+                    f"Loading assertion labels and messages ({len(message_linkbases)} files)…",
+                    7,
+                )
+                parsed_assertion_resource_linkbases = _run_path_jobs(
+                    message_linkbases,
+                    parse_assertion_resource_linkbase,
+                    workers=message_workers,
+                )
+                for _resource_path, resource_map in parsed_assertion_resource_linkbases:
+                    for assertion_id, resources in resource_map.items():
+                        assertion_resources.setdefault(assertion_id, []).extend(resources)
+            else:
+                progress(
+                    "Skipping assertion labels/messages (large taxonomy — validation still runs)",
+                    7,
+                )
+
+            if len(formula_linkbases) <= _SKIP_FORMULA_ENRICHMENT_THRESHOLD:
+                progress("Mapping assertions to tables…", 8)
+                parsed_assertion_table_linkbases = _run_path_jobs(
+                    formula_linkbases,
+                    parse_assertion_table_mappings,
+                    workers=formula_workers,
+                )
+                for _mapping_path, table_map in parsed_assertion_table_linkbases:
+                    for assertion_id, table_id in table_map.items():
+                        assertion_table_ids.setdefault(assertion_id, table_id)
+            else:
+                progress("Skipping assertion-to-table mapping (large taxonomy)", 8)
+
+            table_labels = {
+                table.table_id: (table.display_code or table.table_id) for table in tables
+            }
+
+            language_preference = [*declared_languages, "es", "en"]
+            enriched_assertions: list[FormulaAssertion] = []
+            for assertion in all_assertions:
+                resources = assertion_resources.get(assertion.assertion_id, [])
+                table_id = assertion_table_ids.get(assertion.assertion_id)
+                enriched_assertions.append(
+                    replace(
+                        assertion,
+                        table_id=table_id,
+                        table_label=table_labels.get(table_id) if table_id else None,
+                        label_resources=_best_assertion_resources(
+                            resources,
+                            arcrole=ARCROLE_ELEMENT_LABEL,
+                            language_preference=language_preference,
+                        ),
+                        message_resources=(
+                            _best_assertion_resources(
+                                resources,
+                                arcrole=ARCROLE_ASSERTION_UNSATISFIED_MESSAGE,
+                                language_preference=language_preference,
+                            )
+                            + _best_assertion_resources(
+                                resources,
+                                arcrole=ARCROLE_ASSERTION_SATISFIED_MESSAGE,
+                                language_preference=language_preference,
+                            )
+                        ),
+                    )
+                )
+            formula_assertion_set = FormulaAssertionSet(
+                assertions=tuple(enriched_assertions),
+                output_formulas=tuple(all_output_formulas),
+                global_parameters=tuple(all_global_parameters),
+            )
         else:
             formula_assertion_set = FormulaAssertionSet()
+            progress("No formula linkbases in DTS", 6)
+
+        custom_functions: list[CustomFunctionDefinition] = []
+        custom_function_linkbases = _discover_custom_function_linkbases(
+            all_linkbase_paths,
+            formula_linkbases,
+        )
+        if (
+            custom_function_linkbases
+            and len(custom_function_linkbases) <= _SKIP_FORMULA_ENRICHMENT_THRESHOLD
+        ):
+            custom_function_workers = (
+                1
+                if len(custom_function_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
+                else linkbase_workers
+            )
+            progress(
+                f"Parsing custom formula functions ({len(custom_function_linkbases)} files)…",
+                9,
+            )
+            parsed_custom_function_linkbases = _run_path_jobs(
+                custom_function_linkbases,
+                parse_custom_function_linkbase,
+                workers=custom_function_workers,
+            )
+            seen_custom_functions: set[tuple[str, tuple[str, ...]]] = set()
+            for _custom_linkbase_path, definitions in parsed_custom_function_linkbases:
+                for definition in definitions:
+                    key = (definition.name, definition.input_types)
+                    if key in seen_custom_functions:
+                        continue
+                    seen_custom_functions.add(key)
+                    custom_functions.append(definition)
+        elif custom_function_linkbases:
+            progress("Skipping custom formula function scan (large taxonomy)", 9)
 
         metadata = _extract_metadata(entry_point, declared_languages)
+        progress(f"Assembled {metadata.name} v{metadata.version}", 9)
 
-        # Step 7: Assemble TaxonomyStructure
+        # Step 10: Assemble TaxonomyStructure
         structure = TaxonomyStructure(
             metadata=metadata,
             concepts=concepts,
@@ -967,8 +2409,11 @@ class TaxonomyLoader:
             tables=tables,
             formula_linkbase_path=formula_linkbase_path,
             formula_assertion_set=formula_assertion_set,
+            custom_functions=tuple(custom_functions),
             schema_files=tuple(sorted(schema_paths)),
-            linkbase_files=tuple(sorted(linkbase_paths)),
+            linkbase_files=tuple(sorted(all_linkbase_paths)),
+            schema_substitution_groups=schema_substitution_groups,
+            element_defaults=element_defaults,
         )
 
         progress("Taxonomy loaded successfully", _TOTAL_STEPS)

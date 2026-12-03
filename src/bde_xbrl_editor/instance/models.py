@@ -40,8 +40,7 @@ class InvalidReportingPeriodError(InstanceCreationError):
         self.reason = reason
         super().__init__(
             f"Invalid reporting period: taxonomy requires '{period_type_required}', "
-            f"got '{period_type_provided}'"
-            + (f" — {reason}" if reason else "")
+            f"got '{period_type_provided}'" + (f" — {reason}" if reason else "")
         )
 
 
@@ -95,6 +94,7 @@ class InstanceSaveError(Exception):
 
 
 # Feature 004 error types
+
 
 class InstanceParseError(Exception):
     """XML not well-formed, missing xbrli:xbrl root, or missing link:schemaRef."""
@@ -164,10 +164,17 @@ class ReportingEntity:
 class ReportingPeriod:
     """The time interval this instance covers."""
 
-    period_type: Literal["instant", "duration"]
+    period_type: Literal["instant", "duration", "forever"]
     instant_date: date | None = None
     start_date: date | None = None
     end_date: date | None = None
+    # XBRL date-only instant/end lexicals denote the following midnight for
+    # period S-equality and xfi:* boundary functions.
+    instant_date_only: bool = False
+    end_date_only: bool = False
+    instant_lexical: str | None = None
+    start_lexical: str | None = None
+    end_lexical: str | None = None
 
     def __post_init__(self) -> None:
         if self.period_type == "instant":
@@ -182,15 +189,30 @@ class ReportingPeriod:
                     "duration",
                     "start_date and end_date must both be set for duration periods",
                 )
-            if self.end_date < self.start_date:
+            if self.start_lexical or self.end_lexical:
+                from bde_xbrl_editor.instance.temporal import validate_duration
+
+                validate_duration(self)
+            elif self.end_date < self.start_date:
                 raise InvalidReportingPeriodError(
                     "duration",
                     "duration",
                     f"end_date ({self.end_date}) must be >= start_date ({self.start_date})",
                 )
+        elif self.period_type == "forever":
+            if (
+                self.instant_date is not None
+                or self.start_date is not None
+                or self.end_date is not None
+            ):
+                raise InvalidReportingPeriodError(
+                    "forever",
+                    "forever",
+                    "forever periods must not set instant_date, start_date, or end_date",
+                )
         else:
             raise InvalidReportingPeriodError(
-                "instant or duration",
+                "instant, duration, or forever",
                 str(self.period_type),
                 f"Unknown period_type: '{self.period_type}'",
             )
@@ -212,12 +234,20 @@ class XbrlContext:
     entity: ReportingEntity
     period: ReportingPeriod
     dimensions: dict[QName, QName] = field(default_factory=dict)
+    typed_dimensions: dict[QName, str] = field(default_factory=dict)
+    typed_dimension_elements: dict[QName, QName] = field(default_factory=dict)
+    typed_dimension_xml: dict[QName, bytes] = field(default_factory=dict)
     context_element: Literal["scenario", "segment"] = "scenario"
     # Per-dimension container: "segment" or "scenario" for each dimension QName.
     # Used to validate xbrldt:contextElement constraints on hypercubes.
-    dim_containers: dict[QName, Literal["segment", "scenario"]] = field(
-        default_factory=dict
-    )
+    dim_containers: dict[QName, Literal["segment", "scenario"]] = field(default_factory=dict)
+    # Immutable S-equal fingerprint (XBRL 2.1); set at parse time or by context_builder.
+    # When None, validation uses :func:`bde_xbrl_editor.instance.s_equal.effective_s_equal_key`.
+    s_equal_key: tuple | None = None
+    # Serialized XML fragments for schema-based context-content validation.
+    # Stored as UTF-8 bytes without tail text.
+    scenario_xml: bytes | None = None
+    segment_xml: bytes | None = None
 
 
 @dataclass
@@ -226,6 +256,17 @@ class XbrlUnit:
 
     unit_id: UnitId
     measure_uri: str
+    # QName of the single direct xbrli:measure when unit_form is "simple"; set at
+    # parse time from element namespace scope. Optional for legacy in-memory units.
+    measure_qname: QName | None = None
+    # "simple" = only direct measures (one or more); "divide" = xbrli:divide present.
+    unit_form: Literal["simple", "divide"] = "simple"
+    # Number of direct child xbrli:measure elements when unit_form is "simple".
+    simple_measure_count: int = 0
+    # Resolved direct measures, preserving namespaces even when more than one exists.
+    simple_measure_qnames: tuple[QName, ...] = field(default_factory=tuple)
+    numerator_measure_qnames: tuple[QName, ...] = field(default_factory=tuple)
+    denominator_measure_qnames: tuple[QName, ...] = field(default_factory=tuple)
 
 
 @dataclass
@@ -284,6 +325,18 @@ class Fact:
     value: str
     decimals: str | None = None
     precision: str | None = None
+    is_nil: bool = False
+    # Tuple facts are kept separately from item facts on XbrlInstance.
+    is_tuple: bool = False
+    # Indices of tuple ancestors from the xbrl root (empty = direct child of xbrl).
+    tuple_path: tuple[int, ...] = ()
+    # QName chain of tuple ancestors, outermost first, for Formula tuple filters.
+    tuple_ancestor_concepts: tuple[QName, ...] = ()
+    # Document position path (root child index, then tuple child indices) for duplicate detection.
+    position_path: tuple[int, ...] = ()
+    # Original item element, retained so Formula general filters can evaluate
+    # node-sensitive XPath such as @customAttribute and text().
+    source_element_xml: bytes | None = None
 
 
 @dataclass
@@ -296,6 +349,8 @@ class OrphanedFact:
     value: str
     decimals: str | None
     raw_element_xml: bytes  # serialised XML element for lossless round-trip
+    tuple_path: tuple[int, ...] = ()
+    position_path: tuple[int, ...] = ()
 
 
 @dataclass
@@ -309,6 +364,19 @@ class EditOperation:
     concept: QName
     context_ref: ContextId
     timestamp: datetime = field(default_factory=datetime.now)
+
+
+@dataclass(frozen=True)
+class InstanceSource:
+    """Original document and the parsed state needed to identify XML changes."""
+
+    xml: bytes
+    contexts: dict[ContextId, XbrlContext]
+    units: dict[UnitId, XbrlUnit]
+    fact_positions: frozenset[tuple[int, ...]]
+    orphaned_xml: dict[tuple[int, ...], bytes]
+    filing_indicators: list[FilingIndicator]
+    bde_preambulo: BdePreambulo | None
 
 
 # ---------------------------------------------------------------------------
@@ -330,13 +398,17 @@ class XbrlInstance:
     contexts: dict[ContextId, XbrlContext] = field(default_factory=dict)
     units: dict[UnitId, XbrlUnit] = field(default_factory=dict)
     facts: list[Fact] = field(default_factory=list)
+    # Formula variables and serialization consume tuples separately from items.
+    tuple_facts: list[Fact] = field(default_factory=list)
     orphaned_facts: list[OrphanedFact] = field(default_factory=list)
     edit_history: list[EditOperation] = field(default_factory=list)
     # BDE IE_2008_02 preamble (EntidadPresentadora, TipoEnvio, EstadosReportados).
     # None when the instance was not created from a BDE IE_2008_02 source.
     bde_preambulo: BdePreambulo | None = None
     source_path: Path | None = None
+    instance_linkbase_refs: tuple[Path, ...] = field(default_factory=tuple)
     _dirty: bool = field(default=True, repr=False)
+    _source: InstanceSource | None = field(default=None, repr=False, compare=False)
 
     # ------------------------------------------------------------------
     # Unsaved-change tracking
@@ -359,6 +431,7 @@ class XbrlInstance:
     def update_fact(self, index: int, new_value: str) -> None:
         """Update the value of an existing fact by index."""
         self.facts[index].value = new_value
+        self.facts[index].is_nil = False
         self._dirty = True
 
     def remove_fact(self, index: int) -> None:

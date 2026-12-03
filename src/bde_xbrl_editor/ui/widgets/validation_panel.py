@@ -5,7 +5,7 @@ from __future__ import annotations
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QThread, Signal, Slot
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -22,15 +22,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bde_xbrl_editor.performance import format_duration, format_stage_timings
+from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.widgets.validation_results_model import (
     ValidationFilterProxy,
     ValidationResultsModel,
 )
-from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.validation.models import (
     ValidationFinding,
     ValidationReport,
     ValidationSeverity,
+    ValidationStatus,
 )
 
 # ---------------------------------------------------------------------------
@@ -48,33 +50,49 @@ class ValidationWorker(QObject):
     """
 
     progress_changed = Signal(int, int, str)
+    findings_ready = Signal(object)  # tuple[ValidationFinding, ...]
     validation_completed = Signal(object)  # ValidationReport
     validation_failed = Signal(str)
+    finished = Signal()
 
-    def __init__(self, taxonomy, instance, parent=None) -> None:
+    def __init__(
+        self,
+        taxonomy,
+        instance,
+        general_variable_values: dict[str, str] | None = None,
+        parent=None,
+    ) -> None:
         super().__init__(parent)
         self._taxonomy = taxonomy
         self._instance = instance
+        self._general_variable_values = dict(general_variable_values or {})
         self._cancel_event = threading.Event()
 
     @Slot()
     def run(self) -> None:
         """Execute validation; emit result or error signal."""
-        from bde_xbrl_editor.validation.orchestrator import InstanceValidator
-
         def _progress(current: int, total: int, message: str) -> None:
             self.progress_changed.emit(current, total, message)
 
+        def _findings_ready(findings: tuple[ValidationFinding, ...]) -> None:
+            self.findings_ready.emit(findings)
+
         try:
+            from bde_xbrl_editor.validation.orchestrator import InstanceValidator
+
             validator = InstanceValidator(
                 taxonomy=self._taxonomy,
                 progress_callback=_progress,
+                finding_callback=_findings_ready,
                 cancel_event=self._cancel_event,
+                general_variable_values=self._general_variable_values,
             )
             report = validator.validate_sync(self._instance)
             self.validation_completed.emit(report)
         except Exception as exc:  # noqa: BLE001
             self.validation_failed.emit(str(exc))
+        finally:
+            self.finished.emit()
 
     @Slot()
     def cancel(self) -> None:
@@ -92,10 +110,12 @@ class ValidationPanel(QWidget):
     -------
     navigate_to_cell(context_ref: str, finding: ValidationFinding)
     revalidate_requested()
+    collapse_requested()
     """
 
     navigate_to_cell = Signal(str, object)
     revalidate_requested = Signal()
+    collapse_requested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -105,6 +125,7 @@ class ValidationPanel(QWidget):
         self._proxy.setSourceModel(self._model)
 
         self._current_report: ValidationReport | None = None
+        self._current_findings: list[ValidationFinding] = []
         self._worker: ValidationWorker | None = None
         self._thread: QThread | None = None
 
@@ -112,56 +133,100 @@ class ValidationPanel(QWidget):
 
     def _setup_ui(self) -> None:
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setSpacing(8)
         self.setStyleSheet(
             f"ValidationPanel {{ background: {theme.SURFACE_ALT_BG}; }}"
-            f" QLabel {{ color: {theme.TEXT_MAIN}; }}"
-            f" QToolButton {{ color: {theme.TEXT_MAIN}; background: {theme.HEADER_BG_LIGHT};"
-            f" border: 1px solid {theme.BORDER}; border-radius: 4px; padding: 4px 8px; }}"
-            f" QToolButton:checked {{ background: {theme.HEADER_BG}; }}"
-            f" QProgressBar {{ background: {theme.SURFACE_BG}; border: 1px solid {theme.BORDER};"
+            f" QLabel {{ color: {theme.TEXT_MAIN}; background: transparent; border: none; }}"
+            f" QToolButton {{ color: {theme.TEXT_MAIN}; background: {theme.SURFACE_BG};"
+            f" border: 1px solid {theme.ACCENT_SOFT}; border-radius: 6px; padding: 4px 8px; }}"
+            f" QToolButton:checked {{ background: {theme.SURFACE_BG}; border-color: {theme.BORDER_STRONG}; }}"
+            f" QToolButton#ValidationCollapseButton {{ background: transparent; border: none;"
+            f" border-radius: 5px; padding: 0; }}"
+            f" QToolButton#ValidationCollapseButton:hover {{ background: {theme.HOVER_BG}; }}"
+            f" QProgressBar {{ background: {theme.SURFACE_BG}; border: 1px solid {theme.ACCENT_SOFT};"
             f" border-radius: 4px; text-align: center; }}"
             f" QProgressBar::chunk {{ background: {theme.ACCENT}; }}"
-            f" QTextEdit {{ background: {theme.INPUT_BG}; border: 1px solid {theme.BORDER}; }}"
+            f" QTextEdit {{ background: {theme.INPUT_BG}; border: 1px solid {theme.ACCENT_SOFT}; border-radius: 6px; }}"
         )
 
         # Toolbar row
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
 
+        toolbar_card = QWidget()
+        toolbar_card.setObjectName("ValidationToolbarCard")
+        toolbar_card.setStyleSheet(
+            f"QWidget#ValidationToolbarCard {{ background: {theme.SURFACE_BG};"
+            f" border: 1px solid {theme.ACCENT_SOFT}; border-radius: 8px; }}"
+        )
+        toolbar_card_layout = QHBoxLayout(toolbar_card)
+        toolbar_card_layout.setContentsMargins(10, 8, 10, 8)
+        toolbar_card_layout.setSpacing(6)
+
+        self._collapse_btn = QToolButton()
+        self._collapse_btn.setObjectName("ValidationCollapseButton")
+        self._collapse_btn.setArrowType(Qt.ArrowType.DownArrow)
+        self._collapse_btn.setToolTip("Collapse validation panel")
+        self._collapse_btn.setFixedSize(24, 24)
+        self._collapse_btn.clicked.connect(self.collapse_requested.emit)
+        toolbar_card_layout.addWidget(self._collapse_btn)
+
         self._validate_btn = QPushButton("Validate")
         self._validate_btn.setToolTip("Run full validation on the current instance")
         self._validate_btn.clicked.connect(self.revalidate_requested)
-        toolbar.addWidget(self._validate_btn)
+        toolbar_card_layout.addWidget(self._validate_btn)
 
-        toolbar.addWidget(QLabel("Severity:"))
+        filter_label_style = (
+            f"QLabel {{ color: {theme.TEXT_MUTED}; background: transparent; border: none;"
+            " padding: 0; font-weight: bold; }}"
+        )
+        severity_label = QLabel("Severity:")
+        severity_label.setStyleSheet(filter_label_style)
+        toolbar_card_layout.addWidget(severity_label)
         self._sev_combo = QComboBox()
+        self._sev_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._sev_combo.setMinimumContentsLength(7)
+        self._sev_combo.setMinimumWidth(110)
         self._sev_combo.addItem("All", None)
+        self._sev_combo.addItem("Pass", ValidationStatus.PASS)
+        self._sev_combo.addItem("Not Evaluated", ValidationStatus.NOT_EVALUATED)
         self._sev_combo.addItem("Error", ValidationSeverity.ERROR)
         self._sev_combo.addItem("Warning", ValidationSeverity.WARNING)
         self._sev_combo.currentIndexChanged.connect(self._on_severity_filter_changed)
-        toolbar.addWidget(self._sev_combo)
+        toolbar_card_layout.addWidget(self._sev_combo)
 
-        toolbar.addWidget(QLabel("Table:"))
+        table_label = QLabel("Table:")
+        table_label.setStyleSheet(filter_label_style)
+        toolbar_card_layout.addWidget(table_label)
         self._table_combo = QComboBox()
+        self._table_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self._table_combo.setMinimumContentsLength(8)
+        self._table_combo.setMinimumWidth(110)
         self._table_combo.addItem("All", None)
         self._table_combo.currentIndexChanged.connect(self._on_table_filter_changed)
-        toolbar.addWidget(self._table_combo)
+        toolbar_card_layout.addWidget(self._table_combo)
 
         self._clear_filters_btn = QPushButton("Clear Filters")
         self._clear_filters_btn.clicked.connect(self._on_clear_filters)
-        toolbar.addWidget(self._clear_filters_btn)
+        toolbar_card_layout.addWidget(self._clear_filters_btn)
 
         self._summary_label = QLabel("No results")
-        toolbar.addWidget(self._summary_label)
-
-        toolbar.addStretch()
+        self._summary_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self._summary_label.setMinimumWidth(140)
+        self._summary_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._summary_label.setStyleSheet(
+            f"QLabel {{ color: {theme.TEXT_MUTED}; background: transparent; border: none;"
+            " padding-left: 10px; padding-right: 10px; }}"
+        )
+        toolbar_card_layout.addWidget(self._summary_label, stretch=1)
 
         self._export_btn = QPushButton("Export…")
         self._export_btn.setEnabled(False)
         self._export_btn.clicked.connect(self.export_report)
-        toolbar.addWidget(self._export_btn)
+        toolbar_card_layout.addWidget(self._export_btn)
 
+        toolbar.addWidget(toolbar_card)
         layout.addLayout(toolbar)
 
         # Progress bar (hidden when idle)
@@ -225,13 +290,26 @@ class ValidationPanel(QWidget):
     def show_report(self, report: ValidationReport) -> None:
         """Populate the panel with the findings from a completed validation run."""
         self._current_report = report
+        self._current_findings = list(report.findings)
+
         self._model.populate(report.findings)
+
         self._update_summary()
-        self._update_table_filter_options(report)
+        self._update_table_filter_options(report.findings)
         self._export_btn.setEnabled(True)
         self._progress_bar.setVisible(False)
         self._detail_text.clear()
         self._goto_btn.setEnabled(False)
+
+    def append_findings(self, findings: tuple[ValidationFinding, ...]) -> None:
+        """Append streamed findings from the active validation run."""
+        if not findings:
+            return
+
+        self._current_findings.extend(findings)
+        self._model.append_findings(findings)
+        self._update_summary()
+        self._update_table_filter_options(tuple(self._current_findings))
 
     def show_progress(self, current: int, total: int, message: str) -> None:
         """Update the progress bar without clearing the current results."""
@@ -242,12 +320,26 @@ class ValidationPanel(QWidget):
 
     def clear(self) -> None:
         self._current_report = None
-        self._model.removeRows(0, self._model.rowCount())
+        self._current_findings.clear()
+        self._model.clear_findings()
         self._summary_label.setText("No results")
         self._detail_text.clear()
         self._goto_btn.setEnabled(False)
         self._export_btn.setEnabled(False)
         self._progress_bar.setVisible(False)
+        self._sev_combo.blockSignals(True)
+        self._sev_combo.setCurrentIndex(0)
+        self._sev_combo.blockSignals(False)
+        self._table_combo.blockSignals(True)
+        self._table_combo.clear()
+        self._table_combo.addItem("All", None)
+        self._table_combo.blockSignals(False)
+        self._proxy.clear_filters()
+
+    def invalidate_report(self) -> None:
+        """Remove results that no longer describe the current document."""
+        self.clear()
+        self._summary_label.setText("Results outdated — run validation again")
 
     def set_available_tables(self, tables: list[tuple[str, str]]) -> None:
         """Populate the table filter combobox. tables = list of (table_id, label)."""
@@ -267,13 +359,14 @@ class ValidationPanel(QWidget):
         from bde_xbrl_editor.validation.errors import ExportPermissionError  # noqa: PLC0415
         from bde_xbrl_editor.validation.exporter import ValidationReportExporter  # noqa: PLC0415
 
+        report = self._current_report
         path_str, selected_filter = QFileDialog.getSaveFileName(
             self,
             "Export Validation Report",
             "validation_report",
             "Text Files (*.txt);;JSON Files (*.json)",
         )
-        if not path_str:
+        if not path_str or self._current_report is not report:
             return
 
         export_path = Path(path_str)
@@ -327,18 +420,62 @@ class ValidationPanel(QWidget):
 
         lines = [
             f"Rule ID   : {finding.rule_id}",
-            f"Severity  : {finding.severity.value.upper()}",
+            f"Status    : {finding.status.value.upper()}",
             f"Source    : {finding.source}",
             f"Message   : {finding.message}",
         ]
+        if finding.severity is not None:
+            lines.append(f"Severity  : {finding.severity.value.upper()}")
         if finding.table_label or finding.table_id:
             lines.append(f"Table     : {finding.table_label or finding.table_id}")
         if finding.concept_qname:
             lines.append(f"Concept   : {finding.concept_qname}")
         if finding.context_ref:
             lines.append(f"Context   : {finding.context_ref}")
+        if finding.rule_label:
+            lines.extend([
+                "",
+                "Definition:",
+                finding.rule_label,
+            ])
+            if finding.rule_label_role:
+                lines.append(f"Definition Role: {finding.rule_label_role}")
+        if finding.rule_message:
+            lines.extend([
+                "",
+                "Official Message:",
+                finding.rule_message,
+            ])
+            if finding.rule_message_role:
+                lines.append(f"Message Role: {finding.rule_message_role}")
         if finding.constraint_type:
             lines.append(f"Constraint: {finding.constraint_type}")
+        if finding.formula_assertion_type:
+            lines.append(f"Formula Type: {finding.formula_assertion_type}")
+        if finding.evaluated_rule_message:
+            lines.extend([
+                "",
+                "Evaluated Message:",
+                finding.evaluated_rule_message,
+            ])
+        if finding.formula_expression:
+            lines.extend([
+                "",
+                "Formula / Test:",
+                finding.formula_expression,
+            ])
+        if finding.formula_operands_text:
+            lines.extend([
+                "",
+                "Operands:",
+                finding.formula_operands_text,
+            ])
+        if finding.formula_precondition and finding.formula_precondition != "—":
+            lines.extend([
+                "",
+                "Precondition:",
+                finding.formula_precondition,
+            ])
 
         self._detail_text.setPlainText("\n".join(lines))
         self._goto_btn.setEnabled(bool(finding.context_ref))
@@ -355,27 +492,47 @@ class ValidationPanel(QWidget):
             self.navigate_to_cell.emit(finding.context_ref, finding)
 
     def _update_summary(self) -> None:
-        if self._current_report is None:
+        findings = self._current_report.findings if self._current_report is not None else tuple(self._current_findings)
+        if not findings:
             self._summary_label.setText("No results")
             return
         visible = self._proxy.rowCount()
-        errors = self._current_report.error_count
-        warnings = self._current_report.warning_count
-        self._summary_label.setText(
-            f"{visible} shown | {errors} error(s), {warnings} warning(s)"
+        passed = sum(1 for finding in findings if finding.status == ValidationStatus.PASS)
+        not_evaluated = sum(
+            1 for finding in findings if finding.status == ValidationStatus.NOT_EVALUATED
         )
+        errors = sum(1 for finding in findings if finding.severity == ValidationSeverity.ERROR)
+        warnings = sum(1 for finding in findings if finding.severity == ValidationSeverity.WARNING)
+        summary = (
+            f"{visible} shown | {passed} pass, {not_evaluated} not evaluated, "
+            f"{errors} error(s), {warnings} warning(s)"
+        )
+        if self._current_report is not None and self._current_report.stage_timings:
+            summary += (
+                f" | {format_duration(self._current_report.total_elapsed_seconds)} total"
+                f" | {format_stage_timings(self._current_report.stage_timings)}"
+            )
+        self._summary_label.setText(summary)
 
-    def _update_table_filter_options(self, report: ValidationReport) -> None:
+    def _update_table_filter_options(
+        self,
+        findings: tuple[ValidationFinding, ...],
+    ) -> None:
+        current_table_filter = self._table_combo.currentData()
         table_ids: list[str] = sorted({
-            f.table_id for f in report.findings if f.table_id
+            f.table_id for f in findings if f.table_id
         })
         self._table_combo.blockSignals(True)
         self._table_combo.clear()
         self._table_combo.addItem("All", None)
         for tid in table_ids:
             label = next(
-                (f.table_label for f in report.findings if f.table_id == tid and f.table_label),
+                (f.table_label for f in findings if f.table_id == tid and f.table_label),
                 tid,
             )
             self._table_combo.addItem(label, tid)
+        if current_table_filter is not None:
+            index = self._table_combo.findData(current_table_filter)
+            self._table_combo.setCurrentIndex(index if index >= 0 else 0)
         self._table_combo.blockSignals(False)
+        self._proxy.set_table_filter(self._table_combo.currentData())

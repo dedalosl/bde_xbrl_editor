@@ -1,0 +1,190 @@
+"""Download recognised BdE distribution archives without editing the folder cache."""
+from __future__ import annotations
+
+import contextlib
+import json
+import ssl
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
+from zipfile import BadZipFile, ZipFile
+
+import truststore
+
+from bde_xbrl_editor.taxonomy.seven_zip import (
+    MAX_EXPANDED_BYTES,
+    MAX_MEMBERS,
+    is_seven_zip,
+    prepare_seven_zip,
+)
+from bde_xbrl_editor.taxonomy.zip_cache import (
+    MAX_MEMBER_BYTES,
+    PACKAGE_HOSTS,
+    _safe_relative,
+    expected_package_schema,
+    expected_schema_path,
+    install_managed_archive,
+    managed_zip_dir,
+    safe_member,
+)
+from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile, TaxonomyCatalogData
+
+_MAX_PACKAGE = 10 * 1024**3
+_CHUNK = 1024**2
+
+
+@dataclass(frozen=True)
+class PackageSyncResult:
+    installed: tuple[str, ...] = ()
+    failed: tuple[str, ...] = ()
+
+
+def package_name(url: str) -> str | None:
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    name = Path(parsed.path).name
+    if (
+        parsed.scheme == "https"
+        and parsed.netloc in ("www.bde.es", "bde.es")
+        and name in PACKAGE_HOSTS
+        and parsed.path == f"/es/fr/documentacion/taxonomias/{name[:-4]}/{name}"
+    ):
+        return name
+    return None
+
+
+class _OfficialRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if package_name(newurl) != package_name(req.full_url):
+            raise OSError("El paquete redirige fuera de su URL oficial.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _packages(data: TaxonomyCatalogData | None) -> dict[str, ModuleFile]:
+    return {
+        name: item
+        for item in (data.taxonomy_related_links if data else ())
+        if (name := package_name(item.url)) is not None
+    }
+
+
+def _revision(item: ModuleFile) -> tuple[object, ...]:
+    # A range request may report an HTTP content length of 1, not the package size.
+    return (item.url, item.etag, item.last_modified, item.content_length)
+
+
+def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None:
+    if package_name(url) != target.name:
+        raise ValueError("URL de paquete del BdE no reconocida.")
+    temporary: Path | None = None
+    derived: Path | None = None
+    try:
+        with NamedTemporaryFile(dir=target.parent, suffix=".archive.part", delete=False) as out:
+            temporary = Path(out.name)
+            context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            with build_opener(_OfficialRedirect(), HTTPSHandler(context=context)).open(
+                Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "BDE-XBRL-Editor"}), timeout=30
+            ) as response:
+                raw_size = response.headers.get("Content-Length")
+                size = int(raw_size) if raw_size is not None else None
+                if size is not None and not 0 < size <= _MAX_PACKAGE:
+                    raise OSError("Tamaño del paquete fuera del límite.")
+                written = 0
+                while not should_cancel():
+                    chunk = response.read(_CHUNK)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > _MAX_PACKAGE:
+                        raise OSError("Tamaño del paquete fuera del límite.")
+                    out.write(chunk)
+                if should_cancel():
+                    raise InterruptedError("Descarga cancelada.")
+                if size is not None and size != written:
+                    raise OSError("Descarga incompleta.")
+        if is_seven_zip(temporary):
+            with NamedTemporaryFile(dir=target.parent, suffix=".index.part", delete=False) as index:
+                derived = Path(index.name)
+            prepare_seven_zip(
+                temporary, derived,
+                safe_name=_safe_relative,
+                max_member_bytes=MAX_MEMBER_BYTES,
+                expected_schema=lambda name: expected_schema_path(target.name, name),
+                should_cancel=should_cancel,
+            )
+        else:
+            _validate_zip(temporary, target.name, should_cancel)
+        if should_cancel():
+            raise InterruptedError("Descarga cancelada.")
+        install_managed_archive(temporary, target, derived)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+        if derived is not None:
+            derived.unlink(missing_ok=True)
+
+
+def _validate_zip(path: Path, package: str, should_cancel: Callable[[], bool]) -> None:
+    with ZipFile(path) as archive:
+        members = [info for info in archive.infolist() if not info.is_dir()]
+        if (
+            not members or len(members) > MAX_MEMBERS
+            or not any(expected_package_schema(package, info) for info in members)
+            or sum(info.file_size for info in members) > MAX_EXPANDED_BYTES
+            or any(not safe_member(info) for info in members)
+            or len({info.filename for info in members}) != len(members)
+        ):
+            raise BadZipFile("El ZIP no tiene una estructura de taxonomías compatible.")
+        for member in members:
+            if should_cancel():
+                raise InterruptedError("Descarga cancelada.")
+            # Reading through EOF verifies the CRC without unpacking to disk.
+            with archive.open(member) as source:
+                while source.read(_CHUNK):
+                    if should_cancel():
+                        raise InterruptedError("Descarga cancelada.")
+
+
+def sync_changed_packages(
+    previous: TaxonomyCatalogData | None,
+    current: TaxonomyCatalogData,
+    *,
+    root: Path | None = None,
+    should_cancel: Callable[[], bool] = lambda: False,
+) -> PackageSyncResult:
+    directory = root if root is not None else managed_zip_dir()
+    old, installed, failed = _packages(previous), [], []
+    for name, item in _packages(current).items():
+        if should_cancel():
+            break
+        pending = directory / (name + ".pending")
+        prior = old.get(name)
+        changed = previous is not None and (prior is None or (
+            _revision(prior) != _revision(item) and any((item.etag, item.last_modified, item.content_length))
+        ))
+        if not changed and not pending.is_file():
+            continue
+        signature = json.dumps(_revision(item), ensure_ascii=False)
+        stamp = directory / (name + ".revision")
+        target = directory / name
+        try:
+            if target.is_file() and stamp.is_file() and stamp.read_text(encoding="utf-8") == signature:
+                pending.unlink(missing_ok=True)
+                continue
+            directory.mkdir(parents=True, exist_ok=True)
+            pending.touch()
+            _download(item.url, target, should_cancel)
+            installed.append(name)
+            with contextlib.suppress(OSError):
+                stamp.write_text(signature, encoding="utf-8")
+                pending.unlink(missing_ok=True)
+        except InterruptedError:
+            break
+        except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+            failed.append(f"{name}: {exc}")
+    return PackageSyncResult(tuple(installed), tuple(failed))

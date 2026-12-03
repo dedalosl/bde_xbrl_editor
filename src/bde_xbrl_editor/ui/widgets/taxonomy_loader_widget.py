@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
+import time
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QThread, Signal
+from PySide6.QtCore import QCoreApplication, Qt, QThread, Signal
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -18,13 +20,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from bde_xbrl_editor.performance import LoadTiming, StageTiming, format_duration
 from bde_xbrl_editor.taxonomy import (
     LoaderSettings,
     TaxonomyCache,
     TaxonomyLoader,
-    TaxonomyLoadError,
 )
 from bde_xbrl_editor.ui import theme
+from bde_xbrl_editor.ui.loading import InstanceLoadWorker, TaxonomyLoadWorker
 from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
     add_recent_file,
     add_recent_instance,
@@ -46,74 +49,13 @@ _BORDER = theme.BORDER
 _HOVER_ROW = theme.HOVER_BG
 
 
-class _LoadWorker(QObject):
-    """Worker that runs TaxonomyLoader.load() in a background QThread."""
-
-    finished = Signal(object)
-    error = Signal(str)
-    progress = Signal(str, int, int)
-
-    def __init__(self, loader: TaxonomyLoader, path: str) -> None:
-        super().__init__()
-        self._loader = loader
-        self._path = path
-
-    def run(self) -> None:
-        def on_progress(msg: str, current: int, total: int) -> None:
-            self.progress.emit(msg, current, total)
-
-        try:
-            structure = self._loader.load(self._path, progress_callback=on_progress)
-            skipped = self._loader.last_skipped_urls
-            self.finished.emit((structure, skipped))
-        except TaxonomyLoadError as exc:
-            self.error.emit(str(exc))
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit(f"Unexpected error: {exc}")
-
-
-class _InstanceLoadWorker(QObject):
-    """Worker that runs InstanceParser.load() in a background QThread."""
-
-    finished = Signal(object, object)  # (XbrlInstance, TaxonomyStructure)
-    error = Signal(str)
-    orphaned = Signal(int)  # emits orphaned fact count if > 0
-    progress = Signal(str, int, int)
-
-    def __init__(self, cache: TaxonomyCache, settings: LoaderSettings, path: str) -> None:
-        super().__init__()
-        self._cache = cache
-        self._settings = settings
-        self._path = path
-
-    def run(self) -> None:
-        from bde_xbrl_editor.instance.models import (  # noqa: PLC0415
-            InstanceParseError,
-            TaxonomyResolutionError,
-        )
-        from bde_xbrl_editor.instance.parser import InstanceParser  # noqa: PLC0415
-        from bde_xbrl_editor.taxonomy.loader import TaxonomyLoader  # noqa: PLC0415
-
-        loader = TaxonomyLoader(cache=self._cache, settings=self._settings)
-        parser = InstanceParser(taxonomy_loader=loader)
-
-        def on_progress(msg: str, current: int, total: int) -> None:
-            self.progress.emit(msg, current, total)
-
-        try:
-            instance, orphaned_facts = parser.load(self._path, progress_callback=on_progress)
-            self.progress.emit("Preparing editor…", 96, 100)
-            taxonomy = loader.load(instance.taxonomy_entry_point, progress_callback=on_progress)
-            if orphaned_facts:
-                self.orphaned.emit(len(orphaned_facts))
-            self.progress.emit("Instance ready", 100, 100)
-            self.finished.emit(instance, taxonomy)
-        except TaxonomyResolutionError as exc:
-            self.error.emit(str(exc))
-        except InstanceParseError as exc:
-            self.error.emit(str(exc))
-        except Exception as exc:  # noqa: BLE001
-            self.error.emit(f"Unexpected error: {exc}")
+def _compact_path(path: str, *, max_chars: int = 78) -> str:
+    """Shorten long local paths for dense list rows while preserving both ends."""
+    if len(path) <= max_chars:
+        return path
+    keep_left = max(12, max_chars // 3)
+    keep_right = max(20, max_chars - keep_left - 3)
+    return f"{path[:keep_left]}...{path[-keep_right:]}"
 
 
 class _RecentFileRow(QFrame):
@@ -125,72 +67,104 @@ class _RecentFileRow(QFrame):
         super().__init__(parent)
         self._path = path
         p = Path(path)
+        self._file_name = p.name
+        self._directory = str(p.parent)
 
+        self.setObjectName("RecentFileRow")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setStyleSheet("""
-            _RecentFileRow {
-                background: transparent;
-                border-radius: 6px;
-            }
-        """)
+        self._apply_row_style(hovered=False, pressed=False)
 
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 7, 10, 7)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(9)
 
-        icon = QLabel("◈")
-        icon.setStyleSheet(f"color: {_ACCENT}; font-size: 16px;")
-        icon.setFixedWidth(20)
+        icon = QLabel("FILE")
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon.setStyleSheet(
+            f"color: {theme.TEXT_MUTED}; font-size: 9px; font-weight: 700;"
+            f" background: {theme.SURFACE_ALT_BG}; border-radius: 4px; padding: 3px 4px;"
+        )
+        icon.setFixedWidth(34)
         layout.addWidget(icon)
 
-        text_col = QVBoxLayout()
-        text_col.setSpacing(1)
+        text_wrap = QWidget()
+        text_wrap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        text_wrap.setMinimumWidth(0)
 
-        name_lbl = QLabel(p.name)
+        text_col = QVBoxLayout(text_wrap)
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+
+        name_lbl = QLabel(_compact_path(p.name, max_chars=42))
+        name_lbl.setToolTip(p.name)
+        name_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        name_lbl.setMinimumWidth(0)
+        name_lbl.setWordWrap(False)
         name_lbl.setStyleSheet(
-            f"color: {_TEXT_MAIN}; font-weight: 600; font-size: 12px;"
+            f"color: {_TEXT_MAIN}; font-weight: 700; font-size: 12px; background: transparent;"
         )
         text_col.addWidget(name_lbl)
 
-        dir_lbl = QLabel(str(p.parent))
-        dir_lbl.setStyleSheet(f"color: {_TEXT_MUTED}; font-size: 10px;")
+        dir_lbl = QLabel(_compact_path(self._directory))
+        dir_lbl.setToolTip(self._directory)
+        dir_lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        dir_lbl.setMinimumWidth(0)
         dir_lbl.setWordWrap(False)
+        dir_lbl.setStyleSheet(
+            f"color: {theme.TEXT_MUTED}; font-size: 10px; background: transparent;"
+        )
         text_col.addWidget(dir_lbl)
 
-        layout.addLayout(text_col, stretch=1)
+        layout.addWidget(text_wrap, stretch=1)
 
         arrow = QLabel("›")
         arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        arrow.setFixedSize(26, 26)
+        arrow.setFixedSize(20, 20)
         arrow.setStyleSheet(
-            f"color: {_TEXT_MUTED}; font-size: 18px; background: transparent;"
-            f" border: 1px solid {_BORDER};"
+            f"color: {_TEXT_MUTED}; font-size: 16px; background: transparent;"
         )
         layout.addWidget(arrow)
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton:
+            self._apply_row_style(hovered=True, pressed=True)
             self.clicked.emit(self._path)
         super().mousePressEvent(event)
 
     def enterEvent(self, event) -> None:  # type: ignore[override]
-        self.setStyleSheet(f"""
-            _RecentFileRow {{
-                background: {_HOVER_ROW};
-                border-radius: 6px;
-            }}
-        """)
+        self._apply_row_style(hovered=True, pressed=False)
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:  # type: ignore[override]
-        self.setStyleSheet("""
-            _RecentFileRow {
-                background: transparent;
-                border-radius: 6px;
-            }
-        """)
+        self._apply_row_style(hovered=False, pressed=False)
         super().leaveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._apply_row_style(hovered=True, pressed=False)
+        super().mouseReleaseEvent(event)
+
+    def _apply_row_style(self, *, hovered: bool, pressed: bool) -> None:
+        if pressed:
+            background = theme.SELECTION_BG
+            border = theme.BORDER_STRONG
+        elif hovered:
+            background = _HOVER_ROW
+            border = theme.ACCENT_SOFT
+        else:
+            background = "transparent"
+            border = "transparent"
+
+        self.setStyleSheet(
+            f"""
+            QFrame#RecentFileRow {{
+                background: {background};
+                border: 1px solid {border};
+                border-radius: 6px;
+            }}
+            """
+        )
 
 
 class TaxonomyLoaderWidget(QWidget):
@@ -203,6 +177,7 @@ class TaxonomyLoaderWidget(QWidget):
 
     taxonomy_loaded = Signal(object)
     instance_loaded = Signal(object, object)  # (XbrlInstance, TaxonomyStructure)
+    settings_changed = Signal()
 
     def __init__(
         self,
@@ -215,10 +190,14 @@ class TaxonomyLoaderWidget(QWidget):
         self._settings = settings or LoaderSettings()
         self._loader = TaxonomyLoader(cache=self._cache, settings=self._settings)
         self._thread: QThread | None = None
-        self._worker: _LoadWorker | None = None
+        self._worker: TaxonomyLoadWorker | None = None
         self._inst_thread: QThread | None = None
-        self._inst_worker: _InstanceLoadWorker | None = None
+        self._inst_worker: InstanceLoadWorker | None = None
         self._progress_dialog: TaxonomyProgressDialog | None = None
+        self.last_taxonomy_load_timing: LoadTiming | None = None
+        self.last_instance_load_timing: LoadTiming | None = None
+        self._taxonomy_load_started_at: float | None = None
+        self._instance_load_started_at: float | None = None
         self._setup_ui()
 
     # ── UI construction ────────────────────────────────────────────────────
@@ -227,14 +206,20 @@ class TaxonomyLoaderWidget(QWidget):
         if self._progress_dialog is None:
             self._progress_dialog = TaxonomyProgressDialog(self)
         self._progress_dialog.setWindowTitle(title)
+        self._progress_dialog.reset()
         self._progress_dialog.setLabelText(initial_message)
-        self._progress_dialog.setValue(0)
         self._progress_dialog.show()
         return self._progress_dialog
 
     def _close_progress_dialog(self) -> None:
         if self._progress_dialog is not None:
             self._progress_dialog.close()
+
+    def shutdown_background_tasks(self) -> None:
+        """Stop worker threads before this widget is destroyed or replaced."""
+        self._cleanup_inst_thread(wait=False)
+        self._cleanup_thread(wait=False)
+        self._close_progress_dialog()
 
     def _setup_ui(self) -> None:
         self.setStyleSheet(f"TaxonomyLoaderWidget {{ background: {_BG}; }}")
@@ -245,66 +230,60 @@ class TaxonomyLoaderWidget(QWidget):
 
         # ── Header banner ──────────────────────────────────────────────
         header = QFrame()
+        header.setObjectName("LoaderHeader")
         header.setStyleSheet(
-            f"QFrame {{ background: qlineargradient("
-            f"x1:0, y1:0, x2:1, y2:0, "
-            f"stop:0 {_NAVY}, stop:1 {_NAVY_MID}); }}"
+            f"QFrame#LoaderHeader {{ background: {theme.SURFACE_BG}; border-bottom: 1px solid {theme.BORDER}; }}"
         )
-        header.setFixedHeight(110)
+        header.setFixedHeight(104)
         header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(48, 0, 48, 0)
+        header_layout.setContentsMargins(36, 16, 36, 16)
+        header_layout.setSpacing(24)
 
         title_col = QVBoxLayout()
-        title_col.setSpacing(4)
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(5)
+        title_col.addStretch(1)
 
         app_title = QLabel("BDE XBRL Editor")
         app_title.setStyleSheet(
-            f"color: {theme.TEXT_INVERSE}; font-size: 24px; font-weight: 700; background: transparent;"
+            f"color: {theme.TEXT_MAIN}; font-size: 26px; font-weight: 750; background: transparent;"
         )
         title_col.addWidget(app_title)
 
-        subtitle = QLabel("Banco de España — Financial Reporting Tool")
+        subtitle = QLabel("Load a taxonomy first, then browse tables or open an existing filing instance.")
         subtitle.setStyleSheet(
-            f"color: {_ACCENT}; font-size: 12px; background: transparent;"
+            f"color: {theme.TEXT_MUTED}; font-size: 12px; background: transparent;"
         )
         title_col.addWidget(subtitle)
+        title_col.addStretch(1)
 
-        header_layout.addLayout(title_col)
+        header_layout.addLayout(title_col, stretch=1)
         header_layout.addStretch()
+
+        settings_btn = QPushButton("Settings…")
+        settings_btn.setFixedHeight(34)
+        settings_btn.setMinimumWidth(106)
+        settings_btn.setStyleSheet(self._settings_btn_style())
+        settings_btn.clicked.connect(self._on_settings)
+        header_layout.addWidget(settings_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
+
         outer.addWidget(header)
 
-        # ── Two-panel card area ────────────────────────────────────────
-        content = QVBoxLayout()
-        content.setContentsMargins(0, 0, 0, 0)
-        content.setSpacing(0)
-        content.addSpacing(32)
+        # ── Main workspace area ────────────────────────────────────────
+        content = QWidget()
+        content_layout = QHBoxLayout(content)
+        content_layout.setContentsMargins(32, 26, 32, 22)
+        content_layout.setSpacing(18)
 
-        cards_row = QHBoxLayout()
-        cards_row.setContentsMargins(32, 0, 32, 0)
-        cards_row.setSpacing(24)
+        primary_card = self._build_taxonomy_card()
+        primary_card.setMinimumWidth(520)
+        content_layout.addWidget(primary_card, stretch=1)
 
-        cards_row.addWidget(self._build_taxonomy_card(), stretch=1)
-        cards_row.addWidget(self._build_instance_card(), stretch=1)
+        instance_card = self._build_instance_card()
+        instance_card.setMinimumWidth(420)
+        content_layout.addWidget(instance_card, stretch=1)
 
-        content.addLayout(cards_row)
-        content.addStretch()
-
-        # Settings link at bottom-right
-        footer = QHBoxLayout()
-        footer.addStretch()
-        settings_btn = QPushButton("⚙  Settings…")
-        settings_btn.setFlat(True)
-        settings_btn.setStyleSheet(
-            f"QPushButton {{ color: {_TEXT_MUTED}; font-size: 11px; border: none;"
-            f" padding: 4px 8px; background: transparent; }}"
-            f"QPushButton:hover {{ color: {_NAVY}; }}"
-        )
-        settings_btn.clicked.connect(self._on_settings)
-        footer.addWidget(settings_btn)
-        footer.setContentsMargins(0, 0, 20, 12)
-        content.addLayout(footer)
-
-        outer.addLayout(content, stretch=1)
+        outer.addWidget(content, stretch=1)
 
     def _make_card(self) -> tuple[QFrame, QVBoxLayout]:
         """Create a styled card frame and return (card, layout)."""
@@ -312,34 +291,43 @@ class TaxonomyLoaderWidget(QWidget):
         card.setObjectName("LoaderCard")
         card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         card.setStyleSheet(
-            f"QFrame#LoaderCard {{ background: {_CARD_BG}; border-radius: 10px;"
-            f" border: 1px solid {_BORDER}; }}"
+            f"QFrame#LoaderCard {{ background: {_CARD_BG}; border-radius: 8px;"
+            f" border: 1px solid {theme.BORDER}; }}"
         )
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(32, 28, 32, 28)
+        layout.setContentsMargins(26, 22, 26, 22)
         layout.setSpacing(0)
         return card, layout
 
     def _add_section_header(self, layout: QVBoxLayout, title: str) -> None:
         lbl = QLabel(title)
         lbl.setStyleSheet(
-            f"color: {_TEXT_MAIN}; font-size: 15px; font-weight: 700;"
+            f"color: {_TEXT_MAIN}; font-size: 14px; font-weight: 700;"
             f" border: none; background: transparent;"
         )
         layout.addWidget(lbl)
-        layout.addSpacing(4)
-
-        divider = QFrame()
-        divider.setFrameShape(QFrame.Shape.HLine)
-        divider.setStyleSheet(f"border: none; background: {_BORDER}; max-height: 1px;")
-        divider.setFixedHeight(1)
-        layout.addWidget(divider)
-        layout.addSpacing(16)
+        layout.addSpacing(12)
 
     def _build_taxonomy_card(self) -> QFrame:
         card, layout = self._make_card()
 
-        self._add_section_header(layout, "Open Taxonomy")
+        intro = QLabel("Start with a taxonomy")
+        intro.setStyleSheet(
+            f"color: {_TEXT_MAIN}; font-size: 21px; font-weight: 750; background: transparent;"
+        )
+        layout.addWidget(intro)
+
+        body = QLabel(
+            "Use an entry-point schema to load the reporting structure, tables, and validations before opening or creating an instance."
+        )
+        body.setWordWrap(True)
+        body.setStyleSheet(
+            f"color: {_TEXT_MUTED}; font-size: 12px; background: transparent;"
+        )
+        layout.addWidget(body)
+        layout.addSpacing(18)
+
+        self._add_section_header(layout, "Taxonomy Entry Point")
 
         path_row = QHBoxLayout()
         path_row.setSpacing(8)
@@ -364,11 +352,23 @@ class TaxonomyLoaderWidget(QWidget):
         self._load_btn.clicked.connect(self._on_load)
         layout.addWidget(self._load_btn)
 
+        hint = QLabel("After loading, you can browse tables, inspect DTS files, and open or create an XBRL instance.")
+        hint.setWordWrap(True)
+        hint.setStyleSheet(
+            f"color: {_TEXT_MUTED}; font-size: 11px; background: transparent; padding-top: 6px;"
+        )
+        layout.addWidget(hint)
+
         recent_paths = load_recent_files()
         if recent_paths:
             layout.addSpacing(24)
             self._add_section_header(layout, "Recent Taxonomies")
-            layout.addSpacing(-12)  # tighten after header spacing
+            recent_intro = QLabel("Resume a recently used reporting taxonomy.")
+            recent_intro.setStyleSheet(
+                f"color: {_TEXT_MUTED}; font-size: 11px; background: transparent;"
+            )
+            layout.addWidget(recent_intro)
+            layout.addSpacing(8)
 
             for path in recent_paths:
                 row = _RecentFileRow(path)
@@ -381,7 +381,23 @@ class TaxonomyLoaderWidget(QWidget):
     def _build_instance_card(self) -> QFrame:
         card, layout = self._make_card()
 
-        self._add_section_header(layout, "Open Instance")
+        title = QLabel("Open an existing instance")
+        title.setStyleSheet(
+            f"color: {_TEXT_MAIN}; font-size: 17px; font-weight: 750; background: transparent;"
+        )
+        layout.addWidget(title)
+
+        summary = QLabel(
+            "If the instance already references a taxonomy, the editor will resolve it and prepare the workspace for editing."
+        )
+        summary.setWordWrap(True)
+        summary.setStyleSheet(
+            f"color: {_TEXT_MUTED}; font-size: 11px; background: transparent;"
+        )
+        layout.addWidget(summary)
+        layout.addSpacing(18)
+
+        self._add_section_header(layout, "Instance File")
 
         path_row = QHBoxLayout()
         path_row.setSpacing(8)
@@ -409,7 +425,7 @@ class TaxonomyLoaderWidget(QWidget):
         if recent_instances:
             layout.addSpacing(24)
             self._add_section_header(layout, "Recent Instances")
-            layout.addSpacing(-12)
+            layout.addSpacing(8)
 
             for path in recent_instances:
                 row = _RecentFileRow(path)
@@ -423,7 +439,7 @@ class TaxonomyLoaderWidget(QWidget):
 
     def _input_style(self) -> str:
         return (
-            f"QLineEdit {{ border: 1px solid {_BORDER}; border-radius: 5px;"
+            f"QLineEdit {{ border: 1px solid {_BORDER}; border-radius: 6px;"
             f" padding: 7px 10px; font-size: 12px; color: {_TEXT_MAIN};"
             f" background: {theme.INPUT_BG}; }}"
             f"QLineEdit:focus {{ border-color: {_ACCENT}; }}"
@@ -431,21 +447,35 @@ class TaxonomyLoaderWidget(QWidget):
 
     def _primary_btn_style(self) -> str:
         return (
-            f"QPushButton {{ background: {_NAVY}; color: {theme.TEXT_INVERSE};"
-            f" border: none; border-radius: 5px;"
-            f" font-size: 13px; font-weight: 600; padding: 6px 20px; }}"
-            f"QPushButton:hover {{ background: {_NAVY_MID}; }}"
-            f"QPushButton:pressed {{ background: {_NAVY_LIGHT}; }}"
+            f"QPushButton {{ background: {_ACCENT}; color: {theme.TEXT_INVERSE};"
+            f" border: none; border-radius: 6px;"
+            f" font-size: 12px; font-weight: 700; padding: 6px 20px; }}"
+            f"QPushButton:hover {{ background: {_NAVY_LIGHT}; }}"
+            f"QPushButton:pressed {{ background: {_NAVY_MID}; }}"
             f"QPushButton:disabled {{ background: {theme.DISABLED_BG}; color: {theme.DISABLED_FG}; }}"
         )
 
     def _secondary_btn_style(self) -> str:
         return (
             f"QPushButton {{ background: {theme.SURFACE_BG}; color: {_TEXT_MAIN};"
-            f" border: 1px solid {_BORDER}; border-radius: 5px;"
+            f" border: 1px solid {_BORDER}; border-radius: 6px;"
             f" font-size: 12px; padding: 6px 12px; }}"
             f"QPushButton:hover {{ background: {_HOVER_ROW}; border-color: {_ACCENT}; }}"
         )
+
+    def _settings_btn_style(self) -> str:
+        return (
+            f"QPushButton {{ background: {theme.SURFACE_BG}; color: {_TEXT_MAIN};"
+            f" border: 1px solid {_BORDER}; border-radius: 6px;"
+            f" font-size: 12px; font-weight: 650; padding: 6px 14px; }}"
+            f"QPushButton:hover {{ background: {_HOVER_ROW}; border-color: {_ACCENT}; color: {_ACCENT}; }}"
+            f"QPushButton:pressed {{ background: {theme.ACCENT_SOFT}; }}"
+        )
+
+    def load_entry_point_path(self, path: str) -> None:
+        """Set the entry-point path and start loading (used when reloading from the menu)."""
+        self._path_edit.setText(path)
+        self._on_load()
 
     # ── Taxonomy slots ─────────────────────────────────────────────────────
 
@@ -473,32 +503,46 @@ class TaxonomyLoaderWidget(QWidget):
             return
 
         self._load_btn.setEnabled(False)
+        self._taxonomy_load_started_at = time.perf_counter()
+        self.last_taxonomy_load_timing = None
 
         progress_dialog = self._show_progress_dialog(
             "Loading Taxonomy…",
             "Initialising taxonomy load…",
         )
+        progress_dialog.set_context("Taxonomy", path)
 
-        self._worker = _LoadWorker(self._loader, path)
+        self._worker = TaxonomyLoadWorker(self._loader, path)
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
+        self._thread.finished.connect(self._worker.deleteLater)
         self._worker.finished.connect(
             self._on_load_finished, Qt.ConnectionType.QueuedConnection
         )
         self._worker.error.connect(
             self._on_load_error, Qt.ConnectionType.QueuedConnection
         )
-        self._worker.progress.connect(progress_dialog.update_progress)
+        self._worker.progress.connect(
+            progress_dialog.update_progress,
+            Qt.ConnectionType.QueuedConnection,
+        )
         self._thread.start()
 
     def _on_load_finished(self, payload: object) -> None:
         structure, skipped_urls = payload  # type: ignore[misc]
         self._cleanup_thread()
-        self._close_progress_dialog()
         self._load_btn.setEnabled(True)
+        elapsed = 0.0
+        if self._taxonomy_load_started_at is not None:
+            elapsed = time.perf_counter() - self._taxonomy_load_started_at
+        self.last_taxonomy_load_timing = LoadTiming(
+            total_seconds=elapsed,
+            stages=(StageTiming("taxonomy load", elapsed),),
+        )
 
-        add_recent_file(self._path_edit.text().strip())
+        with contextlib.suppress(OSError):
+            add_recent_file(self._path_edit.text().strip())
 
         if skipped_urls:
             url_list = "\n".join(f"  • {u}" for u in skipped_urls[:20])
@@ -512,6 +556,13 @@ class TaxonomyLoaderWidget(QWidget):
                 f"{url_list}{suffix}",
             )
 
+        if self._progress_dialog is not None and elapsed > 0:
+            self._progress_dialog.update_progress(
+                f"Taxonomy parsed in {format_duration(elapsed)}",
+                100,
+                100,
+            )
+        self._close_progress_dialog()
         self.taxonomy_loaded.emit(structure)
 
     def _on_load_error(self, message: str) -> None:
@@ -520,12 +571,31 @@ class TaxonomyLoaderWidget(QWidget):
         self._load_btn.setEnabled(True)
         QMessageBox.critical(self, "Taxonomy Load Error", message)
 
-    def _cleanup_thread(self) -> None:
-        if self._thread:
-            self._thread.quit()
-            self._thread.wait()
-            self._thread = None
-            self._worker = None
+    def _cleanup_thread(self, *, wait: bool = True) -> None:
+        worker, thread = self._worker, self._thread
+        self._worker = None
+        self._thread = None
+        if not wait and worker is not None:
+            worker.cancel()
+            for signal_name, callback in (
+                ("finished", self._on_load_finished),
+                ("error", self._on_load_error),
+            ):
+                signal = getattr(worker, signal_name, None)
+                if signal is not None:
+                    with contextlib.suppress(RuntimeError, TypeError):
+                        signal.disconnect(callback)
+            if self._progress_dialog is not None:
+                progress = getattr(worker, "progress", None)
+                if progress is not None:
+                    with contextlib.suppress(RuntimeError, TypeError):
+                        progress.disconnect(self._progress_dialog.update_progress)
+        if thread is not None:
+            if not wait and thread.parent() is self and (app := QCoreApplication.instance()) is not None:
+                thread.setParent(app)
+            thread.quit()
+            if wait:
+                thread.wait()
 
     # ── Instance slots ─────────────────────────────────────────────────────
 
@@ -553,16 +623,20 @@ class TaxonomyLoaderWidget(QWidget):
             return
 
         self._load_inst_btn.setEnabled(False)
+        self._instance_load_started_at = time.perf_counter()
+        self.last_instance_load_timing = None
 
         progress_dialog = self._show_progress_dialog(
-            "Loading Taxonomy…",
+            "Loading Instance…",
             "Initialising instance load…",
         )
+        progress_dialog.set_context("Instance", path)
 
-        self._inst_worker = _InstanceLoadWorker(self._cache, self._settings, path)
+        self._inst_worker = InstanceLoadWorker(self._cache, self._settings, path)
         self._inst_thread = QThread(self)
         self._inst_worker.moveToThread(self._inst_thread)
         self._inst_thread.started.connect(self._inst_worker.run)
+        self._inst_thread.finished.connect(self._inst_worker.deleteLater)
         self._inst_worker.finished.connect(
             self._on_inst_load_finished, Qt.ConnectionType.QueuedConnection
         )
@@ -580,12 +654,27 @@ class TaxonomyLoaderWidget(QWidget):
     def _on_inst_load_finished(self, instance: object, taxonomy: object) -> None:
         self._cleanup_inst_thread()
         self._load_inst_btn.setEnabled(True)
+        elapsed = 0.0
+        if self._instance_load_started_at is not None:
+            elapsed = time.perf_counter() - self._instance_load_started_at
+        self.last_instance_load_timing = LoadTiming(
+            total_seconds=elapsed,
+            stages=(StageTiming("instance parse", elapsed),),
+        )
 
-        add_recent_instance(self._inst_path_edit.text().strip())
+        with contextlib.suppress(OSError):
+            add_recent_instance(self._inst_path_edit.text().strip())
         if self._progress_dialog is not None:
-            self._progress_dialog.update_progress("Opening main window…", 100, 100)
-        self.instance_loaded.emit(instance, taxonomy)
+            timing_text = (
+                f" after {format_duration(elapsed)}" if elapsed > 0 else ""
+            )
+            self._progress_dialog.update_progress(
+                f"Opening workspace…{timing_text}",
+                100,
+                100,
+            )
         self._close_progress_dialog()
+        self.instance_loaded.emit(instance, taxonomy)
 
     def _on_inst_orphaned(self, count: int) -> None:
         QMessageBox.information(
@@ -601,12 +690,32 @@ class TaxonomyLoaderWidget(QWidget):
         self._load_inst_btn.setEnabled(True)
         QMessageBox.critical(self, "Instance Load Error", message)
 
-    def _cleanup_inst_thread(self) -> None:
-        if self._inst_thread:
-            self._inst_thread.quit()
-            self._inst_thread.wait()
-            self._inst_thread = None
-            self._inst_worker = None
+    def _cleanup_inst_thread(self, *, wait: bool = True) -> None:
+        worker, thread = self._inst_worker, self._inst_thread
+        self._inst_worker = None
+        self._inst_thread = None
+        if not wait and worker is not None:
+            worker.cancel()
+            for signal_name, callback in (
+                ("finished", self._on_inst_load_finished),
+                ("error", self._on_inst_load_error),
+                ("orphaned", self._on_inst_orphaned),
+            ):
+                signal = getattr(worker, signal_name, None)
+                if signal is not None:
+                    with contextlib.suppress(RuntimeError, TypeError):
+                        signal.disconnect(callback)
+            if self._progress_dialog is not None:
+                progress = getattr(worker, "progress", None)
+                if progress is not None:
+                    with contextlib.suppress(RuntimeError, TypeError):
+                        progress.disconnect(self._progress_dialog.update_progress)
+        if thread is not None:
+            if not wait and thread.parent() is self and (app := QCoreApplication.instance()) is not None:
+                thread.setParent(app)
+            thread.quit()
+            if wait:
+                thread.wait()
 
     # ── Settings ───────────────────────────────────────────────────────────
 
@@ -619,3 +728,4 @@ class TaxonomyLoaderWidget(QWidget):
         if dialog.exec():
             self._settings = dialog.get_settings()
             self._loader = TaxonomyLoader(cache=self._cache, settings=self._settings)
+            self.settings_changed.emit()

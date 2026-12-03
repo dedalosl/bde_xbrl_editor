@@ -1,7 +1,7 @@
 """Shared UI palette for the application.
 
-The visual direction is inspired by regulator table exports: warm sand headers,
-neutral surfaces, restrained borders, and dark readable text.
+The visual direction is a restrained financial workstation: neutral surfaces,
+crisp separators, dark readable text, and one subdued action colour.
 """
 
 from __future__ import annotations
@@ -18,56 +18,56 @@ def repeated_level_color(colors: tuple[str, ...], level: int) -> str:
     return colors[level]
 
 # Base surfaces
-WINDOW_BG = "#F6F1E7"
-PANEL_BG = "#F1E8D7"
-SURFACE_BG = "#FBF8F2"
-SURFACE_ALT_BG = "#F4EEDF"
-INPUT_BG = "#FFFDF9"
+WINDOW_BG = "#F5F6F7"
+PANEL_BG = "#ECEFF3"
+SURFACE_BG = "#FFFFFF"
+SURFACE_ALT_BG = "#F2F4F6"
+INPUT_BG = "#FFFFFF"
 
 # Header and navigation tones
-HEADER_BG = "#E5C99B"
-HEADER_BG_LIGHT = "#F3DFC0"
-HEADER_BG_DARK = "#D3B17D"
-HEADER_SURFACE_BG = "#F1D7AA"
+HEADER_BG = "#DCE6EF"
+HEADER_BG_LIGHT = "#EEF3F7"
+HEADER_BG_DARK = "#A9B8C7"
+HEADER_SURFACE_BG = "#E8D4B1"
 HEADER_LEVEL_BACKGROUNDS = (
-    "#E9C58D",  # level 0
-    "#F1D4A8",  # level 1
-    "#F7E6C9",  # level 2
-    "#FCF6E9",  # level 3+
+    "#E0C18F",  # level 0
+    "#EAD3AF",  # level 1
+    "#F3E4CC",  # level 2
+    "#FAF4E8",  # level 3+
 )
-NAV_BG = "#C8A978"
-NAV_BG_DARK = "#B18C5B"
-NAV_BG_DEEP = "#8F6E43"
+NAV_BG = "#506579"
+NAV_BG_DARK = "#3E5062"
+NAV_BG_DEEP = "#24313D"
 
 # Borders and accents
-BORDER = "#B8A27F"
-BORDER_STRONG = "#8B734B"
-ACCENT = "#A8854E"
-ACCENT_SOFT = "#E8D3AF"
+BORDER = "#CBD3DB"
+BORDER_STRONG = "#7F8C99"
+ACCENT = "#2F6F9F"
+ACCENT_SOFT = "#D8E6F0"
 HEADER_LEVEL_ACCENTS = (
-    "#B99863",  # level 0
-    "#CCAF7B",  # level 1
-    "#E0C89E",  # level 2
-    "#E8D3AF",  # level 3+
+    "#B58E58",  # level 0
+    "#CAA774",  # level 1
+    "#DBC09A",  # level 2
+    "#E7D7C0",  # level 3+
 )
 
 # Text
-TEXT_MAIN = "#2E261B"
-TEXT_MUTED = "#6F5C43"
-TEXT_INVERSE = "#FFFDF8"
-TEXT_SUBTLE = "#8E7A60"
+TEXT_MAIN = "#1F2933"
+TEXT_MUTED = "#54616E"
+TEXT_INVERSE = "#FFFFFF"
+TEXT_SUBTLE = "#7A8794"
 
 # States
-SELECTION_BG = "#D9BC8C"
+SELECTION_BG = "#CFE0EF"
 SELECTION_FG = TEXT_MAIN
-HOVER_BG = "#EEE0C6"
-DISABLED_BG = "#E6DED1"
-DISABLED_FG = "#9F927C"
-WARNING_BG = "#FFF2DA"
-WARNING_FG = "#7A5A22"
+HOVER_BG = "#EAF1F7"
+DISABLED_BG = "#E2E6EA"
+DISABLED_FG = "#8894A0"
+WARNING_BG = "#FFF5DE"
+WARNING_FG = "#765A19"
 
 # Table body
-CELL_BG = "#FFFDFC"
-CELL_BG_MUTED = "#F7F1E6"
-CELL_BG_DISABLED = "#C8C3BB"
-CELL_BG_DUPLICATE = "#F6D6D0"
+CELL_BG = "#FFFFFF"
+CELL_BG_MUTED = "#F6F8FA"
+CELL_BG_DISABLED = "#DCE1E6"
+CELL_BG_DUPLICATE = "#F7D7D2"

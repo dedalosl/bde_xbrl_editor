@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 # QName — fundamental identifier
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class QName:
     """Qualified XML name. Identity is (namespace, local_name); prefix is display-only."""
@@ -38,7 +39,7 @@ class QName:
         """Parse a Clark-notation string ``{namespace}local_name`` into a QName."""
         if clark.startswith("{"):
             end = clark.index("}")
-            return cls(namespace=clark[1:end], local_name=clark[end + 1:], prefix=prefix)
+            return cls(namespace=clark[1:end], local_name=clark[end + 1 :], prefix=prefix)
         # No namespace (e.g., built-in XSD types without namespace)
         return cls(namespace="", local_name=clark, prefix=prefix)
 
@@ -46,6 +47,7 @@ class QName:
 # ---------------------------------------------------------------------------
 # Error hierarchy
 # ---------------------------------------------------------------------------
+
 
 class TaxonomyLoadError(Exception):
     """Base class for all taxonomy load failures."""
@@ -107,6 +109,15 @@ class TaxonomyParseError(TaxonomyLoadError):
 # Concept model
 # ---------------------------------------------------------------------------
 
+
+@dataclass(frozen=True)
+class SchemaElementDefaults:
+    """XSD default values for an element declaration (instance S-equal / infer-calc)."""
+
+    value: str | None = None
+    attributes: tuple[tuple[str, str], ...] = ()
+
+
 @dataclass(frozen=True)
 class Concept:
     """An XBRL element declaration (concept)."""
@@ -119,11 +130,32 @@ class Concept:
     nillable: bool = True
     substitution_group: QName | None = None
     xml_id: str | None = None  # @id attribute from the XSD element declaration
+    typed_domain_ref: str | None = None
+    typed_domain_element: QName | None = None
+    schema_path: str | None = None
+    # True when the item type is xbrli:monetaryItemType or a restriction/extension
+    # thereof (used for ISO 4217 unit validation).
+    monetary_item_type: bool = False
+    # Lexical values from XSD enumeration facets (e.g. QNameItemType restrictions)
+    # and/or Extensible Enumerations 1.0/2.0 (expanded-name URI "ns#local" per EE2).
+    enumeration_values: tuple[str, ...] = field(default_factory=tuple)
+    # EE 1.0 / EE 2.0 — domain members come from definition linkbase (not XSD facets).
+    enumeration_domain: QName | None = None
+    enumeration_linkrole: str | None = None
+    enumeration_head_usable: bool = False
+    default_decimals: str | None = None
+    default_precision: str | None = None
+    schema_default_value: str | None = None
+    # Ordered direct-to-root base types retained for Formula conceptDataType filters.
+    data_type_ancestry: tuple[QName, ...] = field(default_factory=tuple)
+    # Expanded QName and lexical value of non-standard attributes on the XSD declaration.
+    custom_attributes: tuple[tuple[QName, str], ...] = field(default_factory=tuple)
 
 
 # ---------------------------------------------------------------------------
 # Label model
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class Label:
@@ -136,9 +168,46 @@ class Label:
     priority: int = 0
 
 
+@dataclass(frozen=True)
+class AssertionTextResource:
+    """A label or message resource attached to a formula assertion."""
+
+    text: str
+    language: str
+    role: str
+    arcrole: str
+    priority: int = 0
+    namespaces: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CustomFunctionStep:
+    """A single XPath step in a linkbase-defined custom function implementation."""
+
+    expression: str
+    name: str | None = None
+    is_output: bool = False
+
+
+@dataclass(frozen=True)
+class CustomFunctionDefinition:
+    """A custom function declared via variable:function + cfi:implementation."""
+
+    name: str
+    namespace: str
+    local_name: str
+    prefix: str | None
+    input_names: tuple[str, ...]
+    input_types: tuple[str, ...] = field(default_factory=tuple)
+    output_type: str | None = None
+    steps: tuple[CustomFunctionStep, ...] = field(default_factory=tuple)
+    namespaces: dict[str, str] = field(default_factory=dict)
+
+
 # ---------------------------------------------------------------------------
 # Linkbase models — presentation
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class PresentationArc:
@@ -175,6 +244,7 @@ class PresentationNetwork:
 # Linkbase models — calculation
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class CalculationArc:
     """A single arc in a calculation linkbase."""
@@ -182,13 +252,17 @@ class CalculationArc:
     parent: QName
     child: QName
     order: float
-    weight: float  # +1.0 (add) or −1.0 (subtract)
+    weight: Decimal | float  # Exact parsed decimal; float supports legacy in-memory arcs.
     extended_link_role: str
+    use: str = "optional"
+    priority: int = 0
+    equivalence_key: tuple = field(default_factory=tuple)
 
 
 # ---------------------------------------------------------------------------
 # Linkbase models — definition / dimensional
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class DefinitionArc:
@@ -237,11 +311,14 @@ class HypercubeModel:
     primary_items: tuple[QName, ...]
     dimensions: tuple[QName, ...]
     extended_link_role: str
+    dimension_link_role: str | None = None
+    direct_primary_items: tuple[QName, ...] = field(default_factory=tuple)
 
 
 # ---------------------------------------------------------------------------
 # PWD Table Linkbase model
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class BreakdownNode:
@@ -249,8 +326,11 @@ class BreakdownNode:
 
     node_type: Literal["rule", "aspect", "conceptRelationship", "dimensionRelationship"]
     label: str | None = None
+    label_variants: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     rc_code: str | None = None
-    fin_code: str | None = None  # http://www.bde.es/xbrl/role/fin-code label for cell-code computation
+    fin_code: str | None = (
+        None  # http://www.bde.es/xbrl/role/fin-code label for cell-code computation
+    )
     is_abstract: bool = False
     merge: bool = False
     span: int | None = None
@@ -270,12 +350,21 @@ class TableDefinitionPWD:
     extended_link_role: str
     x_breakdown: BreakdownNode
     y_breakdown: BreakdownNode
+    label_variants: tuple[tuple[str, str], ...] = field(default_factory=tuple)
+    table_code: str | None = None
     z_breakdowns: tuple[BreakdownNode, ...] = field(default_factory=tuple)
+
+    @property
+    def display_code(self) -> str:
+        """Return the compact BDE identity shown in the UI."""
+        parts = [part for part in (self.table_code, self.table_id) if part]
+        return "  |  ".join(parts)
 
 
 # ---------------------------------------------------------------------------
 # Taxonomy metadata
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class TaxonomyMetadata:
@@ -294,12 +383,24 @@ class TaxonomyMetadata:
 # Formula linkbase domain types (Feature 005 — parsed during taxonomy loading)
 # ---------------------------------------------------------------------------
 
+
 @dataclass(frozen=True)
 class DimensionFilter:
     """Filter that restricts a fact variable to facts with a specific dimension value."""
 
     dimension_qname: QName
     member_qnames: tuple[QName, ...] = field(default_factory=tuple)
+    exclude: bool = False
+    member_linkrole: str | None = None
+    member_arcrole: str | None = None
+    member_axis: str | None = None
+
+
+@dataclass(frozen=True)
+class TypedDimensionFilter:
+    """Filter that restricts a fact variable by typed dimension presence."""
+
+    dimension_qname: QName
     exclude: bool = False
 
 
@@ -309,20 +410,44 @@ class XPathFilterDefinition:
 
     xpath_expr: str
     namespaces: dict[str, str] = field(default_factory=dict)
+    filter_type: str = "general"
+    complement: bool = False
 
 
 @dataclass(frozen=True)
 class BooleanFilterDefinition:
     """Recursive boolean combination of filters (bf:andFilter / bf:orFilter).
 
-    Children may be DimensionFilter, XPathFilterDefinition, or nested
+    Children may be DimensionFilter, TypedDimensionFilter, XPathFilterDefinition, or nested
     BooleanFilterDefinition instances.  When *complement* is True the result
     of the whole subtree is negated (i.e. the arc had complement="true").
     """
 
     filter_type: Literal["and", "or"]
-    children: tuple[Any, ...]  # DimensionFilter | XPathFilterDefinition | BooleanFilterDefinition
+    children: tuple[
+        Any, ...
+    ]  # DimensionFilter | TypedDimensionFilter | XPathFilterDefinition | BooleanFilterDefinition
     complement: bool = False
+
+
+@dataclass(frozen=True)
+class FormulaFilterResource:
+    """Formula filter resource metadata retained for static analysis and later execution."""
+
+    label: str
+    namespace: str
+    local_name: str
+    attributes: dict[str, str] = field(default_factory=dict)
+    test_xpath: str | None = None
+    variable: str | None = None
+    match_any: bool | None = None
+    cover: bool | None = None
+    complement: bool = False
+    aspects: tuple[str, ...] = field(default_factory=tuple)
+    qnames: tuple[QName, ...] = field(default_factory=tuple)
+    qname_expressions: tuple[str, ...] = field(default_factory=tuple)
+    namespaces: dict[str, str] = field(default_factory=dict)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
@@ -330,13 +455,84 @@ class FactVariableDefinition:
     """A bound fact variable in a formula assertion."""
 
     variable_name: str
+    bind_as_sequence: bool = False
+    matches: bool = False
+    nils: bool = False
     concept_filter: QName | None = None
     period_filter: Literal["instant", "duration"] | None = None
     dimension_filters: tuple[DimensionFilter, ...] = field(default_factory=tuple)
+    typed_dimension_filters: tuple[TypedDimensionFilter, ...] = field(default_factory=tuple)
     unit_filter: QName | None = None
+    unit_filter_exclude: bool = False
     fallback_value: str | None = None
     xpath_filters: tuple[XPathFilterDefinition, ...] = field(default_factory=tuple)
     boolean_filters: tuple[BooleanFilterDefinition, ...] = field(default_factory=tuple)
+    filter_resources: tuple[FormulaFilterResource, ...] = field(default_factory=tuple)
+    arc_name: str | None = None
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class GeneralVariableDefinition:
+    """A variable:generalVariable resource bound through variable-set arcs."""
+
+    variable_name: str
+    select_xpath: str = "."
+    bind_as_sequence: bool = False
+    fallback_value: str | None = None
+    arc_name: str | None = None
+    namespaces: dict[str, str] = field(default_factory=dict)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class ParameterDefinition:
+    """A variable:parameter resource (global or local)."""
+
+    parameter_name: str
+    resource_name: str | None = None
+    select_xpath: str | None = None
+    as_type: str | None = None
+    required: bool = False
+    arc_name: str | None = None
+    scope: Literal["global", "local"] = "global"
+    namespaces: dict[str, str] = field(default_factory=dict)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class PreconditionDefinition:
+    """A variable:precondition resource attached to a variable set."""
+
+    precondition_id: str
+    test_xpath: str
+    namespaces: dict[str, str] = field(default_factory=dict)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class FormulaArc:
+    """Formula linkbase relationship metadata used for effective graph resolution."""
+
+    from_label: str
+    to_label: str
+    arcrole: str
+    name: str | None = None
+    order: float | None = None
+    priority: int | None = None
+    use: str = "optional"
+    namespaces: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FormulaCustomRelationship:
+    """A non-standard relationship used by Formula relationship functions."""
+
+    from_fragment: str
+    to_fragment: str
+    link_role: str
+    arcrole: str
+    attributes: Mapping[QName, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -348,28 +544,99 @@ class FormulaAssertion:
     severity: Any  # ValidationSeverity — late-bound to avoid circular import
     abstract: bool
     variables: tuple[FactVariableDefinition, ...]
-    precondition_xpath: str | None
+    aspect_model: str | None = None
+    implicit_filtering: bool = True
+    general_variables: tuple[GeneralVariableDefinition, ...] = field(default_factory=tuple)
+    parameters: tuple[ParameterDefinition, ...] = field(default_factory=tuple)
+    preconditions: tuple[PreconditionDefinition, ...] = field(default_factory=tuple)
+    precondition_xpath: str | None = None
+    variable_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    parameter_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    precondition_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    variable_set_filters: tuple[FormulaFilterResource, ...] = field(default_factory=tuple)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+    table_id: str | None = None
+    table_label: str | None = None
+    label_resources: tuple[AssertionTextResource, ...] = field(default_factory=tuple)
+    message_resources: tuple[AssertionTextResource, ...] = field(default_factory=tuple)
     namespaces: dict[str, str] = field(default_factory=dict)
+    typed_dimension_equality_tests: tuple[str, ...] = field(default_factory=tuple)
+    custom_relationships: tuple[FormulaCustomRelationship, ...] = field(default_factory=tuple)
 
 
 @dataclass(frozen=True)
 class ValueAssertionDefinition(FormulaAssertion):
     """formula:valueAssertion — @test XPath must be true for each binding."""
+
     test_xpath: str = ""
 
 
 @dataclass(frozen=True)
 class ExistenceAssertionDefinition(FormulaAssertion):
     """formula:existenceAssertion — at least one binding must have a non-empty fact set."""
+
     test_xpath: str | None = None
 
 
 @dataclass(frozen=True)
 class ConsistencyAssertionDefinition(FormulaAssertion):
     """formula:consistencyAssertion — formula result must match fact value within radius."""
+
     formula_xpath: str = ""
+    formula_ids: tuple[str, ...] = field(default_factory=tuple)
+    strict: bool = False
     absolute_radius: Decimal | None = None
     relative_radius: Decimal | None = None
+    absolute_radius_xpath: str | None = None
+    relative_radius_xpath: str | None = None
+
+
+@dataclass(frozen=True)
+class FormulaAspectRule:
+    """Static output-aspect rule on a Formula 1.0 formula resource."""
+
+    aspect: str
+    source: str | None = None
+    qname: QName | None = None
+    dimension: QName | None = None
+    has_child_rules: bool = False
+    has_scheme: bool = False
+    has_value: bool = False
+    period_kind: Literal["instant", "duration", "forever"] | None = None
+    inherited_source: str | None = None
+    # Keep the detached rule subtree so the output processor can evaluate
+    # expression-bearing child rules (qnameExpression, instant, multiplyBy,
+    # typed-dimension XPath, OCC fragments, ...).  The summary fields above
+    # remain useful to static validation and indexing.
+    raw_xml: bytes | None = None
+    namespaces: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class FormulaOutputDefinition:
+    """formula:formula output-producing resource parsed from a formula linkbase."""
+
+    formula_id: str
+    label: str | None
+    value_xpath: str
+    source: str | None
+    aspect_model: str | None
+    implicit_filtering: bool
+    variables: tuple[FactVariableDefinition, ...] = field(default_factory=tuple)
+    general_variables: tuple[GeneralVariableDefinition, ...] = field(default_factory=tuple)
+    parameters: tuple[ParameterDefinition, ...] = field(default_factory=tuple)
+    preconditions: tuple[PreconditionDefinition, ...] = field(default_factory=tuple)
+    aspect_rules: tuple[FormulaAspectRule, ...] = field(default_factory=tuple)
+    variable_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    parameter_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    precondition_arcs: tuple[FormulaArc, ...] = field(default_factory=tuple)
+    variable_set_filters: tuple[FormulaFilterResource, ...] = field(default_factory=tuple)
+    referenced_names: tuple[str, ...] = field(default_factory=tuple)
+    namespaces: dict[str, str] = field(default_factory=dict)
+    source_path: str | None = None
+    xpath_base_uri: str | None = None
+    decimals_xpath: str | None = None
+    precision_xpath: str | None = None
 
 
 @dataclass(frozen=True)
@@ -377,12 +644,15 @@ class FormulaAssertionSet:
     """Complete set of formula assertions parsed from a formula linkbase."""
 
     assertions: tuple[FormulaAssertion, ...] = field(default_factory=tuple)
+    output_formulas: tuple[FormulaOutputDefinition, ...] = field(default_factory=tuple)
+    global_parameters: tuple[ParameterDefinition, ...] = field(default_factory=tuple)
     abstract_count: int = 0
 
 
 # ---------------------------------------------------------------------------
 # TaxonomyStructure — the complete immutable taxonomy
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class TaxonomyStructure:
@@ -399,9 +669,17 @@ class TaxonomyStructure:
     tables: Sequence[TableDefinitionPWD]
     formula_linkbase_path: Path | None = None
     formula_assertion_set: FormulaAssertionSet = field(default_factory=FormulaAssertionSet)
+    custom_functions: tuple[CustomFunctionDefinition, ...] = field(default_factory=tuple)
     # Files discovered during DTS traversal (populated by TaxonomyLoader)
     schema_files: tuple[Path, ...] = field(default_factory=tuple)
     linkbase_files: tuple[Path, ...] = field(default_factory=tuple)
+    # Raw schema substitution-group declarations collected during taxonomy load.
+    # Validation can reuse this instead of reparsing schema XML.
+    schema_substitution_groups: Mapping[QName, QName] = field(default_factory=dict)
+    element_defaults: Mapping[QName, SchemaElementDefaults] = field(default_factory=dict)
+    # Supplementary instance discovery roots; not part of the primary schema DTS.
+    # Keep provenance when replacing/hydrating structures so warm opens remain isolated.
+    instance_dts_roots: tuple[Path, ...] = field(default_factory=tuple)
 
     def get_table(self, table_id: str) -> TableDefinitionPWD | None:
         """Return the table with the given ID, or None if not found."""
@@ -414,6 +692,7 @@ class TaxonomyStructure:
 # ---------------------------------------------------------------------------
 # Cache entry
 # ---------------------------------------------------------------------------
+
 
 @dataclass(frozen=True)
 class TaxonomyCacheEntry:
