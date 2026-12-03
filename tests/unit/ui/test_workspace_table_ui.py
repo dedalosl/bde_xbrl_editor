@@ -1378,3 +1378,79 @@ def test_collapsible_section_arrow_matches_open_state(qtbot) -> None:
     assert section._tables_section._btn.text().startswith("▸")
     section._tables_section._btn.click()
     assert section._tables_section._btn.text().startswith("▾")
+
+
+@pytest.mark.qt
+def test_large_table_scrolls_without_growing_its_window(qtbot, monkeypatch, tmp_path) -> None:
+    from bde_xbrl_editor.ui.main_window import MainWindow
+    from bde_xbrl_editor.ui.widgets import loader_settings_dialog
+    from bde_xbrl_editor.ui.widgets.z_axis_selector import (
+        ZAxisDimension,
+        ZAxisOption,
+        ZAxisSelector,
+    )
+
+    monkeypatch.setattr(loader_settings_dialog, "_SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setattr(MainWindow, "_select_first_taxonomy_table", lambda self: None)
+    title = "Información financiera de gran tamaño " * 70
+    table = _table("T-large", title)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._current_taxonomy = _taxonomy_with_tables(table)
+    window._setup_browser_layout()
+    window.resize(750, 540)
+    window.show()
+    screen = window.screen().availableGeometry()
+    qtbot.waitUntil(lambda: screen.contains(window.frameGeometry()))
+    original_size = window.size()
+
+    rows, columns = 200, 48
+    node = _leaf("Cell")
+    row_leaves = [HeaderCell(f"Row {r}", None, 1, 0, True, False, node) for r in range(rows)]
+    col_leaves = [HeaderCell(f"Column {c}", None, 1, 0, True, False, node) for c in range(columns)]
+    coordinate = CellCoordinate(concept=QName("urn:test", "Amount"))
+    layout = ComputedTableLayout(
+        table_id=table.table_id,
+        table_label=title,
+        column_header=HeaderGrid([col_leaves], columns, 1, col_leaves),
+        row_header=HeaderGrid([[row] for row in row_leaves], rows, 1, row_leaves),
+        z_members=[],
+        active_z_index=0,
+        body=[
+            [BodyCell(row_index=r, col_index=c, coordinate=coordinate) for c in range(columns)]
+            for r in range(rows)
+        ],
+    )
+    view = window._table_view
+    assert view is not None
+    window._context_title_label.setText(title)
+    window._context_meta_label.setText(title)
+    view._install_layout(layout)
+    member = QName("urn:test", "Member")
+    selector = ZAxisSelector(
+        [ZAxisDimension(member, title, (ZAxisOption(member, title),))], parent=view,
+    )
+    view._outer_layout.insertWidget(1, selector)
+
+    body = view._body_view
+    qtbot.waitUntil(
+        lambda: body.horizontalScrollBar().maximum() > 0 and body.verticalScrollBar().maximum() > 0,
+    )
+    assert window.size() == original_size
+    assert screen.contains(window.frameGeometry())
+    assert view._title_label.toolTip() == title
+
+    last = body.model().index(rows - 1, columns - 1)
+    horizontal, vertical = body.horizontalScrollBar(), body.verticalScrollBar()
+
+    def scroll_to_end():
+        # Qt can update the ranges again after the custom headers settle.
+        horizontal.setValue(horizontal.maximum())
+        vertical.setValue(vertical.maximum())
+        return body.viewport().rect().intersects(body.visualRect(last))
+
+    qtbot.waitUntil(scroll_to_end)
+    assert horizontal.value() > 0 and vertical.value() > 0
+
+    window.resize(screen.width() * 2, screen.height() * 2)
+    qtbot.waitUntil(lambda: screen.contains(window.frameGeometry()))
