@@ -7,10 +7,12 @@ startup.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -29,6 +31,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -254,6 +257,40 @@ def save_catalog_web_check(checked_at: str, catalog_path: str | None = None) -> 
     _write_raw(data)
 
 
+class _ActivePathDisplay(QTextEdit):
+    """Selectable multiline text; even an unbroken Windows path can wrap."""
+
+    def __init__(self, value: str) -> None:
+        super().__init__()
+        self.setReadOnly(True)
+        self.setFrameShape(QTextEdit.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.document().setDocumentMargin(0)
+        self.setPlainText(value)
+        self.setStyleSheet(f"QTextEdit {{ color: {theme.TEXT_MUTED}; background: transparent; padding: 0; }}")
+        policy = QSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(1, self.fontMetrics().height() + 2)
+
+    def sizeHint(self) -> QSize:
+        return self.minimumSizeHint()
+
+    def heightForWidth(self, width: int) -> int:
+        # Measure the same wrap mode as the viewport before its layout is updated.
+        document = QTextDocument()
+        document.setDefaultFont(self.font())
+        document.setDefaultTextOption(self.document().defaultTextOption())
+        document.setDocumentMargin(0)
+        document.setPlainText(self.toPlainText())
+        document.setTextWidth(max(1, width))
+        return math.ceil(document.size().height()) + 2
+
+
 class LoaderSettingsDialog(QDialog):
     """Dialog for viewing and editing LoaderSettings."""
 
@@ -287,7 +324,7 @@ class LoaderSettingsDialog(QDialog):
         return form
 
     @staticmethod
-    def _help_label(text: str, *, selectable: bool = False) -> QLabel:
+    def _help_label(text: str) -> QLabel:
         label = QLabel(text)
         label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
@@ -295,8 +332,6 @@ class LoaderSettingsDialog(QDialog):
         policy.setHeightForWidth(True)
         label.setSizePolicy(policy)
         label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
-        if selectable:
-            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         return label
 
     def _setup_ui(self, settings: LoaderSettings) -> None:
@@ -586,7 +621,8 @@ class LoaderSettingsDialog(QDialog):
         variable = _CACHE_DIR_VARS[key]
         environment_override = bool(os.environ.get(variable)) and variable not in _cache_dirs_from_settings
         suffix = f" ({variable} override)" if environment_override else ""
-        active_label = self._help_label(f"In use: {active}{suffix}", selectable=True)
+        active_label = _ActivePathDisplay(f"In use: {active}{suffix}")
+        active_label.setAccessibleName(f"Active {title.lower()}")
         active_label.setObjectName(f"{key}ActivePath")
         active_label.setToolTip(f"{active}{suffix}")
         form.addRow(active_label)
