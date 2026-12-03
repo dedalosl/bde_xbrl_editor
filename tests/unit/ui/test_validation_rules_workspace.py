@@ -1,0 +1,124 @@
+"""Regression tests for the central taxonomy rules catalogue."""
+
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton
+from test_workspace_table_ui import _table, _taxonomy_with_tables
+
+from bde_xbrl_editor.taxonomy.models import (
+    DeferredFormulaPlan,
+    FormulaAssertionSet,
+    ValueAssertionDefinition,
+)
+from bde_xbrl_editor.ui.main_window import MainWindow
+from bde_xbrl_editor.ui.widgets import loader_settings_dialog
+from bde_xbrl_editor.ui.widgets.validation_rules_workspace import ValidationRulesWorkspace
+
+
+def _rule(code, description, table_id=None):
+    return ValueAssertionDefinition(
+        assertion_id=code, label=description, severity="error", abstract=False,
+        variables=(), test_xpath="$a > 0", table_id=table_id,
+    )
+
+
+def test_rules_catalogue_filters_and_retains_selection_when_more_rules_arrive(qtbot):
+    table_a = _table("T_A", "Primera", table_code="A.01")
+    table_b = _table("T_B", "Segunda", table_code="B.01")
+    loading = replace(
+        _taxonomy_with_tables(table_a, table_b),
+        deferred_formula_plan=DeferredFormulaPlan((Path("rules.xml"),), (), {}, ("es",)),
+    )
+    missing = ("https://example.test/val/missing.xml",)
+    view = ValidationRulesWorkspace(loading, missing=missing)
+    qtbot.addWidget(view)
+    view.resize(940, 620)
+    view.show()
+    assert "Cargando" in view._status.text()
+    assert "0 reglas" not in view._count.text()
+    view.set_progress("25/100")
+    assert view._status.text() == "25/100"
+
+    rules = (_rule("R-01", "Suma requerida", "A.01"), _rule("R-02", "Límite", "T_B"),
+             _rule("R-03", "Regla general"), _rule("R-04", "Referencia desconocida", "XXX"))
+    view.set_taxonomy(replace(loading, formula_assertion_set=FormulaAssertionSet(assertions=rules)))
+    assert view._filter.rowCount() == 4
+    view.set_current_table("T_A")
+    view._scope.setCurrentIndex(view._scope.findData("current"))
+    assert view._filter.rowCount() == 1
+    assert view._selected().table_id == "T_A"
+    view._scope.setCurrentIndex(view._scope.findData("unmapped"))
+    assert view._filter.rowCount() == 2
+
+    view._scope.setCurrentIndex(view._scope.findData("all"))
+    view._query.setText("LÍMITE")
+    assert view._filter.rowCount() == 1
+    assert view._selected().assertion.assertion_id == "R-02"
+    view._query.clear()
+    view._table.setCurrentIndex(view._filter.index(1, 0))
+
+    hydrated = replace(
+        loading, deferred_formula_plan=None,
+        formula_assertion_set=FormulaAssertionSet(assertions=(*rules, _rule("R-05", "Nueva"))),
+    )
+    view.set_taxonomy(hydrated)
+    assert view._selected().assertion.assertion_id == "R-02"
+    assert view._expression.toPlainText() == "$a > 0"
+    view._copy.click()
+    assert QApplication.clipboard().text() == "$a > 0"
+    with qtbot.waitSignal(view.table_requested, timeout=1000) as signal:
+        view._go.click()
+    assert signal.args == ["T_B"]
+    toggle = next(b for b in view.findChildren(QPushButton) if b.text() == "Ver referencias")
+    toggle.click()
+    assert any(box.isVisible() and box.toPlainText() == missing[0] for box in view.findChildren(QPlainTextEdit))
+
+
+def test_rule_workspace_navigation_keeps_the_current_grid_and_scroll(qtbot, monkeypatch, tmp_path):
+    monkeypatch.setattr(loader_settings_dialog, "_SETTINGS_FILE", tmp_path / "settings.json")
+    table_a = _table("T_A", "Primera", table_code="A.01")
+    table_b = _table("T_B", "Segunda", table_code="B.01")
+    tax = replace(
+        _taxonomy_with_tables(table_a, table_b),
+        formula_assertion_set=FormulaAssertionSet(assertions=(
+            _rule("R-01", "Suma requerida", "T_A"),
+            _rule("R-02", "Límite", "T_B"),
+        )),
+    )
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    window._on_taxonomy_loaded(tax)
+    assert window._taxonomy_tabs.currentIndex() == 0
+    table_view = window._table_view
+    qtbot.waitUntil(lambda: table_view._layout is not None, timeout=7000)
+    assert table_view._layout.table_id == "T_A"
+    body = table_view._body_view
+    body.setColumnWidth(0, 1300)
+    body.setRowHeight(0, 1000)
+    hbar, vbar = body.horizontalScrollBar(), body.verticalScrollBar()
+    qtbot.waitUntil(lambda: hbar.maximum() > 0 and vbar.maximum() > 0)
+    body.setCurrentIndex(body.model().index(0, 0))
+    hbar.setValue(110)
+    vbar.setValue(120)
+    original_model = body.model()
+    offsets = hbar.value(), vbar.value()
+    assert all(offsets)
+    qtbot.mouseClick(window._sidebar._buttons[2], Qt.MouseButton.LeftButton)
+    assert window._taxonomy_tabs.currentIndex() == 1
+    assert window._taxonomy_pages.currentWidget() is window._rules_workspace
+    assert window._rules_workspace.width() > 400
+    assert not table_view.isVisible()
+    window._rules_workspace._go.click()
+    assert window._taxonomy_tabs.currentIndex() == 0
+    assert window._table_view is table_view and body.model() is original_model
+    assert body.currentIndex().isValid()
+    assert (hbar.value(), vbar.value()) == offsets
+
+    window._taxonomy_tabs.setCurrentIndex(1)
+    window._rules_workspace._query.setText("R-02")
+    window._rules_workspace._go.click()
+    qtbot.waitUntil(lambda: table_view._layout is not None and table_view._layout.table_id == "T_B", timeout=7000)
+    assert window._taxonomy_tabs.currentIndex() == 0

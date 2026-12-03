@@ -549,6 +549,7 @@ class TaxonomyLoaderWidget(QWidget):
             add_recent_file(self._path_edit.text().strip())
 
         validation_only = skipped_urls and only_validation_references(skipped_urls)
+        self.last_validation_references = tuple(skipped_urls) if validation_only else ()
         if skipped_urls and not validation_only:
             url_list = "\n".join(f"  • {u}" for u in skipped_urls[:20])
             suffix = f"\n  … and {len(skipped_urls) - 20} more" if len(skipped_urls) > 20 else ""
