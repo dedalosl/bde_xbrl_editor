@@ -61,6 +61,7 @@ from bde_xbrl_editor.ui.widgets.taxonomy_catalog_loader_widget import (
     TaxonomyCatalogLoaderWidget,
 )
 from bde_xbrl_editor.ui.widgets.taxonomy_loader_widget import TaxonomyLoaderWidget
+from bde_xbrl_editor.ui.widgets.validation_rules_workspace import ValidationRulesWorkspace
 from bde_xbrl_editor.validation.models import ValidationRunStatus
 
 
@@ -143,6 +144,9 @@ class MainWindow(QMainWindow):
         self._table_view = None  # XbrlTableView | None
         self._sidebar: ActivitySidebar | None = None
         self._browser_splitter: QSplitter | None = None
+        self._taxonomy_pages: QStackedWidget | None = None
+        self._rules_workspace: ValidationRulesWorkspace | None = None
+        self._rules_current_table_id: str | None = None
         self._context_bar: QFrame | None = None
         self._table_chip_sep: QLabel | None = None
         self._table_chip_label: QLabel | None = None
@@ -472,6 +476,9 @@ class MainWindow(QMainWindow):
         self._table_view = None
         self._sidebar = None
         self._browser_splitter = None
+        self._taxonomy_pages = None
+        self._rules_workspace = None
+        self._rules_current_table_id = None
         self._context_bar = None
         self._table_chip_sep = None
         self._table_chip_label = None
@@ -503,7 +510,7 @@ class MainWindow(QMainWindow):
                 or owner is None or not isValid(owner)
                 or generation != window._document_generation
                 or not any(owner is active for active in (
-                    window._editor, window._table_view, window._sidebar,
+                    window._editor, window._table_view, window._sidebar, window._rules_workspace,
                 ))
             ):
                 return
@@ -691,7 +698,8 @@ class MainWindow(QMainWindow):
         self._open_instance_action.setEnabled(True)
         self._close_taxonomy_action.setEnabled(True)
 
-        self._setup_browser_layout()
+        missing = getattr(self._loader_widget, "last_validation_references", ())
+        self._setup_browser_layout(missing=missing)
         workspace_elapsed = time.perf_counter() - workspace_started_at
         loader_timing = self._loader_widget.last_taxonomy_load_timing if self._loader_widget is not None else None
         if loader_timing is not None:
@@ -734,7 +742,7 @@ class MainWindow(QMainWindow):
         )
         self._load_instance(instance)
 
-    def _setup_browser_layout(self) -> None:
+    def _setup_browser_layout(self, *, missing: tuple[str, ...] = ()) -> None:
         """Create the main split layout: context bar + activity sidebar + XbrlTableView."""
         from bde_xbrl_editor.ui.widgets.xbrl_table_view import XbrlTableView  # noqa: PLC0415
 
@@ -744,10 +752,14 @@ class MainWindow(QMainWindow):
             parent=self,
             visible_indexes=(1, 2),
             initial_index=1,
+            central_validations=True,
         )
         self._sidebar.set_language_preference(self._current_language_preference())
         self._connect_document_signal(self._sidebar.table_selected, self._sidebar, "_on_table_selected")
         self._connect_document_signal(self._sidebar.width_changed, self._sidebar, "_on_sidebar_width_changed")
+        self._connect_document_signal(
+            self._sidebar.validation_workspace_changed, self._sidebar, "_set_rules_workspace_visible",
+        )
 
         self._table_view = XbrlTableView(parent=self)
         self._table_view.set_decimal_separator(self._decimal_separator)
@@ -759,7 +771,16 @@ class MainWindow(QMainWindow):
 
         splitter = QSplitter(self)
         splitter.addWidget(self._sidebar)
-        splitter.addWidget(self._table_view)
+        self._taxonomy_pages = QStackedWidget(splitter)
+        self._taxonomy_pages.addWidget(self._table_view)
+        self._rules_workspace = ValidationRulesWorkspace(
+            self._current_taxonomy, missing=missing, parent=self._taxonomy_pages,
+        )
+        self._connect_document_signal(
+            self._rules_workspace.table_requested, self._rules_workspace, "_on_rule_table_requested",
+        )
+        self._taxonomy_pages.addWidget(self._rules_workspace)
+        splitter.addWidget(self._taxonomy_pages)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setCollapsible(0, False)
@@ -780,6 +801,20 @@ class MainWindow(QMainWindow):
 
         # Give Qt a chance to paint the workspace shell before the first table render starts.
         QTimer.singleShot(self._INITIAL_TABLE_RENDER_DELAY_MS, self._select_first_taxonomy_table)
+
+    def _set_rules_workspace_visible(self, visible: bool) -> None:
+        if self._taxonomy_pages is not None:
+            self._taxonomy_pages.setCurrentIndex(int(visible))
+
+    def _on_rule_table_requested(self, table_id: str) -> None:
+        if self._taxonomy_pages is None or self._current_taxonomy is None or self._sidebar is None:
+            return
+        if table_id == self._rules_current_table_id:
+            self._sidebar.show_tables()
+            return  # Keep the existing selection, Z axis and scroll positions.
+        table = self._current_taxonomy.get_table(table_id)
+        if table is not None and self._sidebar.select_table_by_id(table_id) is None:
+            self._on_table_selected(table)
 
     # ------------------------------------------------------------------
     # Context bar
@@ -1339,6 +1374,10 @@ class MainWindow(QMainWindow):
         self._formula_hydration_thread.start()
 
     def _on_formula_hydration_progress(self, message: str, current: int, total: int) -> None:
+        if self.sender() is not None and self.sender() is not self._formula_hydration_worker:
+            return
+        if self._rules_workspace is not None:
+            self._rules_workspace.set_progress(message)
         if total > 0:
             percent = int(current / total * 100)
             self._status.showMessage(f"{message} ({percent}%)")
@@ -1359,6 +1398,8 @@ class MainWindow(QMainWindow):
         self._rules_revision += 1
         self._invalidate_validation()
         self._current_taxonomy = taxonomy
+        if self._rules_workspace is not None:
+            self._rules_workspace.set_taxonomy(taxonomy)
         if self._sidebar is not None and isValid(self._sidebar):
             self._sidebar.update_taxonomy_validations(taxonomy)
 
@@ -1372,6 +1413,8 @@ class MainWindow(QMainWindow):
         self._rules_revision += 1
         self._invalidate_validation()
         self._current_taxonomy = taxonomy
+        if self._rules_workspace is not None:
+            self._rules_workspace.set_taxonomy(taxonomy)
         if self._sidebar is not None and isValid(self._sidebar):
             self._sidebar.update_taxonomy_validations(taxonomy)
         assertion_count = len(taxonomy.formula_assertion_set.assertions)
@@ -1382,6 +1425,8 @@ class MainWindow(QMainWindow):
         if self.sender() is not None and self.sender() is not self._formula_hydration_worker:
             return
         self._cleanup_formula_hydration_thread()
+        if self._rules_workspace is not None:
+            self._rules_workspace.set_failure(message)
         self._status.showMessage(f"Validation rule loading failed: {message}")
 
     def _cleanup_formula_hydration_thread(self, *, cancel: bool = False) -> None:
@@ -1447,6 +1492,9 @@ class MainWindow(QMainWindow):
     def _on_table_selected(self, table) -> None:
         if self._table_view is None or self._current_taxonomy is None:
             return
+        if self._rules_workspace is not None:
+            self._rules_current_table_id = table.table_id
+            self._rules_workspace.set_current_table(table.table_id)
         if self._sidebar is not None:
             self._sidebar.set_cell_info_html(None)
         if self._context_title_label is not None:

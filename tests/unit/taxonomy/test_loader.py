@@ -1029,12 +1029,103 @@ def test_run_path_jobs_preserves_input_order_when_parallel() -> None:
     ]
 
 
-def test_run_path_jobs_wraps_unexpected_exceptions() -> None:
+def test_run_path_jobs_wraps_unexpected_exceptions(tmp_path: Path) -> None:
+    path = tmp_path / "fail.xml"
     with pytest.raises(TaxonomyParseError, match="boom") as exc_info:
         _run_path_jobs(
-            [Path("/tmp/fail.xml")],
+            [path],
             lambda _path: (_ for _ in ()).throw(RuntimeError("boom")),
             workers=1,
         )
 
-    assert exc_info.value.file_path == "/tmp/fail.xml"
+    assert exc_info.value.file_path == str(path)
+
+
+def _formula_document(links: str) -> str:
+    return f"""<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+  xmlns:gen="http://xbrl.org/2008/generic"
+  xmlns:va="http://xbrl.org/2008/assertion/value"
+  xmlns:variable="http://xbrl.org/2008/variable"
+  xmlns:cf="http://xbrl.org/2008/filter/concept"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:eg="http://example.test/tax">{links}</link:linkbase>"""
+
+
+def _formula_link(assertion_id: str, concept: str) -> str:
+    return f"""<gen:link xlink:type="extended">
+      <va:valueAssertion id="{assertion_id}" xlink:type="resource" xlink:label="r" test="$a"/>
+      <variable:factVariable xlink:type="resource" xlink:label="a_0"/>
+      <cf:conceptName xlink:type="resource" xlink:label="f">
+        <cf:concept><cf:qname>eg:{concept}</cf:qname></cf:concept>
+      </cf:conceptName>
+      <variable:variableArc xlink:type="arc" xlink:from="r" xlink:to="a_0" name="a"/>
+      <variable:variableFilterArc xlink:type="arc" xlink:from="a_0" xlink:to="f"/>
+    </gen:link>"""
+
+
+@pytest.mark.parametrize("padding", [0, 33])
+def test_formula_bundle_keeps_labels_local_to_each_extended_link(tmp_path, padding) -> None:
+    first = tmp_path / "first.xml"
+    first.write_text(_formula_document(_formula_link("R1", "One") + _formula_link("R2", "Two")))
+    second = tmp_path / "second.xml"
+    second.write_text(_formula_document(_formula_link("R3", "Three")))
+    fillers = [tmp_path / f"extra-{i}.xml" for i in range(padding)]
+    for path in fillers:
+        path.write_text(_formula_document(""))
+    for paths in ((first, second, *fillers), (second, *fillers, first)):
+        rules = parse_formula_linkbase_bundle(paths).assertions
+        assert {rule.assertion_id: rule.variables[0].concept_filter.local_name for rule in rules} == {
+            "R1": "One", "R2": "Two", "R3": "Three",
+        }
+        assert all(len(rule.variables[0].filter_resources) == 1 for rule in rules)
+
+
+@pytest.mark.parametrize("mode", ["relative", "absolute", "across-caches"])
+def test_formula_locator_uses_document_and_id_not_just_fragment(tmp_path, mode) -> None:
+    cache = tmp_path / "cache" / "example.test"
+    other_cache = tmp_path / "other" / "cache" / "example.test" if mode == "across-caches" else cache
+    cache.mkdir(parents=True)
+    directory = other_cache / "resources"
+    directory.mkdir(parents=True)
+    target = directory / "target.xml"
+    distractor = directory / "distractor.xml"
+    for path, concept in ((target, "Correct"), (distractor, "Wrong")):
+        path.write_text(_formula_document(f"""<gen:link xlink:type="extended">
+          <variable:factVariable id="v" xlink:type="resource" xlink:label="a_0"/>
+          <cf:conceptName id="f" xlink:type="resource" xlink:label="filter">
+            <cf:concept><cf:qname>eg:{concept}</cf:qname></cf:concept>
+          </cf:conceptName>
+        </gen:link>"""))
+    href = "https://example.test/resources/target.xml" if mode == "absolute" else "target.xml"
+    arcs = cache / "arcs.xml"
+    arcs.write_text(_formula_document(f"""<gen:link xlink:type="extended" xml:base="resources/">
+      <va:valueAssertion id="R" xlink:type="resource" xlink:label="r" test="$a"/>
+      <link:loc xlink:type="locator" xlink:label="v" xlink:href="{href}#v"/>
+      <link:loc xlink:type="locator" xlink:label="f" xlink:href="{href}#f"/>
+      <link:loc xlink:type="locator" xlink:label="missing" xlink:href="absent.xml#v"/>
+      <variable:variableArc xlink:type="arc" xlink:from="r" xlink:to="v" name="a"/>
+      <variable:variableArc xlink:type="arc" xlink:from="r" xlink:to="missing" name="bad"/>
+      <variable:variableFilterArc xlink:type="arc" xlink:from="v" xlink:to="f"/>
+    </gen:link>"""))
+    selected = loader_module._discover_formula_linkbases([arcs, target, distractor])
+    assert selected == [arcs, target]
+    rules = parse_formula_linkbase_bundle([arcs, target, distractor]).assertions
+    assert len(rules) == 1
+    assert [v.variable_name for v in rules[0].variables] == ["a"]
+    assert rules[0].variables[0].concept_filter.local_name == "Correct"
+
+
+
+def test_variable_arc_preserves_parameter_under_its_global_name(tmp_path: Path) -> None:
+    linkbase = tmp_path / "parameter-alias.xml"
+    linkbase.write_text(_formula_document("""<gen:link xlink:type="extended">
+      <variable:parameter xlink:type="resource" xlink:label="p" name="shared" select="3"/>
+      <va:valueAssertion id="uses-alias" xlink:type="resource" xlink:label="a" test="$local eq 3"/>
+      <va:valueAssertion id="uses-name" xlink:type="resource" xlink:label="b" test="$shared eq 3"/>
+      <variable:variableArc xlink:type="arc" xlink:from="a" xlink:to="p" name="local"/>
+    </gen:link>"""), encoding="utf-8")
+    bundle = parse_formula_linkbase_bundle([linkbase])
+    assert [parameter.parameter_name for parameter in bundle.global_parameters] == ["shared"]
+    by_id = {a.assertion_id: a for a in bundle.assertions}
+    assert [p.parameter_name for p in by_id["uses-alias"].parameters] == ["local", "shared"]
+    assert [p.parameter_name for p in by_id["uses-name"].parameters] == ["shared"]
