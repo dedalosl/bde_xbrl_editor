@@ -40,7 +40,6 @@ from bde_xbrl_editor.performance import (
     format_stage_timings,
 )
 from bde_xbrl_editor.taxonomy import TaxonomyCache, TaxonomyLoader, TaxonomyStructure
-from bde_xbrl_editor.taxonomy_catalog.package_sync import missing_managed_packages
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.loading import (
     FormulaHydrationWorker,
@@ -567,17 +566,20 @@ class MainWindow(QMainWindow):
                 thread.cancelled.set()
             self._package_install_status.hide()
             return
-        if thread is not None or not missing_managed_packages():
+        if thread is not None:
             return
-        self._package_install_status.setText("Descargando paquetes del BdE…")
-        self._package_install_status.setToolTip(
-            "Puedes seguir usando la caché de carpetas mientras se descargan."
-        )
-        self._package_install_status.show()
-        thread = MissingTaxonomyPackagesThread(parent=self)
+        thread = MissingTaxonomyPackagesThread(self._settings.local_catalog, parent=self)
         self._package_install_thread = thread
+        thread.progress.connect(self._on_taxonomy_package_progress, Qt.ConnectionType.QueuedConnection)
         thread.finished.connect(self._on_taxonomy_packages_installed)
         thread.start()
+
+    def _on_taxonomy_package_progress(self, message: str) -> None:
+        if self._package_install_thread is None or self._settings.cache_mode != "zip":
+            return
+        self._package_install_status.setText(message)
+        self._package_install_status.setToolTip("Preparación en segundo plano.")
+        self._package_install_status.show()
 
     def _on_taxonomy_packages_installed(self) -> None:
         thread = self._package_install_thread
@@ -596,13 +598,14 @@ class MainWindow(QMainWindow):
             if self._package_install_thread is not None:
                 return
         if result.failed:
-            self._package_install_status.setText("Quedan paquetes del BdE por descargar")
+            self._package_install_status.setText("Quedan paquetes de taxonomías pendientes")
             self._package_install_status.setToolTip(
                 "\n".join(result.failed) + "\nVuelve a guardar los ajustes para reintentar."
             )
-        elif result.installed:
-            self._package_install_status.setText("Paquetes del BdE descargados")
-            self._package_install_status.setToolTip(", ".join(result.installed))
+        elif result.installed or result.prepared:
+            self._package_install_status.setText("Caché comprimida lista")
+            names = dict.fromkeys((*result.installed, *result.prepared))
+            self._package_install_status.setToolTip(", ".join(names))
         else:
             self._package_install_status.hide()
 

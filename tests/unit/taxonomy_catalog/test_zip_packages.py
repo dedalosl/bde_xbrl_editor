@@ -10,7 +10,12 @@ from py7zr import SevenZipFile
 
 from bde_xbrl_editor.taxonomy.discovery import discover_dts
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
-from bde_xbrl_editor.taxonomy.zip_cache import is_staged, managed_zip_dir, resolve_mapped_url
+from bde_xbrl_editor.taxonomy.zip_cache import (
+    is_staged,
+    managed_zip_dir,
+    prepare_local_archives,
+    resolve_mapped_url,
+)
 from bde_xbrl_editor.taxonomy_catalog.models import CatalogMetadata, ModuleFile, TaxonomyCatalogData
 from bde_xbrl_editor.taxonomy_catalog.package_sync import (
     package_name,
@@ -104,6 +109,41 @@ def test_bootstrap_leaves_failed_archive_uninstalled_and_retries(tmp_path: Path,
         assert sync_missing_packages().installed == ("es-bde-aux.zip",)
         assert not sync_missing_packages().failed
         assert opener.return_value.open.call_count == 4
+
+
+def test_first_download_reports_and_reuses_prepared_7z(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    (tmp_path / "es-bde-aux.zip").touch()
+    (tmp_path / "eu-eurofiling.zip").touch()
+    contents = _seven_zip({"www.bde.es/es/fr/xbrl/main/tax.xsd": "<first/>"})
+    messages = []
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.return_value = _Response(contents)
+        assert sync_missing_packages(report=messages.append).installed == ("es-bde.zip",)
+    assert messages == [
+        "Descargando del BdE: es-bde.zip…", "Preparando índice de caché: es-bde.zip…",
+    ]
+    assert len(list((tmp_path / ".archive-index-v1").rglob("*.zip"))) == 1
+    with patch("bde_xbrl_editor.taxonomy.zip_cache.prepare_seven_zip") as prepare:
+        assert prepare_local_archives(None, report=messages.append, should_cancel=lambda: False) == ((), ())
+        assert resolve_entry_point_path(ENTRY, use_zip=True).read_text() == "<first/>"
+        prepare.assert_not_called()
+
+
+def test_prepare_7z_already_on_disk(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    local = tmp_path / "mapped.7z"
+    local.write_bytes(_seven_zip({"schema.xsd": "<schema/>"}))
+    mappings = {"http://test.example/": local}
+    messages = []
+    assert prepare_local_archives(
+        mappings, report=messages.append, should_cancel=lambda: False,
+    ) == (("mapped.7z",), ())
+    assert messages == ["Preparando índice de caché: mapped.7z…"]
+    assert prepare_local_archives(
+        mappings, report=messages.append, should_cancel=lambda: False,
+    ) == ((), ())
+    assert len(messages) == 1
 
 
 def test_sync_retry_and_keep_previous_archive(tmp_path: Path, monkeypatch) -> None:

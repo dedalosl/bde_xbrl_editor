@@ -444,9 +444,11 @@ paquete anterior ni toca la caché descomprimida.
   (standard)** o elige **ZIP / 7z archives + local folders**. Solo este segundo
   modo usa los archivos comprimidos. Al guardar este modo (o iniciar el editor
   con él activado), los tres paquetes oficiales que falten se descargan en segundo
-  plano desde el BdE con sus nombres exactos. No requieren mapeo manual. Si una
-  descarga falla, las carpetas siguen disponibles y puedes reintentar guardando
-  los ajustes de nuevo.
+  plano desde el BdE con sus nombres exactos. No requieren mapeo manual. La
+  barra de estado distingue la descarga, la verificación y la preparación del
+  índice de los 7z. Los archivos 7z ya guardados que aún no tengan índice se
+  preparan también en segundo plano. Si alguna fase falla, las carpetas siguen
+  disponibles y puedes reintentar guardando los ajustes de nuevo.
 - **Mapeo manual:** en **Settings → URL-to-Path Catalog**, asigna la URL base
   a una carpeta con **Folder…** o a un ZIP o 7z con **Archive…**. Se consultan
   primero los mapeos explícitos, luego los paquetes gestionados y por último las

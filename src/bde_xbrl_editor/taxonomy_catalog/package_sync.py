@@ -46,6 +46,7 @@ _OFFICIAL_URLS = {
 class PackageSyncResult:
     installed: tuple[str, ...] = ()
     failed: tuple[str, ...] = ()
+    prepared: tuple[str, ...] = ()
 
 
 def package_name(url: str) -> str | None:
@@ -84,12 +85,15 @@ def _revision(item: ModuleFile) -> tuple[object, ...]:
     return (item.url, item.etag, item.last_modified, item.content_length)
 
 
-def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None:
+def _download(
+    url: str, target: Path, should_cancel: Callable[[], bool], report: Callable[[str], None],
+) -> None:
     if package_name(url) != target.name:
         raise ValueError("URL de paquete del BdE no reconocida.")
     temporary: Path | None = None
     derived: Path | None = None
     try:
+        report(f"Descargando del BdE: {target.name}…")
         with NamedTemporaryFile(dir=target.parent, suffix=".archive.part", delete=False) as out:
             temporary = Path(out.name)
             context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -114,6 +118,7 @@ def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None
                 if size is not None and size != written:
                     raise OSError("Descarga incompleta.")
         if is_seven_zip(temporary):
+            report(f"Preparando índice de caché: {target.name}…")
             with NamedTemporaryFile(dir=target.parent, suffix=".index.part", delete=False) as index:
                 derived = Path(index.name)
             prepare_seven_zip(
@@ -124,6 +129,7 @@ def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None
                 should_cancel=should_cancel,
             )
         else:
+            report(f"Verificando paquete: {target.name}…")
             _validate_zip(temporary, target.name, should_cancel)
         if should_cancel():
             raise InterruptedError("Descarga cancelada.")
@@ -178,6 +184,7 @@ def sync_missing_packages(
     *,
     root: Path | None = None,
     should_cancel: Callable[[], bool] = lambda: False,
+    report: Callable[[str], None] = lambda _message: None,
 ) -> PackageSyncResult:
     """Install only missing files in the active archive folder, without a catalog check."""
     directory = root if root is not None else managed_zip_dir()
@@ -190,7 +197,7 @@ def sync_missing_packages(
                 break
             try:
                 directory.mkdir(parents=True, exist_ok=True)
-                _download(_OFFICIAL_URLS[name], directory / name, should_cancel)
+                _download(_OFFICIAL_URLS[name], directory / name, should_cancel, report)
                 installed.append(name)
             except InterruptedError:
                 break
@@ -205,6 +212,7 @@ def sync_changed_packages(
     *,
     root: Path | None = None,
     should_cancel: Callable[[], bool] = lambda: False,
+    report: Callable[[str], None] = lambda _message: None,
 ) -> PackageSyncResult:
     directory = root if root is not None else managed_zip_dir()
     old, installed, failed = _packages(previous), [], []
@@ -230,7 +238,7 @@ def sync_changed_packages(
                     continue
                 directory.mkdir(parents=True, exist_ok=True)
                 pending.touch()
-                _download(item.url, target, should_cancel)
+                _download(item.url, target, should_cancel, report)
                 installed.append(name)
                 with contextlib.suppress(OSError):
                     stamp.write_text(signature, encoding="utf-8")
