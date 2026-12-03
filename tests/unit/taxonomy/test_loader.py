@@ -1029,15 +1029,16 @@ def test_run_path_jobs_preserves_input_order_when_parallel() -> None:
     ]
 
 
-def test_run_path_jobs_wraps_unexpected_exceptions() -> None:
+def test_run_path_jobs_wraps_unexpected_exceptions(tmp_path: Path) -> None:
+    path = tmp_path / "fail.xml"
     with pytest.raises(TaxonomyParseError, match="boom") as exc_info:
         _run_path_jobs(
-            [Path("/tmp/fail.xml")],
+            [path],
             lambda _path: (_ for _ in ()).throw(RuntimeError("boom")),
             workers=1,
         )
 
-    assert exc_info.value.file_path == "/tmp/fail.xml"
+    assert exc_info.value.file_path == str(path)
 
 
 def _formula_document(links: str) -> str:

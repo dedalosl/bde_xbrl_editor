@@ -64,8 +64,9 @@ class _LabelResolverStub:
 
 
 def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qtbot, monkeypatch):
-    from PySide6.QtCore import QThread
     from threading import Event
+
+    from PySide6.QtCore import QThread
 
     workers = []
 
