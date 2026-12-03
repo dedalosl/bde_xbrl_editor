@@ -27,3 +27,4 @@ class LoaderSettings:
     language_preference: list[str] = field(default_factory=lambda: ["es", "en"])
     local_catalog: dict[str, Path] | None = None
     cache_mode: CacheMode = "folders"
+    defer_formula_assertions: bool = False  # The interactive editor opts in; batch callers stay synchronous.

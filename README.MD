@@ -460,3 +460,5 @@ paquete anterior ni toca la caché descomprimida.
   pueden atravesar carpetas, ZIP y 7z sin acceso a la red.
 
 Referencia oficial del esquema de directorios: [Manual de carga del BdE](https://www.bde.es/f/webbde/INF/C3626/Taxonomias/Manual_carga_taxonomias_xbrl_v1.pdf).
+
+Las tablas se abren primero en el editor. Las reglas de validación se cargan en segundo plano, incluso cuando hay pocos archivos de fórmulas. Espera al aviso de que las reglas están listas antes de iniciar la validación.

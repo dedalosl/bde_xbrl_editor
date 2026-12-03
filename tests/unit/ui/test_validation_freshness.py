@@ -196,6 +196,7 @@ def test_rule_hydration_invalidates(document_window, monkeypatch, partial):
     taxonomy = SimpleNamespace(
         formula_assertion_set=SimpleNamespace(assertions=()),
         metadata=SimpleNamespace(entry_point_path=window._current_instance.taxonomy_entry_point),
+        instance_dts_roots=(),
     )
     action = (
         window._on_formula_hydration_partial if partial else window._on_formula_hydration_finished

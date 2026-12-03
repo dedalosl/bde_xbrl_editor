@@ -823,3 +823,44 @@ def test_validation_details_toggle_expands_resizable_split(qtbot, qapp) -> None:
     assert panel._content_splitter.handleWidth() == 6
     assert sizes[0] > 0
     assert sizes[1] > 0
+
+
+def test_ui_defers_even_one_formula_and_waits_before_validation(qtbot, monkeypatch) -> None:
+    from dataclasses import replace
+    from threading import Event
+
+    from bde_xbrl_editor.taxonomy import TaxonomyLoader
+    from bde_xbrl_editor.taxonomy.models import DeferredFormulaPlan
+
+    started, release = Event(), Event()
+    hydrated = _taxonomy_with_assertion()
+    pending = replace(
+        hydrated, formula_assertion_set=FormulaAssertionSet(),
+        deferred_formula_plan=DeferredFormulaPlan((Path("single-formula.xml"),), (), {}, ("en",)),
+    )
+
+    def hydrate(self, taxonomy, **kwargs):
+        started.set()
+        assert release.wait(5)
+        return hydrated
+
+    monkeypatch.setattr(TaxonomyLoader, "hydrate_deferred_formula_assertions", hydrate)
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window.show()
+    assert window._settings.defer_formula_assertions
+    window._current_taxonomy = pending
+    window._load_instance(_instance())
+
+    try:
+        qtbot.waitUntil(started.is_set)
+        assert window._table_view is not None
+        assert window._current_taxonomy is pending
+        window._trigger_validation()
+        assert window._validation_worker is None
+        assert "still loading" in window.statusBar().currentMessage()
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: window._formula_hydration_thread is None)
+    assert window._current_taxonomy is hydrated
+    assert "1 assertion" in window.statusBar().currentMessage()

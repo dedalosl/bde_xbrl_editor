@@ -35,6 +35,10 @@ from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
     load_recent_instances,
 )
 from bde_xbrl_editor.ui.widgets.progress_dialog import TaxonomyProgressDialog
+from bde_xbrl_editor.ui.widgets.taxonomy_reference_warning import (
+    only_validation_references,
+    show_validation_reference_warning,
+)
 
 # ── Palette ────────────────────────────────────────────────────────────────
 _NAVY = theme.NAV_BG_DEEP
@@ -544,7 +548,8 @@ class TaxonomyLoaderWidget(QWidget):
         with contextlib.suppress(OSError):
             add_recent_file(self._path_edit.text().strip())
 
-        if skipped_urls:
+        validation_only = skipped_urls and only_validation_references(skipped_urls)
+        if skipped_urls and not validation_only:
             url_list = "\n".join(f"  • {u}" for u in skipped_urls[:20])
             suffix = f"\n  … and {len(skipped_urls) - 20} more" if len(skipped_urls) > 20 else ""
             QMessageBox.warning(
@@ -563,6 +568,8 @@ class TaxonomyLoaderWidget(QWidget):
                 100,
             )
         self._close_progress_dialog()
+        if validation_only:
+            show_validation_reference_warning(self.window(), skipped_urls)
         self.taxonomy_loaded.emit(structure)
 
     def _on_load_error(self, message: str) -> None:

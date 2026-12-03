@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import replace
@@ -1900,6 +1900,9 @@ def parse_formula_linkbase(
 def parse_formula_linkbase_bundle(
     paths: Iterable[Path],
     namespace_map: dict[str, str] | None = None,
+    *,
+    cancel_callback: Callable[[], bool] | None = None,
+    file_progress: Callable[[int, int], None] | None = None,
 ) -> FormulaAssertionSet:
     """Parse multiple Formula linkbases as one DTS relationship graph.
 
@@ -1916,17 +1919,23 @@ def parse_formula_linkbase_bundle(
             if len(path_list) <= 32:
                 roots: list[etree._Element] = []
                 for path in path_list:
+                    if cancel_callback is not None and cancel_callback():
+                        raise InterruptedError("Formula loading cancelled")
                     try:
                         roots.append(parse_xml_file(path).getroot())
                     except etree.XMLSyntaxError:
                         continue
                 if not roots:
                     return FormulaAssertionSet()
-                return _parse_formula_roots(roots)
-            return _parse_formula_linkbase_bundle_incremental(path_list)
+                return _parse_formula_roots(roots, cancel_callback=cancel_callback)
+            return _parse_formula_linkbase_bundle_incremental(path_list, cancel_callback, file_progress)
         finally:
             _EXTRA_NAMESPACE_PREFIXES.reset(token)
+    except InterruptedError:
+        raise
     except Exception:  # noqa: BLE001
+        if cancel_callback is not None:
+            raise
         return FormulaAssertionSet()
 
 
@@ -1997,7 +2006,14 @@ def _absorb_formula_root_indexes(
     _merge_resource_arc_maps(precondition_arc_meta_map, precondition_arc_map, meta, names)
 
 
-def _parse_formula_linkbase_bundle_incremental(paths: list[Path]) -> FormulaAssertionSet:
+def _parse_formula_linkbase_bundle_incremental(
+    paths: list[Path], cancel_callback: Callable[[], bool] | None = None,
+    file_progress: Callable[[int, int], None] | None = None,
+) -> FormulaAssertionSet:
+    def check_cancelled() -> None:
+        if cancel_callback is not None and cancel_callback():
+            raise InterruptedError("Formula loading cancelled")
+
     locator_targets: dict[str, str] = {}
     fact_variable_index: dict[str, etree._Element] = {}
     general_variable_index: dict[str, etree._Element] = {}
@@ -2020,7 +2036,10 @@ def _parse_formula_linkbase_bundle_incremental(paths: list[Path]) -> FormulaAsse
     abstract_count = 0
     equality_tests: list[str] = []
 
-    for path in paths:
+    for index, path in enumerate(paths):
+        check_cancelled()
+        if file_progress is not None:
+            file_progress(index, len(paths))
         try:
             tree = parse_xml_file(path)
         except etree.XMLSyntaxError:
@@ -2048,6 +2067,7 @@ def _parse_formula_linkbase_bundle_incremental(paths: list[Path]) -> FormulaAsse
             consistency_formula_arc_map.setdefault(source, []).extend(targets)
         for tag in _ASSERTION_TAGS:
             for assertion_el in root.iter(tag):
+                check_cancelled()
                 result = _parse_assertion(
                     assertion_el,
                     variable_arc_map,
@@ -2070,6 +2090,7 @@ def _parse_formula_linkbase_bundle_incremental(paths: list[Path]) -> FormulaAsse
                     if result.abstract:
                         abstract_count += 1
         for formula_el in root.iter(_TAG_FORMULA):
+            check_cancelled()
             result = _parse_output_formula(
                 formula_el,
                 variable_arc_map,
@@ -2375,8 +2396,14 @@ def _parse_formula_root(
 def _parse_formula_roots(
     roots: Sequence[etree._Element],
     source_path: Path | None = None,
+    *,
+    cancel_callback: Callable[[], bool] | None = None,
 ) -> FormulaAssertionSet:
     """Parse assertions across one or more linkbase roots without merging DOM trees."""
+    def check_cancelled() -> None:
+        if cancel_callback is not None and cancel_callback():
+            raise InterruptedError("Formula loading cancelled")
+
     locator_targets: dict[str, str] = {}
     for root in roots:
         locator_targets.update(_build_locator_target_map(root))
@@ -2406,6 +2433,7 @@ def _parse_formula_roots(
     precondition_arc_map: dict[str, list[tuple[str, str]]] = {}
 
     for root in roots:
+        check_cancelled()
         fact_variable_index.update(
             _build_label_to_element(root, _TAG_FACT_VARIABLE, locator_labels_by_fragment)
         )
@@ -2448,6 +2476,7 @@ def _parse_formula_roots(
     for root in roots:
         for tag in _ASSERTION_TAGS:
             for assertion_el in root.iter(tag):
+                check_cancelled()
                 result = _parse_assertion(
                     assertion_el,
                     variable_arc_map,
@@ -2471,6 +2500,7 @@ def _parse_formula_roots(
                         abstract_count += 1
 
         for formula_el in root.iter(_TAG_FORMULA):
+            check_cancelled()
             result = _parse_output_formula(
                 formula_el,
                 variable_arc_map,

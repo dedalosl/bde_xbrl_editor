@@ -655,6 +655,16 @@ class FormulaAssertionSet:
 
 
 @dataclass(frozen=True)
+class DeferredFormulaPlan:
+    """Inputs for the same formula parse after the workspace has opened."""
+
+    formula_paths: tuple[Path, ...]
+    message_paths: tuple[Path, ...]
+    namespace_map: dict[str, str]
+    declared_languages: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class TaxonomyStructure:
     """Complete, immutable in-memory representation of a loaded XBRL taxonomy."""
 
@@ -680,6 +690,7 @@ class TaxonomyStructure:
     # Supplementary instance discovery roots; not part of the primary schema DTS.
     # Keep provenance when replacing/hydrating structures so warm opens remain isolated.
     instance_dts_roots: tuple[Path, ...] = field(default_factory=tuple)
+    deferred_formula_plan: DeferredFormulaPlan | None = None
 
     def get_table(self, table_id: str) -> TableDefinitionPWD | None:
         """Return the table with the given ID, or None if not found."""

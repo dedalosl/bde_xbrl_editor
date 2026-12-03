@@ -6,7 +6,7 @@ import contextlib
 import copy
 import time
 import weakref
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
 
@@ -134,7 +134,7 @@ class MainWindow(QMainWindow):
 
         self._apply_stylesheet()
         self._cache = TaxonomyCache()
-        self._settings = load_saved_settings()
+        self._settings = replace(load_saved_settings(), defer_formula_assertions=True)
         self._package_install_thread: MissingTaxonomyPackagesThread | None = None
         self._decimal_separator = load_decimal_separator()
         self._current_taxonomy: TaxonomyStructure | None = None
@@ -154,7 +154,7 @@ class MainWindow(QMainWindow):
         self._instance_open_worker: InstanceLoadWorker | None = None
         self._formula_hydration_thread: QThread | None = None
         self._formula_hydration_worker: FormulaHydrationWorker | None = None
-        self._formula_hydration_entry_point: Path | None = None
+        self._formula_hydration_key: tuple[Path, tuple[Path, ...]] | None = None
         self._pending_load_timing: LoadTiming | None = None
         self._pending_initial_table_started_at: float | None = None
         self._instance_open_started_at: float | None = None
@@ -612,7 +612,7 @@ class MainWindow(QMainWindow):
     def _on_display_settings(self) -> None:
         dialog = LoaderSettingsDialog(self._settings, self)
         if dialog.exec():
-            self._settings = dialog.get_settings()
+            self._settings = replace(dialog.get_settings(), defer_formula_assertions=True)
             self._apply_decimal_separator(load_decimal_separator())
             if self._loader_widget is not None:
                 self._loader_widget._settings = self._settings
@@ -622,7 +622,7 @@ class MainWindow(QMainWindow):
             self._install_missing_taxonomy_packages()
 
     def _on_loader_settings_changed(self) -> None:
-        self._settings = load_saved_settings()
+        self._settings = replace(load_saved_settings(), defer_formula_assertions=True)
         self._apply_decimal_separator(load_decimal_separator())
         self._show_loader_widget()
         self._install_missing_taxonomy_packages()
@@ -709,7 +709,10 @@ class MainWindow(QMainWindow):
                 f"Loaded: {meta.name} v{meta.version} — "
                 f"{concept_count} concepts, {table_count} tables"
             )
-        self._start_formula_hydration_if_needed()
+        # A preview published while opening an instance is replaced by the
+        # final instance DTS; start its rules only when that DTS is installed.
+        if self._instance_open_thread is None:
+            self._start_formula_hydration_if_needed()
 
     def _on_instance_loaded_from_widget(self, instance, taxonomy: TaxonomyStructure) -> None:
         """Handle an instance+taxonomy loaded directly from the welcome screen."""
@@ -1196,6 +1199,7 @@ class MainWindow(QMainWindow):
         self._close_loading_dialog()
         self._status.showMessage("Instance load failed")
         QMessageBox.critical(self, "Instance Load Error", message)
+        self._start_formula_hydration_if_needed()
 
     def _on_instance_orphaned(self, count: int) -> None:
         QMessageBox.information(
@@ -1297,12 +1301,12 @@ class MainWindow(QMainWindow):
         if taxonomy is None:
             return
 
-        entry_point = taxonomy.metadata.entry_point_path.resolve()
+        key = (taxonomy.metadata.entry_point_path.resolve(), taxonomy.instance_dts_roots)
         if (
             self._formula_hydration_thread is not None
             and self._formula_hydration_thread.isRunning()
         ):
-            if self._formula_hydration_entry_point == entry_point:
+            if self._formula_hydration_key == key:
                 return
             self._cleanup_formula_hydration_thread(cancel=True)
 
@@ -1310,7 +1314,7 @@ class MainWindow(QMainWindow):
         if not loader.has_deferred_formula_assertions(taxonomy):
             return
 
-        self._formula_hydration_entry_point = entry_point
+        self._formula_hydration_key = key
         self._formula_hydration_worker = FormulaHydrationWorker(loader, taxonomy)
         self._formula_hydration_thread = QThread(self)
         self._formula_hydration_worker.moveToThread(self._formula_hydration_thread)
@@ -1341,8 +1345,16 @@ class MainWindow(QMainWindow):
         else:
             self._status.showMessage(message)
 
+    def _formula_result_is_current(self, taxonomy: TaxonomyStructure) -> bool:
+        sender = self.sender()
+        return (
+            (sender is None or sender is self._formula_hydration_worker)
+            and self._same_taxonomy(taxonomy)
+            and getattr(self._current_taxonomy, "instance_dts_roots", ()) == taxonomy.instance_dts_roots
+        )
+
     def _on_formula_hydration_partial(self, taxonomy: TaxonomyStructure) -> None:
-        if not self._same_taxonomy(taxonomy):
+        if not self._formula_result_is_current(taxonomy):
             return
         self._rules_revision += 1
         self._invalidate_validation()
@@ -1351,8 +1363,11 @@ class MainWindow(QMainWindow):
             self._sidebar.update_taxonomy_validations(taxonomy)
 
     def _on_formula_hydration_finished(self, taxonomy: TaxonomyStructure) -> None:
+        current = self._formula_result_is_current(taxonomy)
+        if self.sender() is not None and self.sender() is not self._formula_hydration_worker:
+            return
         self._cleanup_formula_hydration_thread()
-        if not self._same_taxonomy(taxonomy):
+        if not current:
             return
         self._rules_revision += 1
         self._invalidate_validation()
@@ -1360,10 +1375,12 @@ class MainWindow(QMainWindow):
         if self._sidebar is not None and isValid(self._sidebar):
             self._sidebar.update_taxonomy_validations(taxonomy)
         assertion_count = len(taxonomy.formula_assertion_set.assertions)
-        self._cache.put(str(taxonomy.metadata.entry_point_path.resolve()), taxonomy)
+        TaxonomyLoader(self._cache, self._settings).remember_hydrated_taxonomy(taxonomy)
         self._status.showMessage(f"Validation rules loaded — {assertion_count} assertion(s)")
 
     def _on_formula_hydration_error(self, message: str) -> None:
+        if self.sender() is not None and self.sender() is not self._formula_hydration_worker:
+            return
         self._cleanup_formula_hydration_thread()
         self._status.showMessage(f"Validation rule loading failed: {message}")
 
@@ -1387,7 +1404,7 @@ class MainWindow(QMainWindow):
             thread.wait()
         self._formula_hydration_thread = None
         self._formula_hydration_worker = None
-        self._formula_hydration_entry_point = None
+        self._formula_hydration_key = None
 
     def _on_sidebar_width_changed(self, width: int) -> None:
         splitter = self._browser_splitter
@@ -1755,6 +1772,11 @@ class MainWindow(QMainWindow):
         if self._current_instance is None or self._current_taxonomy is None:
             return
         if validation_supervisor().shutdown_requested:
+            return
+        if getattr(self._current_taxonomy, "deferred_formula_plan", None) is not None:
+            if self._formula_hydration_thread is None:
+                self._start_formula_hydration_if_needed()
+            self._status.showMessage("Validation rules are still loading. Try again when they are ready.")
             return
         if self._validation_thread is not None and self._validation_thread.isRunning():
             return

@@ -607,8 +607,11 @@ def test_parse_formula_linkbase_bundle_resolves_relationships_across_files(
 <link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
   xmlns:gen="http://xbrl.org/2008/generic"
   xmlns:variable="http://xbrl.org/2008/variable"
+  xmlns:va="http://xbrl.org/2008/assertion/value"
   xmlns:xlink="http://www.w3.org/1999/xlink">
   <gen:link xlink:type="extended">
+    <va:valueAssertion xlink:type="resource" xlink:label="validation"
+                       id="cross-file-validation" test="true()"/>
     <variable:variableArc xlink:type="arc" xlink:from="formulaLoc"
       xlink:to="factLoc" name="c1"/>
     <variable:variableFilterArc xlink:type="arc" xlink:from="factLoc"
@@ -631,6 +634,38 @@ def test_parse_formula_linkbase_bundle_resolves_relationships_across_files(
     assert [variable.variable_name for variable in formula.variables] == ["c1"]
     assert formula.variables[0].concept_filter is not None
     assert formula.variables[0].concept_filter.local_name == "c1"
+
+
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(
+        """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+          xmlns:xbrli="http://www.xbrl.org/2003/instance"
+          xmlns:link="http://www.xbrl.org/2003/linkbase"
+          xmlns:xlink="http://www.w3.org/1999/xlink"
+          targetNamespace="http://example.com/eg">
+          <xs:annotation><xs:appinfo>
+            <link:linkbaseRef xlink:type="simple" xlink:href="resources.xml"/>
+            <link:linkbaseRef xlink:type="simple" xlink:href="arcs.xml"/>
+          </xs:appinfo></xs:annotation>
+          <xs:element name="c1" substitutionGroup="xbrli:item"
+                    type="xbrli:stringItemType" xbrli:periodType="duration"/>
+        </xs:schema>""",
+        encoding="utf-8",
+    )
+    cache = TaxonomyCache()
+    interactive = TaxonomyLoader(cache, LoaderSettings(defer_formula_assertions=True))
+    pending = interactive.load(entry)
+    assert interactive.has_deferred_formula_assertions(pending)
+    assert pending.formula_assertion_set.output_formulas == ()
+    assert interactive.hydrate_deferred_formula_assertions(pending, cancel_callback=lambda: True) is pending
+
+    eager = TaxonomyLoader(cache, LoaderSettings()).load(entry)
+    hydrated = interactive.hydrate_deferred_formula_assertions(pending)
+    assert hydrated.formula_assertion_set == eager.formula_assertion_set
+    assert hydrated.formula_assertion_set.output_formulas[0].variables[0].concept_filter.local_name == "c1"
+    assert not interactive.has_deferred_formula_assertions(hydrated)
+    interactive.remember_hydrated_taxonomy(hydrated)
+    assert interactive.load(entry) is hydrated
 
 
 def test_parse_formula_linkbase_bundle_preserves_root_xpath_namespaces(

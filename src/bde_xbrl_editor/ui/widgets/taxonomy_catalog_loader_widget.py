@@ -71,6 +71,10 @@ from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
 )
 from bde_xbrl_editor.ui.widgets.progress_dialog import TaxonomyProgressDialog
 from bde_xbrl_editor.ui.widgets.taxonomy_loader_widget import _RecentFileRow
+from bde_xbrl_editor.ui.widgets.taxonomy_reference_warning import (
+    only_validation_references,
+    show_validation_reference_warning,
+)
 
 _CATALOG_ACCENT = "#1E4D72"
 _CATALOG_ACCENT_HOVER = "#163A57"
@@ -1439,7 +1443,8 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._pending_entry_url = None
         self._pending_local_path = None
 
-        if skipped_urls:
+        validation_only = skipped_urls and only_validation_references(skipped_urls)
+        if skipped_urls and not validation_only:
             url_list = "\n".join(f"  • {u}" for u in skipped_urls[:20])
             suffix = f"\n  … and {len(skipped_urls) - 20} more" if len(skipped_urls) > 20 else ""
             QMessageBox.warning(
@@ -1456,6 +1461,8 @@ class TaxonomyCatalogLoaderWidget(QWidget):
                 100,
             )
         self._close_progress_dialog()
+        if validation_only:
+            show_validation_reference_warning(self.window(), skipped_urls)
         self.taxonomy_loaded.emit(structure)
 
     def _on_load_error(self, message: str) -> None:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import re
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
@@ -74,12 +74,17 @@ from bde_xbrl_editor.taxonomy.models import (
     CalculationArc,
     Concept,
     CustomFunctionDefinition,
+    DeferredFormulaPlan,
     DefinitionArc,
     DimensionModel,
     DomainMember,
+    FormulaAssertion,
+    FormulaAssertionSet,
+    FormulaOutputDefinition,
     HypercubeModel,
     QName,
     SchemaElementDefaults,
+    TableDefinitionPWD,
     TaxonomyMetadata,
     TaxonomyParseError,
     TaxonomyStructure,
@@ -1603,6 +1608,153 @@ def _run_path_jobs(
         return results
 
 
+def _load_formula_bundle(
+    plan: DeferredFormulaPlan,
+    tables: Sequence[TableDefinitionPWD],
+    progress: Callable[[str, int], None],
+    cancel_callback: FormulaCancelCallback | None = None,
+) -> FormulaAssertionSet:
+    formula_linkbases = list(plan.formula_paths)
+    message_linkbases = list(plan.message_paths)
+    formula_namespace_map = plan.namespace_map
+    declared_languages = plan.declared_languages
+    linkbase_workers = _linkbase_parse_workers(len(formula_linkbases) + len(message_linkbases))
+    formula_workers = (
+        1
+        if len(formula_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
+        else linkbase_workers
+    )
+    progress(
+        f"Parsing formula linkbases ({len(formula_linkbases)} files)…",
+        6,
+    )
+    if cancel_callback is not None:
+        bundled_formula_set = parse_formula_linkbase_bundle(
+            formula_linkbases, namespace_map=formula_namespace_map,
+            cancel_callback=cancel_callback,
+            file_progress=lambda done, total: progress(
+                f"Loading validation rules… {done}/{total} files", 6,
+            ) if done and done % 10 == 0 else None,
+        )
+        if cancel_callback():
+            raise InterruptedError("Formula loading cancelled")
+    else:
+        bundled_formula_set = parse_formula_linkbase_bundle(
+            formula_linkbases, namespace_map=formula_namespace_map,
+        )
+    all_assertions = list(bundled_formula_set.assertions)
+    all_output_formulas = list(bundled_formula_set.output_formulas)
+    all_global_parameters = list(bundled_formula_set.global_parameters)
+
+    # Aggregator linkbases and their locator-discovered targets can expose
+    # the same formula resources more than once. Keep one effective copy so
+    # downstream static checks do not see duplicated variable/parameter sets.
+    _seen_assertion_ids: set[str] = set()
+    _deduped_assertions: list[FormulaAssertion] = []
+    for assertion in all_assertions:
+        if assertion.assertion_id in _seen_assertion_ids:
+            continue
+        _seen_assertion_ids.add(assertion.assertion_id)
+        _deduped_assertions.append(assertion)
+    all_assertions = _deduped_assertions
+
+    _seen_formula_ids: set[str] = set()
+    _deduped_output_formulas: list[FormulaOutputDefinition] = []
+    for formula in all_output_formulas:
+        if formula.formula_id in _seen_formula_ids:
+            continue
+        _seen_formula_ids.add(formula.formula_id)
+        _deduped_output_formulas.append(formula)
+    all_output_formulas = _deduped_output_formulas
+
+    _seen_global_parameter_names: set[str] = set()
+    _deduped_global_parameters = []
+    for parameter in all_global_parameters:
+        if parameter.parameter_name in _seen_global_parameter_names:
+            continue
+        _seen_global_parameter_names.add(parameter.parameter_name)
+        _deduped_global_parameters.append(parameter)
+    all_global_parameters = _deduped_global_parameters
+
+    assertion_resources: dict[str, list[AssertionTextResource]] = {}
+    assertion_table_ids: dict[str, str] = {}
+    if len(message_linkbases) <= _SKIP_ASSERTION_MESSAGES_THRESHOLD:
+        message_workers = (
+            1
+            if len(message_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
+            else linkbase_workers
+        )
+        progress(
+            f"Loading assertion labels and messages ({len(message_linkbases)} files)…",
+            7,
+        )
+        parsed_assertion_resource_linkbases = _run_path_jobs(
+            message_linkbases,
+            parse_assertion_resource_linkbase,
+            workers=message_workers,
+        )
+        for _resource_path, resource_map in parsed_assertion_resource_linkbases:
+            for assertion_id, resources in resource_map.items():
+                assertion_resources.setdefault(assertion_id, []).extend(resources)
+    else:
+        progress(
+            "Skipping assertion labels/messages (large taxonomy — validation still runs)",
+            7,
+        )
+
+    if len(formula_linkbases) <= _SKIP_FORMULA_ENRICHMENT_THRESHOLD:
+        progress("Mapping assertions to tables…", 8)
+        parsed_assertion_table_linkbases = _run_path_jobs(
+            formula_linkbases,
+            parse_assertion_table_mappings,
+            workers=formula_workers,
+        )
+        for _mapping_path, table_map in parsed_assertion_table_linkbases:
+            for assertion_id, table_id in table_map.items():
+                assertion_table_ids.setdefault(assertion_id, table_id)
+    else:
+        progress("Skipping assertion-to-table mapping (large taxonomy)", 8)
+
+    if cancel_callback is not None and cancel_callback():
+        raise InterruptedError("Formula loading cancelled")
+    table_labels = {table.table_id: (table.display_code or table.table_id) for table in tables}
+
+    language_preference = [*declared_languages, "es", "en"]
+    enriched_assertions: list[FormulaAssertion] = []
+    for assertion in all_assertions:
+        resources = assertion_resources.get(assertion.assertion_id, [])
+        table_id = assertion_table_ids.get(assertion.assertion_id)
+        enriched_assertions.append(
+            replace(
+                assertion,
+                table_id=table_id,
+                table_label=table_labels.get(table_id) if table_id else None,
+                label_resources=_best_assertion_resources(
+                    resources,
+                    arcrole=ARCROLE_ELEMENT_LABEL,
+                    language_preference=language_preference,
+                ),
+                message_resources=(
+                    _best_assertion_resources(
+                        resources,
+                        arcrole=ARCROLE_ASSERTION_UNSATISFIED_MESSAGE,
+                        language_preference=language_preference,
+                    )
+                    + _best_assertion_resources(
+                        resources,
+                        arcrole=ARCROLE_ASSERTION_SATISFIED_MESSAGE,
+                        language_preference=language_preference,
+                    )
+                ),
+            )
+        )
+    return FormulaAssertionSet(
+        assertions=tuple(enriched_assertions),
+        output_formulas=tuple(all_output_formulas),
+        global_parameters=tuple(all_global_parameters),
+    )
+
+
 class TaxonomyLoader:
     """Orchestrates taxonomy loading from a local filesystem path.
 
@@ -1645,9 +1797,7 @@ class TaxonomyLoader:
         """
         entry_point = Path(entry_point).resolve()
         seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
-        cache_key = _loader_cache_key(entry_point, seed_paths)
-        if self._settings.cache_mode == "zip":
-            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
+        cache_key = self._cache_key(entry_point, seed_paths)
 
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -1684,9 +1834,7 @@ class TaxonomyLoader:
         """Force-reload the taxonomy, bypassing and replacing the cache entry."""
         entry_point = Path(entry_point).resolve()
         seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
-        cache_key = _loader_cache_key(entry_point, seed_paths)
-        if self._settings.cache_mode == "zip":
-            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
+        cache_key = self._cache_key(entry_point, seed_paths)
         self._cache.invalidate(cache_key)
         structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
         if seed_paths:
@@ -1694,9 +1842,24 @@ class TaxonomyLoader:
         self._cache.put(cache_key, structure)
         return structure
 
+    def _cache_key(self, entry_point: Path, seed_paths: tuple[Path, ...]) -> str:
+        key = _loader_cache_key(entry_point, seed_paths)
+        if self._settings.cache_mode == "zip":
+            key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
+        if self._settings.defer_formula_assertions:
+            key += "|deferred-formula"
+        return key
+
+    def remember_hydrated_taxonomy(self, taxonomy: TaxonomyStructure) -> None:
+        entry_point = taxonomy.metadata.entry_point_path.resolve()
+        seeds = _normalize_seed_paths(taxonomy.instance_dts_roots)
+        self._cache.put(self._cache_key(entry_point, seeds), taxonomy)
+
     def has_deferred_formula_assertions(self, taxonomy: TaxonomyStructure) -> bool:
         """Return True when taxonomy open intentionally skipped a large formula set."""
-        if taxonomy.formula_assertion_set.assertions:
+        if getattr(taxonomy, "deferred_formula_plan", None) is not None:
+            return True
+        if taxonomy.formula_assertion_set.assertions or self._settings.defer_formula_assertions:
             return False
         formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files))
         return len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD
@@ -1715,14 +1878,22 @@ class TaxonomyLoader:
         partial assertion sets so the UI can populate the Validations activity
         while parsing continues.
         """
-        from bde_xbrl_editor.taxonomy.models import (  # noqa: PLC0415
-            FormulaAssertion,
-            FormulaAssertionSet,
-            FormulaOutputDefinition,
-        )
-
         if taxonomy.formula_assertion_set.assertions:
             return taxonomy
+
+        plan = getattr(taxonomy, "deferred_formula_plan", None)
+        if plan is not None and len(plan.formula_paths) <= _SKIP_EAGER_FORMULA_PARSE_THRESHOLD:
+            if cancel_callback is not None and cancel_callback():
+                return taxonomy
+
+            def report(message: str, step: int) -> None:
+                if progress_callback is not None:
+                    progress_callback(message, 0, 0)
+
+            assertion_set = _load_formula_bundle(
+                plan, taxonomy.tables, report, cancel_callback or (lambda: False),
+            )
+            return replace(taxonomy, formula_assertion_set=assertion_set, deferred_formula_plan=None)
 
         formula_namespace_map = _build_schema_prefix_map(list(taxonomy.schema_files))
         formula_namespace_map.update(
@@ -1818,7 +1989,9 @@ class TaxonomyLoader:
                 total,
                 total,
             )
-        return replace(taxonomy, formula_assertion_set=formula_assertion_set)
+        if cancel_callback is not None and cancel_callback():
+            return taxonomy
+        return replace(taxonomy, formula_assertion_set=formula_assertion_set, deferred_formula_plan=None)
 
     # ------------------------------------------------------------------
     # Internal loading pipeline
@@ -2211,152 +2384,28 @@ class TaxonomyLoader:
             tables.sort(key=lambda t: group_table_order.get(t.table_id, float("inf")))
         progress(f"Tables prepared — {len(tables)} available", 5)
 
-        # Steps 6–9: Formula linkbases (FINREP can expose thousands of DTS files;
-        # only parse formula/message subsets — not every presentation/calc linkbase).
-        from bde_xbrl_editor.taxonomy.models import (  # noqa: PLC0415
-            FormulaAssertion,
-            FormulaAssertionSet,
-            FormulaOutputDefinition,
-        )
-
-        formula_assertion_set: FormulaAssertionSet
-        if formula_linkbases and len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD:
-            formula_assertion_set = FormulaAssertionSet()
-            progress(
-                (
-                    "Skipping eager formula assertion parse "
-                    f"({len(formula_linkbases)} files; large taxonomy)"
-                ),
-                6,
-            )
-        elif formula_linkbases:
-            formula_workers = (
-                1
-                if len(formula_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
-                else linkbase_workers
-            )
-            progress(
-                f"Parsing formula linkbases ({len(formula_linkbases)} files)…",
-                6,
-            )
-            bundled_formula_set = parse_formula_linkbase_bundle(
-                formula_linkbases,
+        # Formula work does not affect table layout. For interactive loads, preserve
+        # the same inputs and hand them to the existing hydration worker.
+        deferred_formula_plan: DeferredFormulaPlan | None = None
+        formula_assertion_set = FormulaAssertionSet()
+        if formula_linkbases:
+            plan = DeferredFormulaPlan(
+                formula_paths=tuple(formula_linkbases),
+                message_paths=tuple(_assertion_message_linkbases(all_linkbase_paths)),
                 namespace_map=formula_namespace_map,
+                declared_languages=tuple(declared_languages),
             )
-            all_assertions = list(bundled_formula_set.assertions)
-            all_output_formulas = list(bundled_formula_set.output_formulas)
-            all_global_parameters = list(bundled_formula_set.global_parameters)
-
-            # Aggregator linkbases and their locator-discovered targets can expose
-            # the same formula resources more than once. Keep one effective copy so
-            # downstream static checks do not see duplicated variable/parameter sets.
-            _seen_assertion_ids: set[str] = set()
-            _deduped_assertions: list[FormulaAssertion] = []
-            for assertion in all_assertions:
-                if assertion.assertion_id in _seen_assertion_ids:
-                    continue
-                _seen_assertion_ids.add(assertion.assertion_id)
-                _deduped_assertions.append(assertion)
-            all_assertions = _deduped_assertions
-
-            _seen_formula_ids: set[str] = set()
-            _deduped_output_formulas: list[FormulaOutputDefinition] = []
-            for formula in all_output_formulas:
-                if formula.formula_id in _seen_formula_ids:
-                    continue
-                _seen_formula_ids.add(formula.formula_id)
-                _deduped_output_formulas.append(formula)
-            all_output_formulas = _deduped_output_formulas
-
-            _seen_global_parameter_names: set[str] = set()
-            _deduped_global_parameters = []
-            for parameter in all_global_parameters:
-                if parameter.parameter_name in _seen_global_parameter_names:
-                    continue
-                _seen_global_parameter_names.add(parameter.parameter_name)
-                _deduped_global_parameters.append(parameter)
-            all_global_parameters = _deduped_global_parameters
-
-            message_linkbases = _assertion_message_linkbases(all_linkbase_paths)
-            assertion_resources: dict[str, list[AssertionTextResource]] = {}
-            assertion_table_ids: dict[str, str] = {}
-            if len(message_linkbases) <= _SKIP_ASSERTION_MESSAGES_THRESHOLD:
-                message_workers = (
-                    1
-                    if len(message_linkbases) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD
-                    else linkbase_workers
+            if self._settings.defer_formula_assertions or len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD:
+                deferred_formula_plan = plan
+                message = (
+                    f"Validation rules queued for background loading ({len(formula_linkbases)} files)…"
+                    if self._settings.defer_formula_assertions
+                    else f"Skipping eager formula assertion parse ({len(formula_linkbases)} files; large taxonomy)"
                 )
-                progress(
-                    f"Loading assertion labels and messages ({len(message_linkbases)} files)…",
-                    7,
-                )
-                parsed_assertion_resource_linkbases = _run_path_jobs(
-                    message_linkbases,
-                    parse_assertion_resource_linkbase,
-                    workers=message_workers,
-                )
-                for _resource_path, resource_map in parsed_assertion_resource_linkbases:
-                    for assertion_id, resources in resource_map.items():
-                        assertion_resources.setdefault(assertion_id, []).extend(resources)
+                progress(message, 6)
             else:
-                progress(
-                    "Skipping assertion labels/messages (large taxonomy — validation still runs)",
-                    7,
-                )
-
-            if len(formula_linkbases) <= _SKIP_FORMULA_ENRICHMENT_THRESHOLD:
-                progress("Mapping assertions to tables…", 8)
-                parsed_assertion_table_linkbases = _run_path_jobs(
-                    formula_linkbases,
-                    parse_assertion_table_mappings,
-                    workers=formula_workers,
-                )
-                for _mapping_path, table_map in parsed_assertion_table_linkbases:
-                    for assertion_id, table_id in table_map.items():
-                        assertion_table_ids.setdefault(assertion_id, table_id)
-            else:
-                progress("Skipping assertion-to-table mapping (large taxonomy)", 8)
-
-            table_labels = {
-                table.table_id: (table.display_code or table.table_id) for table in tables
-            }
-
-            language_preference = [*declared_languages, "es", "en"]
-            enriched_assertions: list[FormulaAssertion] = []
-            for assertion in all_assertions:
-                resources = assertion_resources.get(assertion.assertion_id, [])
-                table_id = assertion_table_ids.get(assertion.assertion_id)
-                enriched_assertions.append(
-                    replace(
-                        assertion,
-                        table_id=table_id,
-                        table_label=table_labels.get(table_id) if table_id else None,
-                        label_resources=_best_assertion_resources(
-                            resources,
-                            arcrole=ARCROLE_ELEMENT_LABEL,
-                            language_preference=language_preference,
-                        ),
-                        message_resources=(
-                            _best_assertion_resources(
-                                resources,
-                                arcrole=ARCROLE_ASSERTION_UNSATISFIED_MESSAGE,
-                                language_preference=language_preference,
-                            )
-                            + _best_assertion_resources(
-                                resources,
-                                arcrole=ARCROLE_ASSERTION_SATISFIED_MESSAGE,
-                                language_preference=language_preference,
-                            )
-                        ),
-                    )
-                )
-            formula_assertion_set = FormulaAssertionSet(
-                assertions=tuple(enriched_assertions),
-                output_formulas=tuple(all_output_formulas),
-                global_parameters=tuple(all_global_parameters),
-            )
+                formula_assertion_set = _load_formula_bundle(plan, tables, progress)
         else:
-            formula_assertion_set = FormulaAssertionSet()
             progress("No formula linkbases in DTS", 6)
 
         custom_functions: list[CustomFunctionDefinition] = []
@@ -2414,6 +2463,7 @@ class TaxonomyLoader:
             linkbase_files=tuple(sorted(all_linkbase_paths)),
             schema_substitution_groups=schema_substitution_groups,
             element_defaults=element_defaults,
+            deferred_formula_plan=deferred_formula_plan,
         )
 
         progress("Taxonomy loaded successfully", _TOTAL_STEPS)
