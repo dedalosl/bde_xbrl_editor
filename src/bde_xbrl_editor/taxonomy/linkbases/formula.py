@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
-from copy import deepcopy
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+from urllib.request import url2pathname
 
 from lxml import etree
 
@@ -42,6 +43,7 @@ from bde_xbrl_editor.taxonomy.models import (
     XPathFilterDefinition,
 )
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import relative_archive_url
 
 # ---------------------------------------------------------------------------
 # Namespace constants
@@ -498,111 +500,6 @@ def _parse_filter_resource(
 # ---------------------------------------------------------------------------
 
 
-def _build_locator_target_map(root: etree._Element) -> dict[str, str]:
-    locator_targets: dict[str, str] = {}
-    for locator in root.iter(_TAG_LINK_LOC):
-        label = (locator.get(_ATTR_XLINK_LABEL) or "").strip()
-        href = (locator.get(f"{{{_NS_XLINK}}}href") or "").strip()
-        fragment = _href_fragment(href)
-        if label and fragment:
-            locator_targets[label] = fragment
-    return locator_targets
-
-
-def _resource_index_keys(
-    el: etree._Element,
-    locator_labels_by_fragment: dict[str, list[str]] | None = None,
-) -> tuple[str, ...]:
-    keys: list[str] = []
-    label = (el.get(_ATTR_XLINK_LABEL) or "").strip()
-    if label:
-        keys.append(label)
-    xml_id = (el.get("id") or "").strip()
-    if xml_id:
-        keys.append(xml_id)
-        keys.extend(
-            locator_labels_by_fragment.get(xml_id, []) if locator_labels_by_fragment else []
-        )
-    return tuple(dict.fromkeys(keys))
-
-
-def _detach_resource_element(el: etree._Element) -> etree._Element:
-    """Copy a resource subtree so the source document tree can be released."""
-    return deepcopy(el)
-
-
-def _build_label_to_element(
-    root: etree._Element,
-    tag: str,
-    locator_labels_by_fragment: dict[str, list[str]] | None = None,
-    *,
-    detach: bool = False,
-) -> dict[str, etree._Element]:
-    """Index all *tag* elements in the document by their @xlink:label attribute."""
-    index: dict[str, etree._Element] = {}
-    for el in root.iter(tag):
-        stored = _detach_resource_element(el) if detach else el
-        for key in _resource_index_keys(el, locator_labels_by_fragment):
-            index[key] = stored
-    return index
-
-
-def _build_label_to_elements(
-    root: etree._Element,
-    tag: str,
-    locator_labels_by_fragment: dict[str, list[str]] | None = None,
-    *,
-    detach: bool = False,
-) -> dict[str, list[etree._Element]]:
-    index: dict[str, list[etree._Element]] = {}
-    for el in root.iter(tag):
-        stored = _detach_resource_element(el) if detach else el
-        for key in _resource_index_keys(el, locator_labels_by_fragment):
-            index.setdefault(key, []).append(stored)
-    return index
-
-
-def _build_label_to_element_for_tags(
-    root: etree._Element, tags: tuple[str, ...]
-) -> dict[str, etree._Element]:
-    index: dict[str, etree._Element] = {}
-    for tag in tags:
-        index.update(_build_label_to_element(root, tag))
-    return index
-
-
-def _build_arc_map(root: etree._Element, arc_tags: list[str]) -> dict[str, list[str]]:
-    """Build a from→[to, …] mapping for all arcs matching *arc_tags*."""
-    arc_map: dict[str, list[str]] = {}
-    for tag in arc_tags:
-        for arc in root.iter(tag):
-            _arcrole = arc.get(_ATTR_XLINK_ARCROLE, "")
-            frm = arc.get(_ATTR_XLINK_FROM, "")
-            to = arc.get(_ATTR_XLINK_TO, "")
-            if frm and to:
-                arc_map.setdefault(frm, []).append(to)
-    return arc_map
-
-
-def _build_filter_arc_map(
-    root: etree._Element,
-    locator_targets: dict[str, str] | None = None,
-) -> dict[str, list[tuple[str, bool, bool]]]:
-    """Map variables to filter labels with their cover and complement flags."""
-    arc_map: dict[str, list[tuple[str, bool, bool]]] = {}
-    for arc in root.iter(_TAG_VARIABLE_FILTER_ARC):
-        frm = arc.get(_ATTR_XLINK_FROM, "")
-        to = arc.get(_ATTR_XLINK_TO, "")
-        cover = (arc.get("cover") or "true").strip().lower() != "false"
-        complement = (arc.get("complement") or "false").strip().lower() == "true"
-        if locator_targets:
-            frm = locator_targets.get(frm, frm)
-            to = locator_targets.get(to, to)
-        if frm and to:
-            arc_map.setdefault(frm, []).append((to, cover, complement))
-    return arc_map
-
-
 def _parse_arc_float(value: str | None) -> float | None:
     try:
         return float(value) if value not in (None, "") else None
@@ -634,94 +531,6 @@ def _collect_formula_arc(arc: etree._Element) -> FormulaArc | None:
     )
 
 
-def _build_resource_arc_map(
-    root: etree._Element,
-    *,
-    tag: str,
-    locator_targets: dict[str, str] | None = None,
-) -> tuple[dict[str, list[FormulaArc]], dict[str, list[tuple[str, str]]]]:
-    arc_meta_map: dict[str, list[FormulaArc]] = {}
-    arc_name_map: dict[str, list[tuple[str, str]]] = {}
-    arc_tags = (tag,)
-    if tag == _TAG_PRECONDITION_ARC:
-        arc_tags = (tag, _TAG_GENERIC_ARC)
-    for arc_tag in arc_tags:
-        for arc in root.iter(arc_tag):
-            parsed = _collect_formula_arc(arc)
-            if parsed is None:
-                continue
-            if (
-                arc_tag == _TAG_GENERIC_ARC
-                and tag == _TAG_PRECONDITION_ARC
-                and parsed.arcrole != _ARCROLE_VARIABLE_SET_PRECONDITION
-            ):
-                continue
-            if locator_targets:
-                parsed = replace(
-                    parsed,
-                    from_label=locator_targets.get(parsed.from_label, parsed.from_label),
-                    to_label=locator_targets.get(parsed.to_label, parsed.to_label),
-                )
-            arc_meta_map.setdefault(parsed.from_label, []).append(parsed)
-            arc_name_map.setdefault(parsed.from_label, []).append(
-                (parsed.to_label, parsed.name or "")
-            )
-    return arc_meta_map, arc_name_map
-
-
-def _build_consistency_formula_arc_map(
-    root: etree._Element,
-    locator_targets: dict[str, str] | None = None,
-) -> dict[str, list[str]]:
-    """Return consistency-assertion resource label -> linked formula labels."""
-    arc_map: dict[str, list[str]] = {}
-    for arc in root.iter(_TAG_GENERIC_ARC):
-        if arc.get(_ATTR_XLINK_ARCROLE, "") != _ARCROLE_CONSISTENCY_ASSERTION_FORMULA:
-            continue
-        frm = arc.get(_ATTR_XLINK_FROM, "")
-        to = arc.get(_ATTR_XLINK_TO, "")
-        if locator_targets:
-            frm = locator_targets.get(frm, frm)
-            to = locator_targets.get(to, to)
-        if frm and to:
-            arc_map.setdefault(frm, []).append(to)
-    return arc_map
-
-
-def _attach_consistency_formulas(
-    assertions: list[FormulaAssertion],
-    output_formulas: list[FormulaOutputDefinition],
-    consistency_formula_arc_map: dict[str, list[str]],
-) -> list[FormulaAssertion]:
-    """Resolve consistency-assertion-formula arcs after both resources are parsed."""
-    formula_id_by_key: dict[str, str] = {}
-    formula_by_id: dict[str, FormulaOutputDefinition] = {}
-    for formula in output_formulas:
-        formula_by_id[formula.formula_id] = formula
-        formula_id_by_key[formula.formula_id] = formula.formula_id
-        if formula.label:
-            formula_id_by_key[formula.label] = formula.formula_id
-
-    linked: list[FormulaAssertion] = []
-    for assertion in assertions:
-        if not isinstance(assertion, ConsistencyAssertionDefinition):
-            linked.append(assertion)
-            continue
-        target_keys = list(consistency_formula_arc_map.get(assertion.assertion_id, ()))
-        if assertion.label and assertion.label != assertion.assertion_id:
-            target_keys.extend(consistency_formula_arc_map.get(assertion.label, ()))
-        formula_ids = tuple(
-            dict.fromkeys(
-                formula_id_by_key[target] for target in target_keys if target in formula_id_by_key
-            )
-        )
-        formula_xpath = assertion.formula_xpath
-        if not formula_xpath and formula_ids:
-            formula_xpath = formula_by_id[formula_ids[0]].value_xpath
-        linked.append(replace(assertion, formula_ids=formula_ids, formula_xpath=formula_xpath))
-    return linked
-
-
 def _merged_resource_and_arc_namespaces(
     resource: etree._Element,
     arcs: tuple[FormulaArc, ...],
@@ -732,53 +541,6 @@ def _merged_resource_and_arc_namespaces(
         for prefix, namespace in arc.namespaces.items():
             namespaces.setdefault(prefix, namespace)
     return namespaces
-
-
-def _build_variable_set_filter_arc_map(
-    root: etree._Element,
-    locator_targets: dict[str, str] | None = None,
-) -> dict[str, list[tuple[str, bool]]]:
-    """Map variable sets to filters while preserving arc complementation.
-
-    These filters apply at the assertion level (to all variables in the set).
-    """
-    arc_map: dict[str, list[tuple[str, bool]]] = {}
-    for arc in root.iter(_TAG_VARIABLE_SET_FILTER_ARC):
-        frm = arc.get(_ATTR_XLINK_FROM, "")
-        to = arc.get(_ATTR_XLINK_TO, "")
-        complement = arc.get("complement", "false").strip().lower() in {"true", "1"}
-        if locator_targets:
-            frm = locator_targets.get(frm, frm)
-            to = locator_targets.get(to, to)
-        if frm and to:
-            arc_map.setdefault(frm, []).append((to, complement))
-    return arc_map
-
-
-def _build_boolean_filter_arc_map(
-    root: etree._Element,
-    locator_targets: dict[str, str] | None = None,
-) -> dict[str, list[tuple[str, bool]]]:
-    """Build a parent-label → [(child-label, complement), …] map from boolean-filter arcs.
-
-    Both variableFilterArc and variableSetFilterArc elements can carry arcrole
-    ``boolean-filter`` when they connect boolean filter nodes to their children.
-    Each entry carries the complement flag from the arc.
-    """
-    arc_map: dict[str, list[tuple[str, bool]]] = {}
-    for arc_tag in (_TAG_VARIABLE_FILTER_ARC, _TAG_VARIABLE_SET_FILTER_ARC):
-        for arc in root.iter(arc_tag):
-            if arc.get(_ATTR_XLINK_ARCROLE, "") != _ARCROLE_BOOLEAN_FILTER:
-                continue
-            frm = arc.get(_ATTR_XLINK_FROM, "")
-            to = arc.get(_ATTR_XLINK_TO, "")
-            if locator_targets:
-                frm = locator_targets.get(frm, frm)
-                to = locator_targets.get(to, to)
-            complement = arc.get("complement", "false").lower() == "true"
-            if frm and to:
-                arc_map.setdefault(frm, []).append((to, complement))
-    return arc_map
 
 
 def _build_boolean_filter(
@@ -891,32 +653,6 @@ _FILTER_TAGS = [
 ]
 
 
-def _build_filter_label_index(
-    root: etree._Element,
-    locator_labels_by_fragment: dict[str, list[str]] | None = None,
-    *,
-    detach: bool = False,
-) -> dict[str, list[etree._Element]]:
-    """Index all known filter elements by their @xlink:label."""
-    index: dict[str, list[etree._Element]] = {}
-    for tag in _FILTER_TAGS:
-        for el in root.iter(tag):
-            stored = _detach_resource_element(el) if detach else el
-            for key in _resource_index_keys(el, locator_labels_by_fragment):
-                index.setdefault(key, []).append(stored)
-    for el in root.iter():
-        if not isinstance(el.tag, str):
-            continue
-        if _qname_namespace(el.tag) not in _FILTER_NAMESPACES:
-            continue
-        stored = _detach_resource_element(el) if detach else el
-        for key in _resource_index_keys(el, locator_labels_by_fragment):
-            bucket = index.setdefault(key, [])
-            if not any(existing is stored for existing in bucket):
-                bucket.append(stored)
-    return index
-
-
 def _filter_elements(
     filter_index: dict[str, list[etree._Element]],
     label: str,
@@ -943,6 +679,8 @@ def _parse_fact_variable(
     global_typed_dimension_filters: list[TypedDimensionFilter] | None = None,
     global_boolean_filters: list[BooleanFilterDefinition] | None = None,
     global_xpath_filters: list[XPathFilterDefinition] | None = None,
+    *,
+    relationship_key: str,
 ) -> FactVariableDefinition:
     """Build a FactVariableDefinition from a variable:factVariable element.
 
@@ -952,11 +690,7 @@ def _parse_fact_variable(
     any element-level ``name`` attribute or the ``xlink:label``.
     """
     variable_name = arc_name or var_el.get("name", "") or var_el.get(_ATTR_XLINK_LABEL, "")
-    var_label = var_el.get(_ATTR_XLINK_LABEL, variable_name)
-    var_id = (var_el.get("id") or "").strip()
-    filter_entries = list(filter_arc_map.get(var_label, []))
-    if var_id and var_id != var_label:
-        filter_entries.extend(filter_arc_map.get(var_id, []))
+    filter_entries = filter_arc_map.get(relationship_key, [])
 
     concept_filter: QName | None = None
     period_filter: Literal["instant", "duration"] | None = None
@@ -1260,6 +994,7 @@ def linkbase_contains_formula_assertions(path: Path) -> bool:
 
 def _parse_assertion(
     assertion_el: etree._Element,
+    relationship_key: str,
     variable_arc_map: dict[str, list[tuple[str, str]]],
     variable_arc_meta_map: dict[str, list[FormulaArc]],
     parameter_arc_map: dict[str, list[tuple[str, str]]],
@@ -1270,7 +1005,7 @@ def _parse_assertion(
     general_variable_index: dict[str, etree._Element],
     parameter_index: dict[str, list[etree._Element]],
     precondition_index: dict[str, etree._Element],
-    filter_arc_map: dict[str, list[tuple[str, bool]]],
+    filter_arc_map: dict[str, list[tuple[str, bool, bool]]],
     filter_index: dict[str, list[etree._Element]],
     variable_set_filter_arc_map: dict[str, list[tuple[str, bool]]] | None = None,
     bool_arc_map: dict[str, list[tuple[str, bool]]] | None = None,
@@ -1287,43 +1022,13 @@ def _parse_assertion(
     label = _xlabel or _id or None
     precondition_xpath: str | None = None
 
-    # Collect bound fact variables via variable arcs (from=assertion_id or from=xlink:label)
-    # variable_arc_map values are (to_label, arc_name) tuples where arc_name is the XPath
-    # variable name (the ``name`` attribute on variable:variableArc).
-    assertion_label = _xlabel or assertion_id
-    variable_entries = variable_arc_map.get(assertion_id, []) + (
-        variable_arc_map.get(assertion_label, []) if assertion_label != assertion_id else []
-    )
-    variable_arcs = tuple(
-        variable_arc_meta_map.get(assertion_id, [])
-        + (
-            variable_arc_meta_map.get(assertion_label, [])
-            if assertion_label != assertion_id
-            else []
-        )
-    )
-    parameter_entries = parameter_arc_map.get(assertion_id, []) + (
-        parameter_arc_map.get(assertion_label, []) if assertion_label != assertion_id else []
-    )
-    parameter_arcs = tuple(
-        parameter_arc_meta_map.get(assertion_id, [])
-        + (
-            parameter_arc_meta_map.get(assertion_label, [])
-            if assertion_label != assertion_id
-            else []
-        )
-    )
-    precondition_entries = precondition_arc_map.get(assertion_id, []) + (
-        precondition_arc_map.get(assertion_label, []) if assertion_label != assertion_id else []
-    )
-    precondition_arcs = tuple(
-        precondition_arc_meta_map.get(assertion_id, [])
-        + (
-            precondition_arc_meta_map.get(assertion_label, [])
-            if assertion_label != assertion_id
-            else []
-        )
-    )
+    # Bound variables use resource keys; arc names are the XPath variable names.
+    variable_entries = variable_arc_map.get(relationship_key, [])
+    variable_arcs = tuple(variable_arc_meta_map.get(relationship_key, []))
+    parameter_entries = parameter_arc_map.get(relationship_key, [])
+    parameter_arcs = tuple(parameter_arc_meta_map.get(relationship_key, []))
+    precondition_entries = precondition_arc_map.get(relationship_key, [])
+    precondition_arcs = tuple(precondition_arc_meta_map.get(relationship_key, []))
 
     # Collect assertion-level filters from variableSetFilterArc
     global_concept_filter: QName | None = None
@@ -1334,13 +1039,8 @@ def _parse_assertion(
     variable_set_filters: list[FormulaFilterResource] = []
     if variable_set_filter_arc_map is not None:
         _bool_arc = bool_arc_map or {}
-        # Deduplicate when assertion_id == assertion_label (both map to the same list)
         _seen_set_labels: set[str] = set()
-        _set_filter_labels = variable_set_filter_arc_map.get(assertion_id, []) + (
-            variable_set_filter_arc_map.get(assertion_label, [])
-            if assertion_label != assertion_id
-            else []
-        )
+        _set_filter_labels = variable_set_filter_arc_map.get(relationship_key, [])
         for set_filter_label, set_filter_complement in _set_filter_labels:
             if set_filter_label in _seen_set_labels:
                 continue
@@ -1399,6 +1099,7 @@ def _parse_assertion(
                     filter_index,
                     bool_arc_map=bool_arc_map or {},
                     arc_name=arc_name,
+                    relationship_key=var_label,
                     global_concept_filter=global_concept_filter,
                     global_dimension_filters=global_dimension_filters or None,
                     global_typed_dimension_filters=global_typed_dimension_filters or None,
@@ -1667,6 +1368,7 @@ def _equivalent_variable_name(
 
 def _parse_output_formula(
     formula_el: etree._Element,
+    relationship_key: str,
     variable_arc_map: dict[str, list[tuple[str, str]]],
     variable_arc_meta_map: dict[str, list[FormulaArc]],
     parameter_arc_map: dict[str, list[tuple[str, str]]],
@@ -1677,7 +1379,7 @@ def _parse_output_formula(
     general_variable_index: dict[str, etree._Element],
     parameter_index: dict[str, list[etree._Element]],
     precondition_index: dict[str, etree._Element],
-    filter_arc_map: dict[str, list[tuple[str, bool]]],
+    filter_arc_map: dict[str, list[tuple[str, bool, bool]]],
     filter_index: dict[str, list[etree._Element]],
     variable_set_filter_arc_map: dict[str, list[tuple[str, bool]]] | None = None,
     bool_arc_map: dict[str, list[tuple[str, bool]]] | None = None,
@@ -1688,17 +1390,12 @@ def _parse_output_formula(
     formula_id = _id or _xlabel
     if not formula_id:
         return None
-    formula_label = _xlabel or formula_id
 
     global_xpath_filters: list[XPathFilterDefinition] = []
     variable_set_filters: list[FormulaFilterResource] = []
     if variable_set_filter_arc_map is not None:
         seen_set_labels: set[str] = set()
-        set_filter_labels = variable_set_filter_arc_map.get(formula_id, []) + (
-            variable_set_filter_arc_map.get(formula_label, [])
-            if formula_label != formula_id
-            else []
-        )
+        set_filter_labels = variable_set_filter_arc_map.get(relationship_key, [])
         for set_filter_label, set_filter_complement in set_filter_labels:
             if set_filter_label in seen_set_labels:
                 continue
@@ -1723,13 +1420,8 @@ def _parse_output_formula(
                         )
                     )
 
-    variable_entries = variable_arc_map.get(formula_id, []) + (
-        variable_arc_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else []
-    )
-    variable_arcs = tuple(
-        variable_arc_meta_map.get(formula_id, [])
-        + (variable_arc_meta_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else [])
-    )
+    variable_entries = variable_arc_map.get(relationship_key, [])
+    variable_arcs = tuple(variable_arc_meta_map.get(relationship_key, []))
     if variable_arcs:
         formula_namespaces = _element_nsmap(formula_el)
         variable_entries = [
@@ -1743,20 +1435,10 @@ def _parse_output_formula(
             )
             for arc in variable_arcs
         ]
-    parameter_entries = parameter_arc_map.get(formula_id, []) + (
-        parameter_arc_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else []
-    )
-    parameter_arcs = tuple(
-        parameter_arc_meta_map.get(formula_id, [])
-        + (parameter_arc_meta_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else [])
-    )
-    precondition_entries = precondition_arc_map.get(formula_id, []) + (
-        precondition_arc_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else []
-    )
-    precondition_arcs = tuple(
-        precondition_arc_meta_map.get(formula_id, [])
-        + (precondition_arc_meta_map.get(_xlabel, []) if _xlabel and _xlabel != formula_id else [])
-    )
+    parameter_entries = parameter_arc_map.get(relationship_key, [])
+    parameter_arcs = tuple(parameter_arc_meta_map.get(relationship_key, []))
+    precondition_entries = precondition_arc_map.get(relationship_key, [])
+    precondition_arcs = tuple(precondition_arc_meta_map.get(relationship_key, []))
     variables: list[FactVariableDefinition] = []
     general_variables: list[GeneralVariableDefinition] = []
     parameters: list[ParameterDefinition] = []
@@ -1788,6 +1470,7 @@ def _parse_output_formula(
                 bool_arc_map=bool_arc_map or {},
                 arc_name=arc_name,
                 global_xpath_filters=global_xpath_filters or None,
+                relationship_key=var_label,
             )
         )
 
@@ -1851,10 +1534,12 @@ def _element_document_path(element: etree._Element) -> Path | None:
     document_uri = (element.getroottree().docinfo.URL or "").strip()
     if not document_uri:
         return None
+    if (path := Path(document_uri)).is_absolute():
+        return path
     parsed_uri = urlsplit(document_uri)
     if parsed_uri.scheme not in {"", "file"} or not parsed_uri.path:
         return None
-    return Path(unquote(parsed_uri.path))
+    return Path(url2pathname(parsed_uri.path))
 
 
 def _effective_xpath_base_uri(
@@ -1903,32 +1588,29 @@ def parse_formula_linkbase_bundle(
     *,
     cancel_callback: Callable[[], bool] | None = None,
     file_progress: Callable[[int, int], None] | None = None,
+    local_catalog: dict[str, Path] | None = None,
 ) -> FormulaAssertionSet:
-    """Parse multiple Formula linkbases as one DTS relationship graph.
-
-    Cross-file ``xlink:href`` locators are resolved by indexing all linkbases
-    without building a single merged DOM. For large DTS sets, each file is parsed
-    and indexed in turn so only detached resource subtrees are retained.
-    """
+    """Resolve Formula arcs across documents without sharing local XLink labels."""
     try:
         token = _EXTRA_NAMESPACE_PREFIXES.set(_clean_namespace_map(namespace_map))
         try:
-            path_list = [path for path in paths if path.exists()]
-            if not path_list:
-                return FormulaAssertionSet()
-            if len(path_list) <= 32:
-                roots: list[etree._Element] = []
-                for path in path_list:
+            path_list = list(dict.fromkeys(path.resolve() for path in paths if path.exists()))
+
+            def roots():
+                for index, path in enumerate(path_list):
                     if cancel_callback is not None and cancel_callback():
                         raise InterruptedError("Formula loading cancelled")
+                    if file_progress is not None:
+                        file_progress(index, len(path_list))
                     try:
-                        roots.append(parse_xml_file(path).getroot())
+                        yield parse_xml_file(path).getroot()
                     except etree.XMLSyntaxError:
                         continue
-                if not roots:
-                    return FormulaAssertionSet()
-                return _parse_formula_roots(roots, cancel_callback=cancel_callback)
-            return _parse_formula_linkbase_bundle_incremental(path_list, cancel_callback, file_progress)
+
+            return _parse_formula_roots(
+                roots(), cancel_callback=cancel_callback, local_catalog=local_catalog,
+                include_relationship_metadata=len(path_list) <= 32,
+            )
         finally:
             _EXTRA_NAMESPACE_PREFIXES.reset(token)
     except InterruptedError:
@@ -1937,221 +1619,6 @@ def parse_formula_linkbase_bundle(
         if cancel_callback is not None:
             raise
         return FormulaAssertionSet()
-
-
-def _locator_labels_by_fragment(locator_targets: dict[str, str]) -> dict[str, list[str]]:
-    locator_labels_by_fragment: dict[str, list[str]] = {}
-    for label, fragment in locator_targets.items():
-        locator_labels_by_fragment.setdefault(fragment, []).append(label)
-    return locator_labels_by_fragment
-
-
-def _absorb_formula_root_indexes(
-    root: etree._Element,
-    *,
-    locator_targets: dict[str, str],
-    fact_variable_index: dict[str, etree._Element],
-    general_variable_index: dict[str, etree._Element],
-    parameter_index: dict[str, list[etree._Element]],
-    precondition_index: dict[str, etree._Element],
-    filter_index: dict[str, list[etree._Element]],
-    filter_arc_map: dict[str, list[tuple[str, bool]]],
-    variable_set_filter_arc_map: dict[str, list[tuple[str, bool]]],
-    bool_arc_map: dict[str, list[tuple[str, bool]]],
-    variable_arc_meta_map: dict[str, list[FormulaArc]],
-    variable_arc_map: dict[str, list[tuple[str, str]]],
-    parameter_arc_meta_map: dict[str, list[FormulaArc]],
-    parameter_arc_map: dict[str, list[tuple[str, str]]],
-    precondition_arc_meta_map: dict[str, list[FormulaArc]],
-    precondition_arc_map: dict[str, list[tuple[str, str]]],
-) -> None:
-    locator_targets.update(_build_locator_target_map(root))
-    locator_labels_by_fragment = _locator_labels_by_fragment(locator_targets)
-    fact_variable_index.update(
-        _build_label_to_element(root, _TAG_FACT_VARIABLE, locator_labels_by_fragment, detach=True)
-    )
-    general_variable_index.update(
-        _build_label_to_element(
-            root, _TAG_GENERAL_VARIABLE, locator_labels_by_fragment, detach=True
-        )
-    )
-    _merge_label_to_elements(
-        parameter_index,
-        _build_label_to_elements(root, _TAG_PARAMETER, locator_labels_by_fragment, detach=True),
-    )
-    precondition_index.update(
-        _build_label_to_element(root, _TAG_PRECONDITION, locator_labels_by_fragment, detach=True)
-    )
-    _merge_label_to_elements(
-        filter_index,
-        _build_filter_label_index(root, locator_labels_by_fragment, detach=True),
-    )
-    _merge_filter_arc_map(filter_arc_map, _build_filter_arc_map(root, locator_targets))
-    _merge_filter_arc_map(
-        variable_set_filter_arc_map,
-        _build_variable_set_filter_arc_map(root, locator_targets),
-    )
-    _merge_filter_arc_map(bool_arc_map, _build_boolean_filter_arc_map(root, locator_targets))
-    meta, names = _build_resource_arc_map(
-        root, tag=_TAG_VARIABLE_ARC, locator_targets=locator_targets
-    )
-    _merge_resource_arc_maps(variable_arc_meta_map, variable_arc_map, meta, names)
-    meta, names = _build_resource_arc_map(
-        root, tag=_TAG_PARAMETER_ARC, locator_targets=locator_targets
-    )
-    _merge_resource_arc_maps(parameter_arc_meta_map, parameter_arc_map, meta, names)
-    meta, names = _build_resource_arc_map(
-        root, tag=_TAG_PRECONDITION_ARC, locator_targets=locator_targets
-    )
-    _merge_resource_arc_maps(precondition_arc_meta_map, precondition_arc_map, meta, names)
-
-
-def _parse_formula_linkbase_bundle_incremental(
-    paths: list[Path], cancel_callback: Callable[[], bool] | None = None,
-    file_progress: Callable[[int, int], None] | None = None,
-) -> FormulaAssertionSet:
-    def check_cancelled() -> None:
-        if cancel_callback is not None and cancel_callback():
-            raise InterruptedError("Formula loading cancelled")
-
-    locator_targets: dict[str, str] = {}
-    fact_variable_index: dict[str, etree._Element] = {}
-    general_variable_index: dict[str, etree._Element] = {}
-    parameter_index: dict[str, list[etree._Element]] = {}
-    precondition_index: dict[str, etree._Element] = {}
-    filter_index: dict[str, list[etree._Element]] = {}
-    filter_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    variable_set_filter_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    bool_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    variable_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    variable_arc_map: dict[str, list[tuple[str, str]]] = {}
-    parameter_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    parameter_arc_map: dict[str, list[tuple[str, str]]] = {}
-    precondition_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    precondition_arc_map: dict[str, list[tuple[str, str]]] = {}
-    consistency_formula_arc_map: dict[str, list[str]] = {}
-
-    assertions: list[FormulaAssertion] = []
-    output_formulas: list[FormulaOutputDefinition] = []
-    abstract_count = 0
-    equality_tests: list[str] = []
-
-    for index, path in enumerate(paths):
-        check_cancelled()
-        if file_progress is not None:
-            file_progress(index, len(paths))
-        try:
-            tree = parse_xml_file(path)
-        except etree.XMLSyntaxError:
-            continue
-        root = tree.getroot()
-        _absorb_formula_root_indexes(
-            root,
-            locator_targets=locator_targets,
-            fact_variable_index=fact_variable_index,
-            general_variable_index=general_variable_index,
-            parameter_index=parameter_index,
-            precondition_index=precondition_index,
-            filter_index=filter_index,
-            filter_arc_map=filter_arc_map,
-            variable_set_filter_arc_map=variable_set_filter_arc_map,
-            bool_arc_map=bool_arc_map,
-            variable_arc_meta_map=variable_arc_meta_map,
-            variable_arc_map=variable_arc_map,
-            parameter_arc_meta_map=parameter_arc_meta_map,
-            parameter_arc_map=parameter_arc_map,
-            precondition_arc_meta_map=precondition_arc_meta_map,
-            precondition_arc_map=precondition_arc_map,
-        )
-        for source, targets in _build_consistency_formula_arc_map(root, locator_targets).items():
-            consistency_formula_arc_map.setdefault(source, []).extend(targets)
-        for tag in _ASSERTION_TAGS:
-            for assertion_el in root.iter(tag):
-                check_cancelled()
-                result = _parse_assertion(
-                    assertion_el,
-                    variable_arc_map,
-                    variable_arc_meta_map,
-                    parameter_arc_map,
-                    parameter_arc_meta_map,
-                    precondition_arc_map,
-                    precondition_arc_meta_map,
-                    fact_variable_index,
-                    general_variable_index,
-                    parameter_index,
-                    precondition_index,
-                    filter_arc_map,
-                    filter_index,
-                    variable_set_filter_arc_map=variable_set_filter_arc_map,
-                    bool_arc_map=bool_arc_map,
-                )
-                if result is not None:
-                    assertions.append(result)
-                    if result.abstract:
-                        abstract_count += 1
-        for formula_el in root.iter(_TAG_FORMULA):
-            check_cancelled()
-            result = _parse_output_formula(
-                formula_el,
-                variable_arc_map,
-                variable_arc_meta_map,
-                parameter_arc_map,
-                parameter_arc_meta_map,
-                precondition_arc_map,
-                precondition_arc_meta_map,
-                fact_variable_index,
-                general_variable_index,
-                parameter_index,
-                precondition_index,
-                filter_arc_map,
-                filter_index,
-                variable_set_filter_arc_map=variable_set_filter_arc_map,
-                bool_arc_map=bool_arc_map,
-                source_path=path,
-            )
-            if result is not None:
-                output_formulas.append(result)
-        equality_tests.extend(
-            test
-            for element in root.iter(_TAG_EQUALITY_DEFINITION)
-            if (test := (element.get("test") or "").strip())
-        )
-        del tree
-
-    assertions = _attach_consistency_formulas(
-        assertions, output_formulas, consistency_formula_arc_map
-    )
-    if equality_tests:
-        assertions = [
-            replace(assertion, typed_dimension_equality_tests=tuple(equality_tests))
-            for assertion in assertions
-        ]
-
-    global_parameter_targets: set[str] = {
-        to_label for arc_entries in parameter_arc_map.values() for to_label, _name in arc_entries
-    }
-    global_parameters = tuple(
-        _parse_parameter(parameter_el, scope="global")
-        for label, parameter_els in parameter_index.items()
-        if label not in global_parameter_targets
-        for parameter_el in parameter_els
-    )
-    if global_parameters:
-        assertions = [
-            _with_effective_global_parameters(assertion, global_parameters)
-            for assertion in assertions
-        ]
-        output_formulas = [
-            _with_effective_global_parameters(formula, global_parameters)
-            for formula in output_formulas
-        ]
-
-    return FormulaAssertionSet(
-        assertions=tuple(assertions),
-        output_formulas=tuple(output_formulas),
-        global_parameters=global_parameters,
-        abstract_count=abstract_count,
-    )
 
 
 def parse_assertion_table_mappings(path: Path) -> dict[str, str]:
@@ -2301,271 +1768,323 @@ def _parse_custom_relationships(
     return tuple(relationships)
 
 
-def _attach_message_resources(
-    assertions: list[FormulaAssertion],
-    roots: Sequence[etree._Element],
-) -> list[FormulaAssertion]:
-    """Attach generic satisfied/unsatisfied message resources to assertions."""
-    resources: dict[str, etree._Element] = {}
-    relationships: dict[str, list[tuple[str, str, int]]] = {}
-    for root in roots:
+_XML_ID = "{http://www.w3.org/XML/1998/namespace}id"
+_ARC_TAGS = {
+    _TAG_VARIABLE_ARC, _TAG_PARAMETER_ARC, _TAG_PRECONDITION_ARC, _TAG_VARIABLE_FILTER_ARC,
+    _TAG_VARIABLE_SET_FILTER_ARC, _TAG_GENERIC_ARC,
+}
+_RESOURCE_TAGS = {*_ASSERTION_TAGS, _TAG_FORMULA, _TAG_FACT_VARIABLE, _TAG_GENERAL_VARIABLE,
+                  _TAG_PARAMETER, _TAG_PRECONDITION, *_FILTER_TAGS}
+
+
+def formula_document_alias(path: Path, local_catalog: dict[str, Path] | None = None) -> str | None:
+    """Return a known logical URL for a local mirror or archive member."""
+    cache_root = next((p for p in path.parents if p.name == "cache"), None)
+    return relative_archive_url(path, cache_root, local_catalog)
+
+
+def formula_document_key(uri: str) -> str | tuple[str, str] | None:
+    parts = urlsplit(uri)
+    if parts.scheme == "file" and not parts.netloc:
+        return Path(url2pathname(parts.path)).resolve().as_uri()
+    if parts.scheme in {"http", "https", "ftp"} and parts.netloc:
+        return parts.netloc.casefold(), unquote(parts.path)
+    return None
+
+
+def formula_locator_targets(
+    locator: etree._Element, document: str, alias: str | None,
+) -> tuple[tuple[str, ...], str]:
+    """Resolve both physical and logical XML Base without opening the target."""
+    href = (locator.get(_ATTR_XLINK_HREF) or "").strip()
+    if not href:
+        return (), ""
+    xml_base = "{http://www.w3.org/XML/1998/namespace}base"
+    bases = [e.get(xml_base) for e in (*reversed(list(locator.iterancestors())), locator)]
+    uris: list[str] = []
+    fragment = ""
+    for base in (document, alias):
+        if not base:
+            continue
+        for override in bases:
+            if override:
+                base = urljoin(base, override)
+        uri, fragment = urldefrag(urljoin(base, href))
+        if uri:
+            uris.append(uri)
+        elif not alias:
+            uris.append(document)
+    return tuple(dict.fromkeys(uris)), unquote(fragment)
+
+
+@dataclass
+class _FormulaLink:
+    """One extended link (or a legacy document-level group)."""
+
+    document: str
+    labels: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    locators: dict[str, list[tuple[tuple[str, ...], str]]] = field(default_factory=lambda: defaultdict(list))
+
+
+class _FormulaGraph:
+    """Keep resource identity separate from reusable XLink labels and XML IDs."""
+
+    def __init__(self) -> None:
+        self.elements: dict[str, etree._Element] = {}
+        self.ids: dict[tuple[str, str], list[str]] = defaultdict(list)
+        self.documents: dict[str, str] = {}
+        self.names: dict[str, set[str]] = defaultdict(set)
+        self.mirrors: dict[tuple[str, str], set[str]] = defaultdict(set)
+        self.arcs: list[tuple[_FormulaLink, etree._Element]] = []
+        self.equality_tests: list[str] = []
+        self.custom_relationships: list[FormulaCustomRelationship] = []
+
+    def index(
+        self, root: etree._Element, *, local_catalog: dict[str, Path] | None,
+        include_relationship_metadata: bool,
+    ) -> None:
+        path = _element_document_path(root)
+        document = path.resolve().as_uri() if path is not None else f"memory:{id(root)}"
+        alias = formula_document_alias(path.resolve(), local_catalog) if path is not None else None
+        if alias and isinstance(alias_key := formula_document_key(alias), tuple):
+            self.mirrors[alias_key].add(document)
+
+        links = {root: _FormulaLink(document)}
         for element in root.iter():
             if not isinstance(element.tag, str):
                 continue
-            if etree.QName(element).localname == "message":
-                label = (element.get(_ATTR_XLINK_LABEL) or "").strip()
-                if label:
-                    resources[label] = element
-            if element.get(_ATTR_XLINK_TYPE) != "arc":
+            kind = element.get(_ATTR_XLINK_TYPE)
+            if kind == "extended":
+                links.setdefault(element, _FormulaLink(document))
                 continue
-            arcrole = (element.get(_ATTR_XLINK_ARCROLE) or "").strip()
-            if not arcrole.endswith(
-                ("assertion-satisfied-message", "assertion-unsatisfied-message")
+            if (
+                element.tag == _TAG_EQUALITY_DEFINITION and include_relationship_metadata
+                and (test := (element.get("test") or "").strip())
             ):
-                continue
-            source = (element.get(_ATTR_XLINK_FROM) or "").strip()
-            target = (element.get(_ATTR_XLINK_TO) or "").strip()
-            try:
-                priority = int(element.get("priority", "0"))
-            except ValueError:
-                priority = 0
-            if source and target:
-                relationships.setdefault(source, []).append((target, arcrole, priority))
-
-    attached: list[FormulaAssertion] = []
-    for assertion in assertions:
-        entries = list(relationships.get(assertion.assertion_id, ()))
-        if assertion.label and assertion.label != assertion.assertion_id:
-            entries.extend(relationships.get(assertion.label, ()))
-        messages: list[AssertionTextResource] = []
-        for target, arcrole, priority in entries:
-            resource = resources.get(target)
-            if resource is None:
-                continue
-            messages.append(
-                AssertionTextResource(
-                    text="".join(resource.itertext()).strip(),
-                    language=resource.get("{http://www.w3.org/XML/1998/namespace}lang", ""),
-                    role=resource.get(f"{{{_NS_XLINK}}}role", ""),
-                    arcrole=arcrole,
-                    priority=priority,
-                    namespaces=_element_nsmap(resource),
-                )
+                self.equality_tests.append(test)
+            label = (element.get(_ATTR_XLINK_LABEL) or "").strip()
+            xml_id = (element.get("id") or element.get(_XML_ID) or "").strip()
+            is_locator = kind == "locator" or element.tag == _TAG_LINK_LOC
+            is_arc = kind == "arc" or element.tag in _ARC_TAGS
+            is_resource = (
+                element.tag in _RESOURCE_TAGS or _qname_namespace(element.tag) in _FILTER_NAMESPACES
+                or etree.QName(element).localname == "message"
             )
-        attached.append(
-            replace(assertion, message_resources=tuple(messages)) if messages else assertion
-        )
-    return attached
+            if not (is_locator or is_arc or (is_resource and (label or xml_id))):
+                continue
+            link = next((links[a] for a in element.iterancestors() if a in links), links[root])
+            if is_locator:
+                if not label:
+                    continue
+                # Preserve even unresolved locators: never bind their label to
+                # an unrelated resource with the same name.
+                link.locators[label].append(formula_locator_targets(element, document, alias))
+            elif is_arc:
+                self.arcs.append((link, element))
+            elif is_resource:
+                resource_key = str(len(self.elements))
+                self.elements[resource_key] = element
+                self.documents[resource_key] = document
+                for name in dict.fromkeys((label, xml_id)):
+                    if name:
+                        link.labels[name].append(resource_key)
+                        self.names[name].add(resource_key)
+                if xml_id:
+                    self.ids[document, xml_id].append(resource_key)
 
+        if include_relationship_metadata:
+            self.custom_relationships.extend(_parse_custom_relationships((root,)))
 
-def _merge_label_to_elements(
-    target: dict[str, list[etree._Element]],
-    source: dict[str, list[etree._Element]],
-) -> None:
-    for key, elements in source.items():
-        target.setdefault(key, []).extend(elements)
+    def endpoints(self, link: _FormulaLink, label: str) -> tuple[str, ...]:
+        keys = list(link.labels.get(label, ()))
+        if label in link.locators:
+            for uris, fragment in link.locators[label]:
+                if not fragment:
+                    continue
+                for uri in uris:
+                    identity = formula_document_key(uri)
+                    if isinstance(identity, tuple):
+                        docs = self.mirrors.get(identity, ())
+                        if len(docs) != 1:
+                            continue
+                        (doc,) = docs
+                    else:
+                        doc = identity or uri
+                    matches = self.ids.get((doc, fragment), ())
+                    if len(matches) == 1:
+                        keys.extend(matches)
+                        break
+            return tuple(dict.fromkeys(keys))
+        if keys:
+            return tuple(keys)
+        # Some existing linkbases refer to a bare label from another link.
+        # Keep that legacy shorthand only when there is exactly one candidate.
+        if link.labels or link.locators:
+            return ()
+        candidates = self.names.get(label, ())
+        if len(candidates) == 1:
+            (candidate,) = candidates
+            if self.documents[candidate] != link.document:
+                return (candidate,)
+        return ()
 
-
-def _merge_filter_arc_map(
-    target: dict[str, list[tuple[str, bool]]],
-    source: dict[str, list[tuple[str, bool]]],
-) -> None:
-    for key, values in source.items():
-        target.setdefault(key, []).extend(values)
-
-
-def _merge_resource_arc_maps(
-    meta_target: dict[str, list[FormulaArc]],
-    name_target: dict[str, list[tuple[str, str]]],
-    meta_source: dict[str, list[FormulaArc]],
-    name_source: dict[str, list[tuple[str, str]]],
-) -> None:
-    for key, arcs in meta_source.items():
-        meta_target.setdefault(key, []).extend(arcs)
-    for key, entries in name_source.items():
-        name_target.setdefault(key, []).extend(entries)
+    def display_arc(self, arc: FormulaArc) -> FormulaArc:
+        def name(key: str) -> str:
+            el = self.elements[key]
+            return el.get(_ATTR_XLINK_LABEL) or el.get("id") or el.get(_XML_ID) or ""
+        return replace(arc, from_label=name(arc.from_label), to_label=name(arc.to_label))
 
 
 def _parse_formula_root(
     root: etree._Element, source_path: Path | None = None
 ) -> FormulaAssertionSet:
-    """Parse assertions from a link:linkbase root (including under gen:link / assertionSet)."""
     return _parse_formula_roots((root,), source_path=source_path)
 
 
 def _parse_formula_roots(
-    roots: Sequence[etree._Element],
+    roots: Iterable[etree._Element],
     source_path: Path | None = None,
     *,
     cancel_callback: Callable[[], bool] | None = None,
+    include_relationship_metadata: bool = True,
+    local_catalog: dict[str, Path] | None = None,
 ) -> FormulaAssertionSet:
-    """Parse assertions across one or more linkbase roots without merging DOM trees."""
     def check_cancelled() -> None:
         if cancel_callback is not None and cancel_callback():
             raise InterruptedError("Formula loading cancelled")
 
-    locator_targets: dict[str, str] = {}
-    for root in roots:
-        locator_targets.update(_build_locator_target_map(root))
-
-    locator_labels_by_fragment: dict[str, list[str]] = {}
-    for label, fragment in locator_targets.items():
-        locator_labels_by_fragment.setdefault(fragment, []).append(label)
-
-    consistency_formula_arc_map: dict[str, list[str]] = {}
-    for root in roots:
-        for source, targets in _build_consistency_formula_arc_map(root, locator_targets).items():
-            consistency_formula_arc_map.setdefault(source, []).extend(targets)
-
-    fact_variable_index: dict[str, etree._Element] = {}
-    general_variable_index: dict[str, etree._Element] = {}
-    parameter_index: dict[str, list[etree._Element]] = {}
-    precondition_index: dict[str, etree._Element] = {}
-    filter_index: dict[str, list[etree._Element]] = {}
-    filter_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    variable_set_filter_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    bool_arc_map: dict[str, list[tuple[str, bool]]] = {}
-    variable_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    variable_arc_map: dict[str, list[tuple[str, str]]] = {}
-    parameter_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    parameter_arc_map: dict[str, list[tuple[str, str]]] = {}
-    precondition_arc_meta_map: dict[str, list[FormulaArc]] = {}
-    precondition_arc_map: dict[str, list[tuple[str, str]]] = {}
-
+    graph = _FormulaGraph()
     for root in roots:
         check_cancelled()
-        fact_variable_index.update(
-            _build_label_to_element(root, _TAG_FACT_VARIABLE, locator_labels_by_fragment)
+        graph.index(root, local_catalog=local_catalog, include_relationship_metadata=include_relationship_metadata)
+
+    variables: dict[str, etree._Element] = {}
+    general: dict[str, etree._Element] = {}
+    parameters: dict[str, list[etree._Element]] = {}
+    preconditions: dict[str, etree._Element] = {}
+    filters: dict[str, list[etree._Element]] = {}
+    for key, element in graph.elements.items():
+        if element.tag == _TAG_FACT_VARIABLE:
+            variables[key] = element
+        elif element.tag == _TAG_GENERAL_VARIABLE:
+            general[key] = element
+        elif element.tag == _TAG_PARAMETER:
+            parameters[key] = [element]
+        elif element.tag == _TAG_PRECONDITION:
+            preconditions[key] = element
+        elif _qname_namespace(element.tag) in _FILTER_NAMESPACES or element.tag in _FILTER_TAGS:
+            filters[key] = [element]
+
+    variable_entries, parameter_entries, precondition_entries = (defaultdict(list) for _ in range(3))
+    variable_meta, parameter_meta, precondition_meta = (defaultdict(list) for _ in range(3))
+    filter_arcs, set_filter_arcs, bool_arcs = (defaultdict(list) for _ in range(3))
+    consistency, messages = defaultdict(list), defaultdict(list)
+    bound_parameters: set[str] = set()
+    for index, (link, arc) in enumerate(graph.arcs):
+        if index % 512 == 0:
+            check_cancelled()
+        parsed = _collect_formula_arc(arc)
+        if parsed is None:
+            continue
+        tag, role = arc.tag, parsed.arcrole
+        complement = arc.get("complement", "false").strip().lower() in {"true", "1"}
+        cover = arc.get("cover", "true").strip().lower() != "false"
+        sources = graph.endpoints(link, parsed.from_label)
+        targets = graph.endpoints(link, parsed.to_label)
+        for source in sources:
+            for target in targets:
+                if tag == _TAG_VARIABLE_ARC:
+                    variable_entries[source].append((target, parsed.name or ""))
+                    variable_meta[source].append(replace(parsed, from_label=source, to_label=target))
+                    if target in parameters:
+                        bound_parameters.add(target)
+                elif tag == _TAG_PARAMETER_ARC:
+                    parameter_entries[source].append((target, parsed.name or ""))
+                    parameter_meta[source].append(replace(parsed, from_label=source, to_label=target))
+                    bound_parameters.add(target)
+                elif tag == _TAG_PRECONDITION_ARC or role == _ARCROLE_VARIABLE_SET_PRECONDITION:
+                    precondition_entries[source].append((target, parsed.name or ""))
+                    precondition_meta[source].append(replace(parsed, from_label=source, to_label=target))
+                elif role == _ARCROLE_BOOLEAN_FILTER and tag in (
+                    _TAG_VARIABLE_FILTER_ARC, _TAG_VARIABLE_SET_FILTER_ARC,
+                ):
+                    bool_arcs[source].append((target, complement))
+                elif tag == _TAG_VARIABLE_FILTER_ARC:
+                    filter_arcs[source].append((target, cover, complement))
+                elif tag == _TAG_VARIABLE_SET_FILTER_ARC:
+                    set_filter_arcs[source].append((target, complement))
+                elif role == _ARCROLE_CONSISTENCY_ASSERTION_FORMULA:
+                    consistency[source].append(target)
+                elif include_relationship_metadata and role.endswith(
+                    ("assertion-satisfied-message", "assertion-unsatisfied-message")
+                ):
+                    resource = graph.elements[target]
+                    messages[source].append(AssertionTextResource(
+                        text="".join(resource.itertext()).strip(),
+                        language=resource.get("{http://www.w3.org/XML/1998/namespace}lang", ""),
+                        role=resource.get(f"{{{_NS_XLINK}}}role", ""),
+                        arcrole=role,
+                        priority=parsed.priority or 0,
+                        namespaces=_element_nsmap(resource),
+                    ))
+
+    shared_indexes = (
+        variable_entries, variable_meta, parameter_entries, parameter_meta,
+        precondition_entries, precondition_meta, variables, general, parameters,
+        preconditions, filter_arcs, filters, set_filter_arcs, bool_arcs,
+    )
+    global_parameters = tuple(
+        _parse_parameter(els[0], scope="global")
+        for key, els in parameters.items()
+        if key not in bound_parameters
+    )
+
+    def restore_metadata(result):
+        result = replace(
+            result,
+            variable_arcs=tuple(map(graph.display_arc, result.variable_arcs)),
+            parameter_arcs=tuple(map(graph.display_arc, result.parameter_arcs)),
+            precondition_arcs=tuple(map(graph.display_arc, result.precondition_arcs)),
         )
-        general_variable_index.update(
-            _build_label_to_element(root, _TAG_GENERAL_VARIABLE, locator_labels_by_fragment)
-        )
-        _merge_label_to_elements(
-            parameter_index,
-            _build_label_to_elements(root, _TAG_PARAMETER, locator_labels_by_fragment),
-        )
-        precondition_index.update(
-            _build_label_to_element(root, _TAG_PRECONDITION, locator_labels_by_fragment)
-        )
-        _merge_label_to_elements(
-            filter_index, _build_filter_label_index(root, locator_labels_by_fragment)
-        )
-        _merge_filter_arc_map(filter_arc_map, _build_filter_arc_map(root, locator_targets))
-        _merge_filter_arc_map(
-            variable_set_filter_arc_map,
-            _build_variable_set_filter_arc_map(root, locator_targets),
-        )
-        _merge_filter_arc_map(bool_arc_map, _build_boolean_filter_arc_map(root, locator_targets))
-        meta, names = _build_resource_arc_map(
-            root, tag=_TAG_VARIABLE_ARC, locator_targets=locator_targets
-        )
-        _merge_resource_arc_maps(variable_arc_meta_map, variable_arc_map, meta, names)
-        meta, names = _build_resource_arc_map(
-            root, tag=_TAG_PARAMETER_ARC, locator_targets=locator_targets
-        )
-        _merge_resource_arc_maps(parameter_arc_meta_map, parameter_arc_map, meta, names)
-        meta, names = _build_resource_arc_map(
-            root, tag=_TAG_PRECONDITION_ARC, locator_targets=locator_targets
-        )
-        _merge_resource_arc_maps(precondition_arc_meta_map, precondition_arc_map, meta, names)
+        return _with_effective_global_parameters(result, global_parameters)
+
+    output_formulas: dict[str, FormulaOutputDefinition] = {}
+    for key, element in graph.elements.items():
+        if element.tag == _TAG_FORMULA:
+            check_cancelled()
+            result = _parse_output_formula(element, key, *shared_indexes, source_path=source_path)
+            if result is not None:
+                output_formulas[key] = restore_metadata(result)
 
     assertions: list[FormulaAssertion] = []
-    output_formulas: list[FormulaOutputDefinition] = []
-    abstract_count = 0
-
-    for root in roots:
-        for tag in _ASSERTION_TAGS:
-            for assertion_el in root.iter(tag):
-                check_cancelled()
-                result = _parse_assertion(
-                    assertion_el,
-                    variable_arc_map,
-                    variable_arc_meta_map,
-                    parameter_arc_map,
-                    parameter_arc_meta_map,
-                    precondition_arc_map,
-                    precondition_arc_meta_map,
-                    fact_variable_index,
-                    general_variable_index,
-                    parameter_index,
-                    precondition_index,
-                    filter_arc_map,
-                    filter_index,
-                    variable_set_filter_arc_map=variable_set_filter_arc_map,
-                    bool_arc_map=bool_arc_map,
-                )
-                if result is not None:
-                    assertions.append(result)
-                    if result.abstract:
-                        abstract_count += 1
-
-        for formula_el in root.iter(_TAG_FORMULA):
+    equality = tuple(graph.equality_tests)
+    relationships = tuple(graph.custom_relationships)
+    for tag in _ASSERTION_TAGS:
+        for key, element in graph.elements.items():
+            if element.tag != tag:
+                continue
             check_cancelled()
-            result = _parse_output_formula(
-                formula_el,
-                variable_arc_map,
-                variable_arc_meta_map,
-                parameter_arc_map,
-                parameter_arc_meta_map,
-                precondition_arc_map,
-                precondition_arc_meta_map,
-                fact_variable_index,
-                general_variable_index,
-                parameter_index,
-                precondition_index,
-                filter_arc_map,
-                filter_index,
-                variable_set_filter_arc_map=variable_set_filter_arc_map,
-                bool_arc_map=bool_arc_map,
-                source_path=source_path,
-            )
-            if result is not None:
-                output_formulas.append(result)
-
-    assertions = _attach_consistency_formulas(
-        assertions, output_formulas, consistency_formula_arc_map
-    )
-    assertions = _attach_message_resources(assertions, roots)
-    custom_relationships = _parse_custom_relationships(roots)
-    equality_tests = tuple(
-        test
-        for root in roots
-        for element in root.iter(_TAG_EQUALITY_DEFINITION)
-        if (test := (element.get("test") or "").strip())
-    )
-    if equality_tests:
-        assertions = [
-            replace(assertion, typed_dimension_equality_tests=equality_tests)
-            for assertion in assertions
-        ]
-    if custom_relationships:
-        assertions = [
-            replace(assertion, custom_relationships=custom_relationships)
-            for assertion in assertions
-        ]
-
-    global_parameter_targets: set[str] = {
-        to_label for arc_entries in parameter_arc_map.values() for to_label, _name in arc_entries
-    }
-    global_parameters = tuple(
-        _parse_parameter(parameter_el, scope="global")
-        for label, parameter_els in parameter_index.items()
-        if label not in global_parameter_targets
-        for parameter_el in parameter_els
-    )
-    if global_parameters:
-        assertions = [
-            _with_effective_global_parameters(assertion, global_parameters)
-            for assertion in assertions
-        ]
-        output_formulas = [
-            _with_effective_global_parameters(formula, global_parameters)
-            for formula in output_formulas
-        ]
+            assertion = _parse_assertion(element, key, *shared_indexes)
+            if assertion is None:
+                continue
+            if isinstance(assertion, ConsistencyAssertionDefinition):
+                linked = [output_formulas[k] for k in consistency[key] if k in output_formulas]
+                if linked:
+                    assertion = replace(
+                        assertion, formula_ids=tuple(dict.fromkeys(f.formula_id for f in linked)),
+                        formula_xpath=assertion.formula_xpath or linked[0].value_xpath,
+                    )
+            if key in messages:
+                assertion = replace(assertion, message_resources=tuple(messages[key]))
+            if equality:
+                assertion = replace(assertion, typed_dimension_equality_tests=equality)
+            if relationships:
+                assertion = replace(assertion, custom_relationships=relationships)
+            assertions.append(restore_metadata(assertion))
 
     return FormulaAssertionSet(
         assertions=tuple(assertions),
-        output_formulas=tuple(output_formulas),
+        output_formulas=tuple(output_formulas.values()),
         global_parameters=global_parameters,
-        abstract_count=abstract_count,
+        abstract_count=sum(assertion.abstract for assertion in assertions),
     )

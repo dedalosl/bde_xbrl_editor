@@ -16,7 +16,6 @@ from datetime import datetime
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
 
 from lxml import etree
 
@@ -57,6 +56,9 @@ from bde_xbrl_editor.taxonomy.linkbases.custom_functions import (
 )
 from bde_xbrl_editor.taxonomy.linkbases.definition import parse_definition_linkbase
 from bde_xbrl_editor.taxonomy.linkbases.formula import (
+    formula_document_alias,
+    formula_document_key,
+    formula_locator_targets,
     linkbase_contains_formula_assertions,
     parse_assertion_table_mappings,
     parse_formula_linkbase,
@@ -117,7 +119,6 @@ FormulaCancelCallback = Callable[[], bool]
 _TOTAL_STEPS = 10
 
 _NS_XLINK = "http://www.w3.org/1999/xlink"
-_XLINK_HREF = f"{{{_NS_XLINK}}}href"
 _XSD_ELEMENT = f"{{{NS_XSD}}}element"
 _XSD_COMPLEX_TYPE = f"{{{NS_XSD}}}complexType"
 _XSD_SIMPLE_TYPE = f"{{{NS_XSD}}}simpleType"
@@ -1443,7 +1444,9 @@ def _assertion_message_linkbases(paths: list[Path]) -> list[Path]:
     ]
 
 
-def _discover_formula_linkbases(linkbase_paths: list[Path]) -> list[Path]:
+def _discover_formula_linkbases(
+    linkbase_paths: list[Path], local_catalog: dict[str, Path] | None = None,
+) -> list[Path]:
     """Return the complete local Formula relationship graph."""
     candidates = [
         path
@@ -1454,7 +1457,7 @@ def _discover_formula_linkbases(linkbase_paths: list[Path]) -> list[Path]:
     ]
     if len(candidates) <= _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
         formula_paths = [path for path in candidates if linkbase_contains_formula_assertions(path)]
-        return _include_formula_locator_targets(formula_paths, candidates)
+        return _include_formula_locator_targets(formula_paths, candidates, local_catalog)
 
     # FINREP/EBA: thousands of label/presentation files — skip iterparse when the
     # path cannot be a validation-rule linkbase.
@@ -1481,12 +1484,13 @@ def _discover_formula_linkbases(linkbase_paths: list[Path]) -> list[Path]:
     for path in uncertain:
         if linkbase_contains_formula_assertions(path):
             formula_paths.append(path)
-    return _include_formula_locator_targets(formula_paths, candidates)
+    return _include_formula_locator_targets(formula_paths, candidates, local_catalog)
 
 
 def _include_formula_locator_targets(
     formula_paths: list[Path],
     candidates: list[Path],
+    local_catalog: dict[str, Path] | None = None,
 ) -> list[Path]:
     """Include local linkbases reached by ``link:loc`` from Formula files.
 
@@ -1495,7 +1499,15 @@ def _include_formula_locator_targets(
     Formula graph even though it has no assertion or output-formula resource of
     its own.
     """
-    candidate_by_path = {path.resolve(): path for path in candidates}
+    by_uri: dict[str | tuple[str, str], set[Path]] = {}
+    aliases: dict[Path, str | None] = {}
+    for path in candidates:
+        physical = path.resolve()
+        alias = formula_document_alias(physical, local_catalog)
+        aliases[physical] = alias
+        by_uri.setdefault(physical.as_uri(), set()).add(physical)
+        if alias and (key := formula_document_key(alias)) is not None:
+            by_uri.setdefault(key, set()).add(physical)
     discovered = list(dict.fromkeys(formula_paths))
     seen = {path.resolve() for path in discovered}
     pending = deque(discovered)
@@ -1508,19 +1520,20 @@ def _include_formula_locator_targets(
         except (OSError, etree.XMLSyntaxError):
             continue
         for locator in root.iter(locator_tag):
-            href = (locator.get(_XLINK_HREF) or "").strip()
-            parsed_href = urlsplit(href)
-            if not parsed_href.path or parsed_href.scheme not in {"", "file"}:
+            physical = source.resolve()
+            uris, fragment = formula_locator_targets(locator, physical.as_uri(), aliases.get(physical))
+            if not fragment:
                 continue
-            href_path = Path(unquote(parsed_href.path))
-            target_path = href_path if href_path.is_absolute() else source.parent / href_path
-            target = candidate_by_path.get(target_path.resolve())
-            if target is None or target.resolve() in seen:
-                continue
-            seen.add(target.resolve())
-            discovered.append(target)
-            pending.append(target)
-
+            for uri in uris:
+                key = formula_document_key(uri)
+                matches = by_uri.get(key, ()) if key is not None else ()
+                if len(matches) == 1:
+                    (target,) = matches
+                    if target not in seen:
+                        seen.add(target)
+                        discovered.append(target)
+                        pending.append(target)
+                    break
     return discovered
 
 
@@ -1613,6 +1626,8 @@ def _load_formula_bundle(
     tables: Sequence[TableDefinitionPWD],
     progress: Callable[[str, int], None],
     cancel_callback: FormulaCancelCallback | None = None,
+    *,
+    local_catalog: dict[str, Path] | None = None,
 ) -> FormulaAssertionSet:
     formula_linkbases = list(plan.formula_paths)
     message_linkbases = list(plan.message_paths)
@@ -1630,7 +1645,7 @@ def _load_formula_bundle(
     )
     if cancel_callback is not None:
         bundled_formula_set = parse_formula_linkbase_bundle(
-            formula_linkbases, namespace_map=formula_namespace_map,
+            formula_linkbases, namespace_map=formula_namespace_map, local_catalog=local_catalog,
             cancel_callback=cancel_callback,
             file_progress=lambda done, total: progress(
                 f"Loading validation rules… {done}/{total} files", 6,
@@ -1640,7 +1655,7 @@ def _load_formula_bundle(
             raise InterruptedError("Formula loading cancelled")
     else:
         bundled_formula_set = parse_formula_linkbase_bundle(
-            formula_linkbases, namespace_map=formula_namespace_map,
+            formula_linkbases, namespace_map=formula_namespace_map, local_catalog=local_catalog,
         )
     all_assertions = list(bundled_formula_set.assertions)
     all_output_formulas = list(bundled_formula_set.output_formulas)
@@ -1861,7 +1876,7 @@ class TaxonomyLoader:
             return True
         if taxonomy.formula_assertion_set.assertions or self._settings.defer_formula_assertions:
             return False
-        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files))
+        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files), self._settings.local_catalog)
         return len(formula_linkbases) > _SKIP_EAGER_FORMULA_PARSE_THRESHOLD
 
     def hydrate_deferred_formula_assertions(
@@ -1892,6 +1907,7 @@ class TaxonomyLoader:
 
             assertion_set = _load_formula_bundle(
                 plan, taxonomy.tables, report, cancel_callback or (lambda: False),
+                local_catalog=self._settings.local_catalog,
             )
             return replace(taxonomy, formula_assertion_set=assertion_set, deferred_formula_plan=None)
 
@@ -1903,7 +1919,7 @@ class TaxonomyLoader:
                 if prefix not in formula_namespace_map
             }
         )
-        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files))
+        formula_linkbases = _discover_formula_linkbases(list(taxonomy.linkbase_files), self._settings.local_catalog)
         total = len(formula_linkbases)
         if not formula_linkbases:
             if progress_callback:
@@ -2048,7 +2064,7 @@ class TaxonomyLoader:
         calculation_linkbases = classified_linkbases["calc"]
         definition_linkbases = classified_linkbases["def"]
         table_linkbases = classified_linkbases["table"]
-        formula_linkbases = _discover_formula_linkbases(all_linkbase_paths)
+        formula_linkbases = _discover_formula_linkbases(all_linkbase_paths, self._settings.local_catalog)
         linkbase_workers = _linkbase_parse_workers(len(all_linkbase_paths))
 
         # Step 2: Parse schemas → concepts (with cross-schema transitive SG resolution)
@@ -2404,7 +2420,9 @@ class TaxonomyLoader:
                 )
                 progress(message, 6)
             else:
-                formula_assertion_set = _load_formula_bundle(plan, tables, progress)
+                formula_assertion_set = _load_formula_bundle(
+                    plan, tables, progress, local_catalog=self._settings.local_catalog,
+                )
         else:
             progress("No formula linkbases in DTS", 6)
 
