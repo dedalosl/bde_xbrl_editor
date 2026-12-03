@@ -138,7 +138,7 @@ def test_cache_folders_are_browsable_and_used_after_restart(qtbot, tmp_path, mon
 
 
 def test_cache_folder_environment_overrides_are_visible_and_win(qtbot, tmp_path, monkeypatch):
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QTextEdit
 
     from bde_xbrl_editor.taxonomy.persistent_cache import PersistentTaxonomyCache
     from bde_xbrl_editor.taxonomy.zip_cache import managed_zip_dir
@@ -160,7 +160,7 @@ def test_cache_folder_environment_overrides_are_visible_and_win(qtbot, tmp_path,
     assert PersistentTaxonomyCache.configured(
         LoaderSettings(defer_formula_assertions=True)
     ).directory == tmp_path / "env-parsed"
-    texts = [label.text() for label in dialog.findChildren(QLabel)]
+    texts = [label.toPlainText() for label in dialog.findChildren(QTextEdit)]
     assert any("env-zip" in text and "BDE_XBRL_ZIP_CACHE_DIR override" in text for text in texts)
     assert any("env-parsed" in text and "BDE_XBRL_PARSED_CACHE_DIR override" in text for text in texts)
 
@@ -183,12 +183,13 @@ def test_invalid_cache_folder_does_not_save_other_choices(qtbot, tmp_path, monke
 
 def test_settings_layout_fits_screen_and_wraps_long_paths(qtbot, tmp_path, monkeypatch):
     from PySide6.QtCore import QSize
-    from PySide6.QtWidgets import QDialogButtonBox, QLabel, QScrollArea
+    from PySide6.QtWidgets import QDialogButtonBox, QScrollArea, QTextEdit
 
     monkeypatch.setattr(settings_ui, "_SETTINGS_FILE", tmp_path / "settings.json")
-    path = tmp_path.joinpath(*(["a-long-directory-name-for-regulatory-taxonomies"] * 9))
+    path = tmp_path / ("directory-with-a-very-long-name-" * 7)
+    backslash_path = ("C:\\taxonomies\\" + "subfolder\\" * 20 + "z" * 140)
     monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(path))
-    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(path / "parsed"))
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", backslash_path)
     dialog = settings_ui.LoaderSettingsDialog(LoaderSettings())
     qtbot.addWidget(dialog)
 
@@ -209,9 +210,8 @@ def test_settings_layout_fits_screen_and_wraps_long_paths(qtbot, tmp_path, monke
     assert scroll.horizontalScrollBar().maximum() == 0
     assert dialog.findChild(QDialogButtonBox).isVisible()
 
-    for name in ("zip_cache_dir", "parsed_cache_dir"):
-        label = dialog.findChild(QLabel, f"{name}ActivePath")
-        assert label.wordWrap()
+    for name, value in (("zip_cache_dir", str(path)), ("parsed_cache_dir", backslash_path)):
+        label = dialog.findChild(QTextEdit, f"{name}ActivePath")
         assert label.heightForWidth(label.width()) > label.fontMetrics().height()
         assert label.height() >= label.heightForWidth(label.width())
-        assert str(path) in label.text()
+        assert value in label.toPlainText()
