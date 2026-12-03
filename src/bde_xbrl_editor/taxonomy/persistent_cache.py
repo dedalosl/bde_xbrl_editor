@@ -8,12 +8,14 @@ import logging
 import os
 import sqlite3
 import sys
+import threading
 import time
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import cache
 from pathlib import Path
+from queue import Empty, Full, Queue
 
 from lxml import etree
 
@@ -82,6 +84,66 @@ class ResolutionTrace:
             use_zip,
         )
         self.decisions[context] = _portable_path(result) if result is not None else None
+
+
+class SnapshotWriter:
+    """Best-effort, bounded disk queue. Exiting never waits for optional cache data."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._queue: Queue[Callable[[], None]] = Queue(maxsize=1)
+        self._waiting: dict[tuple[Path, str, str], Callable[[], None]] = {}
+        self._worker: threading.Thread | None = None
+
+    def hold(self, token: tuple[Path, str, str], job: Callable[[], None]) -> None:
+        with self._lock:
+            self._waiting[token] = job
+            if len(self._waiting) > 2:
+                self._waiting.pop(next(iter(self._waiting)))
+
+    def finish(self, token: tuple[Path, str, str], write_rules: Callable[[], None]) -> None:
+        with self._lock:
+            write_structure = self._waiting.pop(token, None)
+
+        def write() -> None:
+            if write_structure is not None:
+                write_structure()
+            write_rules()
+
+        self.submit(write)
+
+    def submit(self, job: Callable[[], None]) -> None:
+        with self._lock:
+            try:
+                self._queue.put_nowait(job)
+            except Full:
+                return
+            if self._worker is None:
+                self._worker = threading.Thread(target=self._run, name="taxonomy-cache-writer", daemon=True)
+                self._worker.start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                job = self._queue.get(timeout=10)
+            except Empty:
+                with self._lock:
+                    if self._queue.empty():
+                        self._worker = None
+                        return
+                continue
+            try:
+                # A head start for delivering the table/rules to the workspace.
+                time.sleep(0.75)
+                job()
+            except Exception:  # noqa: BLE001
+                _LOG.debug("Cannot complete background snapshot", exc_info=True)
+            finally:
+                self._queue.task_done()
+                del job
+
+
+snapshot_writer = SnapshotWriter()
 
 
 class PersistentTaxonomyCache:
@@ -197,36 +259,50 @@ class PersistentTaxonomyCache:
 
         return relocate
 
-    def write_structure(
-        self, key: str, taxonomy: TaxonomyStructure, skipped: list[str], trace: ResolutionTrace,
-    ) -> None:
+    def prepare_structure(
+        self, taxonomy: TaxonomyStructure, skipped: list[str], trace: ResolutionTrace,
+    ) -> dict | None:
+        # Capture local dependency stamps now, not seconds later in the writer.
+        # A file changed during the delay must invalidate rather than bless stale data.
         try:
             if taxonomy.instance_dts_roots:
-                return
+                return None
             paths = set((*taxonomy.schema_files, *taxonomy.linkbase_files, taxonomy.metadata.entry_point_path))
             local, archived = set(), []
             for path in sorted(paths):
                 if zip_cache.is_staged(path):
                     url = zip_cache.staged_entry_url(path)
                     if not url:
-                        return
+                        return None
                     archived.append((_portable_path(path), url))
                 else:
                     local.update((path, path.parent))
             stage = zip_cache.current_stage_directory()
-            manifest = json.dumps({
+            return {
                 "stage": str(stage) if stage is not None else None,
                 "local": [(str(path), _stamp(path)) for path in sorted(local)],
                 "archive": archived,
-                "decisions": list(trace.decisions.items()),
-                "skipped": skipped,
-            }, separators=(",", ":"))
+                "decisions": trace.decisions.items(),
+                "skipped": tuple(skipped),
+            }
+        except _ERRORS:
+            _LOG.debug("Cannot prepare taxonomy snapshot", exc_info=True)
+            return None
+
+    def write_structure(
+        self, key: str, taxonomy: TaxonomyStructure, prepared: dict,
+    ) -> None:
+        try:
+            manifest = json.dumps({**prepared, "decisions": list(prepared["decisions"])}, separators=(",", ":"))
             payload = snapshot_codec.encode(taxonomy)
             if len(payload) > _MAX_ENTRY_BYTES or len(manifest.encode()) > _MAX_MANIFEST_BYTES:
                 return
             with self._conn() as conn:
                 conn.execute(
-                    "INSERT OR REPLACE INTO snapshots VALUES (?, ?, ?, ?, NULL, NULL, ?)",
+                    "INSERT INTO snapshots VALUES (?, ?, ?, ?, NULL, NULL, ?) "
+                    "ON CONFLICT(cache_key) DO UPDATE SET revision=excluded.revision, "
+                    "manifest=excluded.manifest, structure=excluded.structure, rules=NULL, "
+                    "rules_stage=NULL, last_used=excluded.last_used WHERE excluded.revision >= snapshots.revision",
                     (key, taxonomy.metadata.loaded_at.isoformat(), manifest, payload, time.time_ns()),
                 )
                 self._prune(conn)

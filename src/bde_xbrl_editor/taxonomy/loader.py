@@ -93,7 +93,11 @@ from bde_xbrl_editor.taxonomy.models import (
     TaxonomyStructure,
     UnsupportedTaxonomyFormatError,
 )
-from bde_xbrl_editor.taxonomy.persistent_cache import PersistentTaxonomyCache, ResolutionTrace
+from bde_xbrl_editor.taxonomy.persistent_cache import (
+    PersistentTaxonomyCache,
+    ResolutionTrace,
+    snapshot_writer,
+)
 from bde_xbrl_editor.taxonomy.schema import (
     XBRL_SG_ROOTS,
     build_global_named_type_registry,
@@ -1897,7 +1901,18 @@ class TaxonomyLoader:
         # Do not publish a model under a revision that changed while loading.
         current = self._persistent_context(entry_point, seed_paths)
         if current is not None and current[1] == key:
-            store.write_structure(key, structure, self._last_skipped_urls, trace)
+            prepared = store.prepare_structure(structure, self._last_skipped_urls, trace)
+            if prepared is not None:
+                def write() -> None:
+                    if store.key(entry_point, self._settings, roots) == key:
+                        store.write_structure(key, structure, prepared)
+
+                if not self._settings.background_snapshot_writes:
+                    write()
+                elif structure.deferred_formula_plan is not None:
+                    snapshot_writer.hold((store.directory, key, structure.metadata.loaded_at.isoformat()), write)
+                else:
+                    snapshot_writer.submit(write)
         return structure
 
     def _cache_key(self, entry_point: Path, seed_paths: tuple[Path, ...]) -> str:
@@ -1943,7 +1958,13 @@ class TaxonomyLoader:
                 taxonomy, progress_callback, chunk_callback, cancel_callback,
             )
             if updated.deferred_formula_plan is None and not (cancel_callback and cancel_callback()):
-                store.write_rules(key, updated)
+                if self._settings.background_snapshot_writes:
+                    snapshot_writer.finish(
+                        (store.directory, key, updated.metadata.loaded_at.isoformat()),
+                        lambda: store.write_rules(key, updated),
+                    )
+                else:
+                    store.write_rules(key, updated)
             return updated
         return self._hydrate_deferred_formula_assertions(
             taxonomy, progress_callback, chunk_callback, cancel_callback,

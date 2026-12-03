@@ -28,3 +28,4 @@ class LoaderSettings:
     local_catalog: dict[str, Path] | None = None
     cache_mode: CacheMode = "folders"
     defer_formula_assertions: bool = False  # The interactive editor opts in; batch callers stay synchronous.
+    background_snapshot_writes: bool = False

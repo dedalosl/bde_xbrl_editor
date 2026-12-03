@@ -177,3 +177,68 @@ def test_invalid_database_falls_back_to_original_xml(tmp_path, monkeypatch):
     _, hydrated, messages = load_parts(loader(), entry)
     assert "Loaded from saved taxonomy" not in messages
     assert len(hydrated.formula_assertion_set.assertions) == 2
+
+
+def test_background_snapshot_does_not_block_load_or_rule_hydration(tmp_path, monkeypatch):
+    from threading import Event
+
+    from bde_xbrl_editor.taxonomy import loader as loader_module
+    from bde_xbrl_editor.taxonomy import snapshot_codec
+    from bde_xbrl_editor.taxonomy.persistent_cache import SnapshotWriter
+
+    writer = SnapshotWriter()
+    monkeypatch.setattr(loader_module, "snapshot_writer", writer)
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(tmp_path / "snapshot"))
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(ENTRY.format(formula="rules.xml"), encoding="utf-8")
+    (tmp_path / "rules.xml").write_text(RULES, encoding="utf-8")
+    encoding = Event()
+    release = Event()
+    encode_normally = snapshot_codec.encode
+
+    def slow_encode(value):
+        encoding.set()
+        if not release.wait(timeout=5):
+            raise TimeoutError("Snapshot encoding blocked the caller")
+        return encode_normally(value)
+
+    monkeypatch.setattr(snapshot_codec, "encode", slow_encode)
+    try:
+        # The editor uses separate loader instances for structure and rules.
+        source = loader(background_snapshot_writes=True)
+        structure = source.load(entry)
+        assert not encoding.is_set()
+        assert structure.deferred_formula_plan is not None
+        hydrated = loader(background_snapshot_writes=True).hydrate_deferred_formula_assertions(structure)
+        assert len(hydrated.formula_assertion_set.assertions) == 2
+        assert encoding.wait(timeout=5)
+        assert not release.is_set()
+    finally:
+        release.set()
+        writer._queue.join()
+    _, warm, messages = load_parts(loader(background_snapshot_writes=True), entry)
+    assert "Loaded from saved taxonomy" in messages
+    assert "Loaded saved validation rules" in messages
+    assert warm.formula_assertion_set == hydrated.formula_assertion_set
+
+
+def test_dependency_change_during_background_delay_is_not_cached(tmp_path, monkeypatch):
+    from bde_xbrl_editor.taxonomy import loader as loader_module
+    from bde_xbrl_editor.taxonomy.persistent_cache import SnapshotWriter
+
+    writer = SnapshotWriter()
+    jobs = []
+    monkeypatch.setattr(writer, "submit", jobs.append)
+    monkeypatch.setattr(loader_module, "snapshot_writer", writer)
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(tmp_path / "snapshot"))
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(ENTRY.format(formula="rules.xml"), encoding="utf-8")
+    rules = tmp_path / "rules.xml"
+    rules.write_text(RULES, encoding="utf-8")
+    load_parts(loader(background_snapshot_writes=True), entry)
+    assert len(jobs) == 1
+    rules.write_text(RULES.replace("true()", "false()"), encoding="utf-8")
+    jobs.pop()()
+    _, hydrated, messages = load_parts(loader(), entry)
+    assert "Loaded from saved taxonomy" not in messages
+    assert hydrated.formula_assertion_set.assertions[0].test_xpath == "false()"

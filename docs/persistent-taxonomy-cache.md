@@ -26,11 +26,13 @@ $env:BDE_XBRL_PARSED_CACHE_DIR = "$env:LOCALAPPDATA\BDE XBRL Editor\parsed-taxon
 python -m bde_xbrl_editor
 ```
 
-The structural model is saved after the first offline parse. Validation rules
-are saved separately after their background load completes, so a warm open
-does not have to read both representations before displaying a table. The
-first open can take longer because it also writes the snapshot. Reload bypasses
-the snapshot. To clear it, close the editor and delete the experimental
+The editor records dependency metadata during the first offline parse, but
+does not wait for serialization, compression or SQLite writes. For taxonomies
+with deferred Formula rules, the background writer waits until rules are ready
+before saving both snapshots; on a warm open they are still read separately.
+There is one writer with a bounded, best-effort queue. Quitting immediately
+does not block: an unfinished snapshot may be rebuilt on the next open.
+Reload bypasses the snapshot. To clear it, close the editor and delete the experimental
 specified directory. Do not delete the folder cache or the regulator packages.
 
 ## Invalidation and limits
@@ -73,3 +75,18 @@ RSS was 749 MiB versus 1,589 MiB without the snapshot; warm FINREP was
 1,295 MiB versus 1,375 MiB. The first RESOL1 run with snapshot writes enabled
 took about 33 s to first table and 60 s to all rules. ZIP entry resolution alone
 still took about six seconds on this machine.
+
+## Background-write check on macOS
+
+RESOL1 4.4, prepared ZIP/7z indexes and separate Python processes, one run per
+mode (engine and first layout, excluding GUI painting):
+
+| Mode | First table | Rules ready | Snapshot finished |
+|---|---:|---:|---:|
+| Cache disabled | 17.9 s | 28.8 s | — |
+| First open with background writes | 19.7 s | 31.1 s | 35.9 s |
+| Reopen with saved cache | 7.2 s | 8.4 s | — |
+
+The first open still records dependency metadata to invalidate stale snapshots.
+It does not wait for compression or database writes. All three runs exposed
+the same 17 tables, 1,924 rule IDs, first layout shape and one unresolved URL.
