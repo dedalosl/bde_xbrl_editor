@@ -30,8 +30,25 @@ jobs:
           cache: pip
       - name: Install build and test dependencies
         run: python -m pip install -e ".[build,dev]"
-      - name: Test the included catalog
-        run: python -m pytest tests/unit/taxonomy_catalog/test_loader.py
+      - name: Test the catalog and ZIP / 7z cache
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/ui/test_zip_cache_settings.py
+          tests/unit/taxonomy/test_persistent_cache.py
+      - name: Test large-table scrolling and window bounds
+        run: >-
+          python -m pytest
+          tests/unit/ui/test_workspace_table_ui.py
+          tests/unit/ui/test_validation_rules_workspace.py
+          tests/unit/ui/test_taxonomy_catalog_loader_widget.py
+      - name: Test background formula loading and validation
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy/test_loader.py
+          tests/unit/ui/test_main_window_loader_flow.py
+          tests/unit/ui/test_validation_freshness.py
       - name: Build Windows x64 Lite
         run: python scripts/build_lite_package_windows.py
       - name: Check archive and executable version
@@ -44,6 +61,29 @@ jobs:
           $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
           if ($exe.VersionInfo.ProductVersion -ne $version) {
             throw "Unexpected Windows executable version: $($exe.VersionInfo.ProductVersion)"
+          }
+      - name: Check packaged archive support and startup
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          $contents = pyi-archive_viewer -l -r $exe.FullName | Out-String
+          if ($LASTEXITCODE -ne 0 -or $contents -notmatch "py7zr" -or $contents -notmatch "truststore") {
+            throw "The frozen application is missing the archive or certificate support."
+          }
+          if (-not (Get-ChildItem $exe.DirectoryName -Filter "_sqlite3.pyd" -Recurse)) {
+            throw "The frozen application is missing the SQLite extension."
+          }
+          $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            if ($process.WaitForExit(12000)) {
+              throw "The packaged editor exited during startup (code $($process.ExitCode))."
+            }
+            $process.Refresh()
+            if ($process.MainWindowTitle -match "fatal error|unhandled exception") {
+              throw "The packaged editor reported a startup error."
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id }
           }
       - uses: actions/upload-artifact@v4
         with:
