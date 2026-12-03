@@ -14,6 +14,8 @@ dependencies = [
     "xmlschema>=3.0",
     "elementpath>=4.4",
     "cachetools>=5.3",
+    "py7zr>=1.1.4,<2",
+    "truststore>=0.10",
 ]
 
 [project.optional-dependencies]

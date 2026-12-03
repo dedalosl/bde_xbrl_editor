@@ -19,7 +19,7 @@ class LoaderSettings:
         language_preference: Ordered list of BCP-47 language codes tried when
             resolving labels.  Defaults to Spanish first, English fallback.
         local_catalog: Optional mapping of remote URI prefixes to local Path
-            roots or ZIP archives. Use to redirect XBRL.org or EBA schema references to a
+            roots or ZIP / 7z archives. Use to redirect XBRL.org or EBA schema references to a
             local mirror without enabling full network access.
     """
 

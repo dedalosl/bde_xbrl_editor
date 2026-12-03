@@ -3,17 +3,29 @@ from __future__ import annotations
 
 import contextlib
 import json
+import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
 
+import truststore
+
+from bde_xbrl_editor.taxonomy.seven_zip import (
+    MAX_EXPANDED_BYTES,
+    MAX_MEMBERS,
+    is_seven_zip,
+    prepare_seven_zip,
+)
 from bde_xbrl_editor.taxonomy.zip_cache import (
+    MAX_MEMBER_BYTES,
     PACKAGE_HOSTS,
+    _safe_relative,
     expected_package_schema,
+    expected_schema_path,
     install_managed_archive,
     managed_zip_dir,
     safe_member,
@@ -21,7 +33,6 @@ from bde_xbrl_editor.taxonomy.zip_cache import (
 from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile, TaxonomyCatalogData
 
 _MAX_PACKAGE = 10 * 1024**3
-_MAX_EXPANDED = 48 * 1024**3
 _CHUNK = 1024**2
 
 
@@ -71,16 +82,18 @@ def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None
     if package_name(url) != target.name:
         raise ValueError("URL de paquete del BdE no reconocida.")
     temporary: Path | None = None
+    derived: Path | None = None
     try:
-        with NamedTemporaryFile(dir=target.parent, suffix=".zip.part", delete=False) as out:
+        with NamedTemporaryFile(dir=target.parent, suffix=".archive.part", delete=False) as out:
             temporary = Path(out.name)
-            with build_opener(_OfficialRedirect()).open(
+            context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            with build_opener(_OfficialRedirect(), HTTPSHandler(context=context)).open(
                 Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "BDE-XBRL-Editor"}), timeout=30
             ) as response:
                 raw_size = response.headers.get("Content-Length")
                 size = int(raw_size) if raw_size is not None else None
                 if size is not None and not 0 < size <= _MAX_PACKAGE:
-                    raise OSError("Tamaño del ZIP fuera del límite.")
+                    raise OSError("Tamaño del paquete fuera del límite.")
                 written = 0
                 while not should_cancel():
                     chunk = response.read(_CHUNK)
@@ -88,36 +101,53 @@ def _download(url: str, target: Path, should_cancel: Callable[[], bool]) -> None
                         break
                     written += len(chunk)
                     if written > _MAX_PACKAGE:
-                        raise OSError("Tamaño del ZIP fuera del límite.")
+                        raise OSError("Tamaño del paquete fuera del límite.")
                     out.write(chunk)
                 if should_cancel():
                     raise InterruptedError("Descarga cancelada.")
                 if size is not None and size != written:
                     raise OSError("Descarga incompleta.")
-        with ZipFile(temporary) as archive:
-            members = [info for info in archive.infolist() if not info.is_dir()]
-            if (
-                not members or len(members) > 500_000
-                or not any(expected_package_schema(target.name, info) for info in members)
-                or sum(info.file_size for info in members) > _MAX_EXPANDED
-                or any(not safe_member(info) for info in members)
-                or len({info.filename for info in members}) != len(members)
-            ):
-                raise BadZipFile("El ZIP no tiene una estructura de taxonomías compatible.")
-            for member in members:
-                if should_cancel():
-                    raise InterruptedError("Descarga cancelada.")
-                # Reading through EOF verifies the CRC without unpacking to disk.
-                with archive.open(member) as source:
-                    while source.read(_CHUNK):
-                        if should_cancel():
-                            raise InterruptedError("Descarga cancelada.")
+        if is_seven_zip(temporary):
+            with NamedTemporaryFile(dir=target.parent, suffix=".index.part", delete=False) as index:
+                derived = Path(index.name)
+            prepare_seven_zip(
+                temporary, derived,
+                safe_name=_safe_relative,
+                max_member_bytes=MAX_MEMBER_BYTES,
+                expected_schema=lambda name: expected_schema_path(target.name, name),
+                should_cancel=should_cancel,
+            )
+        else:
+            _validate_zip(temporary, target.name, should_cancel)
         if should_cancel():
             raise InterruptedError("Descarga cancelada.")
-        install_managed_archive(temporary, target)
+        install_managed_archive(temporary, target, derived)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+        if derived is not None:
+            derived.unlink(missing_ok=True)
+
+
+def _validate_zip(path: Path, package: str, should_cancel: Callable[[], bool]) -> None:
+    with ZipFile(path) as archive:
+        members = [info for info in archive.infolist() if not info.is_dir()]
+        if (
+            not members or len(members) > MAX_MEMBERS
+            or not any(expected_package_schema(package, info) for info in members)
+            or sum(info.file_size for info in members) > MAX_EXPANDED_BYTES
+            or any(not safe_member(info) for info in members)
+            or len({info.filename for info in members}) != len(members)
+        ):
+            raise BadZipFile("El ZIP no tiene una estructura de taxonomías compatible.")
+        for member in members:
+            if should_cancel():
+                raise InterruptedError("Descarga cancelada.")
+            # Reading through EOF verifies the CRC without unpacking to disk.
+            with archive.open(member) as source:
+                while source.read(_CHUNK):
+                    if should_cancel():
+                        raise InterruptedError("Descarga cancelada.")
 
 
 def sync_changed_packages(

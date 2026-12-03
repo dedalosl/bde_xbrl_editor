@@ -1222,12 +1222,12 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         package_notes = []
         if not self._catalog_check_running:
             if self._package_result.installed:
-                label += f" · {len(self._package_result.installed)} ZIP actualizado(s)"
-                package_notes.append("ZIP actualizados: " + ", ".join(self._package_result.installed))
+                label += f" · {len(self._package_result.installed)} paquete(s) actualizado(s)"
+                package_notes.append("Paquetes actualizados: " + ", ".join(self._package_result.installed))
                 if self._settings.cache_mode == "folders":
-                    package_notes.append("Activa el modo ZIP en Ajustes para usar estas descargas.")
+                    package_notes.append("Activa el modo ZIP / 7z en Ajustes para usar estas descargas.")
             if self._package_result.failed:
-                label += f" · {len(self._package_result.failed)} ZIP pendiente(s)"
+                label += f" · {len(self._package_result.failed)} paquete(s) pendiente(s)"
                 package_notes.extend(self._package_result.failed)
         self._catalog_check_panel.setStyleSheet(panel_style)
         self._catalog_check_label.setText(label)
@@ -1253,9 +1253,9 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             elif self._catalog_check_error:
                 message += " · error al comprobar cambios"
             if self._package_result.installed:
-                message += " · ZIP actualizados: " + ", ".join(self._package_result.installed)
+                message += " · Paquetes actualizados: " + ", ".join(self._package_result.installed)
             if self._package_result.failed:
-                message += " · Hay descargas de ZIP pendientes"
+                message += " · Hay descargas de paquetes pendientes"
         self.status_message_changed.emit(message)
 
     @staticmethod

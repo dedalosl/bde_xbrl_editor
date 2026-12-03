@@ -330,11 +330,11 @@ class LoaderSettingsDialog(QDialog):
 
         self._cache_mode = QComboBox()
         self._cache_mode.addItem("Local folders (standard)", "folders")
-        self._cache_mode.addItem("ZIP archives + local folders", "zip")
+        self._cache_mode.addItem("ZIP / 7z archives + local folders", "zip")
         self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
         self._cache_mode.setAccessibleName("Taxonomy cache mode")
         form.addRow("Taxonomy cache:", self._cache_mode)
-        cache_help = QLabel("ZIP mode uses updated BdE packages and keeps local folders as a fallback. Switching modes does not move or delete files.")
+        cache_help = QLabel("Archive mode uses updated BdE packages and keeps local folders as a fallback. Switching modes does not move or delete files.")
         cache_help.setWordWrap(True)
         form.addRow(cache_help)
 
@@ -368,7 +368,7 @@ class LoaderSettingsDialog(QDialog):
         catalog_layout.setSpacing(10)
 
         catalog_help = QLabel(
-            "Map remote URL prefixes to local directories or ZIP archives. "
+            "Map remote URL prefixes to local directories or ZIP / 7z archives. "
             "The first source containing the file wins; use Move Up and Move Down to set priority."
         )
         catalog_help.setWordWrap(True)
@@ -413,10 +413,10 @@ class LoaderSettingsDialog(QDialog):
         self._new_url_edit = QLineEdit()
         self._new_url_edit.setPlaceholderText("URL prefix  e.g. http://www.xbrl.org/2003/")
         self._new_path_edit = QLineEdit()
-        self._new_path_edit.setPlaceholderText("Local folder or ZIP")
+        self._new_path_edit.setPlaceholderText("Local folder, ZIP or 7z")
         browse_btn = QPushButton("Folder…")
         browse_btn.clicked.connect(self._browse_path)
-        zip_btn = QPushButton("ZIP…")
+        zip_btn = QPushButton("Archive…")
         zip_btn.clicked.connect(self._browse_zip)
         add_btn = QPushButton("Add")
         add_btn.clicked.connect(self._add_entry)
@@ -456,7 +456,7 @@ class LoaderSettingsDialog(QDialog):
             self._new_path_edit.setText(directory)
 
     def _browse_zip(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Select a taxonomy ZIP", str(Path.home()), "ZIP (*.zip)")
+        path, _ = QFileDialog.getOpenFileName(self, "Select a taxonomy archive", str(Path.home()), "Taxonomy archives (*.zip *.7z)")
         if path:
             self._new_path_edit.setText(path)
 

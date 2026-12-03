@@ -1,9 +1,10 @@
-"""Resolve ZIP members to lazily materialised, versioned local paths.
+"""Resolve ZIP and 7z members to lazily materialised, versioned local paths.
 
 The DTS loader continues to receive real paths. No ZIP is unpacked in bulk.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -18,12 +19,16 @@ from threading import RLock
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
+from bde_xbrl_editor.taxonomy.seven_zip import is_seven_zip, prepare_seven_zip
+
+ARCHIVE_SUFFIXES = {".zip", ".7z"}
 PACKAGE_HOSTS = {
     "es-bde.zip": ("www.bde.es",),
     "es-bde-aux.zip": ("www.eba.europa.eu",),
     "eu-eurofiling.zip": ("www.eurofiling.info", "www.eurofilling.info", "eurofiling.info"),
 }
-MAX_MEMBER_BYTES = 512 * 1024**2
+# The official BdE bundle includes a ~670 MiB assertions XML; copy it streaming.
+MAX_MEMBER_BYTES = 1024**3
 _STAGE_LOCK = RLock()
 _WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
 _stage: TemporaryDirectory[str] | None = None
@@ -37,7 +42,7 @@ def _archive_reader(path: Path, size: int, modified: int) -> ZipFile:
     if existing is not None:
         _open_archives.move_to_end(key)
         return existing
-    reader = ZipFile(path)
+    reader = ZipFile(_compatible_archive(path, size, modified))
     _open_archives[key] = reader
     while len(_open_archives) > 8:
         _, oldest = _open_archives.popitem(last=False)
@@ -45,12 +50,60 @@ def _archive_reader(path: Path, size: int, modified: int) -> ZipFile:
     return reader
 
 
-def install_managed_archive(temporary: Path, destination: Path) -> None:
-    """Replace a verified ZIP; close our reader first for Windows compatibility."""
+def _derived_archive(path: Path, size: int, modified: int) -> Path:
+    key = hashlib.sha256(os.fsencode(path)).hexdigest()[:24]
+    return managed_zip_dir() / ".archive-index-v1" / key / f"{size}-{modified}.zip"
+
+
+def _retire_derived(directory: Path, keep: Path | None = None) -> None:
+    for older in directory.glob("*.zip"):
+        if older != keep:
+            with contextlib.suppress(OSError):
+                older.unlink()
+
+
+def _publish_derived(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    source.replace(destination)
+    _retire_derived(destination.parent, keep=destination)
+
+
+def _compatible_archive(path: Path, size: int, modified: int) -> Path:
+    if not is_seven_zip(path):
+        return path
+    destination = _derived_archive(path, size, modified)
+    if destination.is_file():
+        return destination
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as handle:
+        temporary = Path(handle.name)
+    try:
+        prepare_seven_zip(path, temporary, safe_name=_safe_relative, max_member_bytes=MAX_MEMBER_BYTES)
+        actual = path.stat()
+        if (actual.st_size, actual.st_mtime_ns) != (size, modified):
+            raise OSError("El 7z cambió mientras se preparaba.")
+        if not destination.is_file():
+            _publish_derived(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return destination
+
+
+def install_managed_archive(temporary: Path, destination: Path, derived: Path | None = None) -> None:
+    """Replace the validated original; a derived ZIP can be rebuilt if needed."""
     with _STAGE_LOCK:
-        for key in [key for key in _open_archives if key[0] == destination.resolve()]:
+        resolved = destination.resolve()
+        for key in [key for key in _open_archives if key[0] == resolved]:
             _open_archives.pop(key).close()
         temporary.replace(destination)
+        _index.cache_clear()
+        state = destination.stat()
+        index = _derived_archive(resolved, state.st_size, state.st_mtime_ns)
+        with contextlib.suppress(OSError):
+            if derived is None:
+                _retire_derived(index.parent)
+            else:
+                _publish_derived(derived, index)
 
 
 
@@ -91,7 +144,8 @@ def safe_member(info: ZipInfo) -> bool:
 
 @lru_cache(maxsize=24)
 def _index(path: Path, size: int, modified: int) -> tuple[dict[str, ZipInfo], str | None]:
-    with ZipFile(path) as archive:
+    with _STAGE_LOCK:
+        archive = _archive_reader(path, size, modified)
         members: dict[str, ZipInfo] = {}
         for info in archive.infolist():
             if safe_member(info):
@@ -129,7 +183,7 @@ def staged_entry_url(path: Path) -> str | None:
 
 
 def zip_cache_revision(local_catalog: dict[str, Path] | None) -> str:
-    paths = [root.expanduser() for root in (local_catalog or {}).values() if root.suffix.lower() == ".zip"]
+    paths = [root.expanduser() for root in (local_catalog or {}).values() if root.suffix.lower() in ARCHIVE_SUFFIXES]
     paths.extend(managed_zip_dir() / name for name in PACKAGE_HOSTS)
     stamps = []
     for path in paths:
@@ -142,9 +196,13 @@ def zip_cache_revision(local_catalog: dict[str, Path] | None) -> str:
 
 
 def expected_package_schema(package: str, member: ZipInfo) -> bool:
-    if not member.filename.lower().endswith(".xsd"):
+    return expected_schema_path(package, member.filename)
+
+
+def expected_schema_path(package: str, filename: str) -> bool:
+    if not filename.lower().endswith(".xsd"):
         return False
-    parts = member.filename.split("/")
+    parts = filename.split("/")
     if any(host in parts[:-1] for host in PACKAGE_HOSTS[package]):
         return True
     anchors = {"es-bde.zip": {"es"}, "es-bde-aux.zip": {"eu", "fr"}, "eu-eurofiling.zip": {"eu", "xbrl"}}
@@ -229,7 +287,7 @@ def resolve_mapped_url(
     url: str, local_catalog: dict[str, Path] | None = None, cache_roots: tuple[Path, ...] = (),
     *, use_zip: bool = False,
 ) -> Path | None:
-    """Resolve explicit folder/ZIP mappings, then managed ZIPs, then mirrors."""
+    """Resolve explicit folder/archive mappings, then managed archives, then mirrors."""
     try:
         parsed = urlsplit(url)
         host = parsed.hostname or ""
@@ -242,7 +300,7 @@ def resolve_mapped_url(
             if not rel:
                 continue
             root = root.expanduser()
-            if root.suffix.lower() == ".zip" and not root.is_dir():
+            if root.suffix.lower() in ARCHIVE_SUFFIXES and not root.is_dir():
                 if not use_zip:
                     continue
                 full_paths = url_suffixes(parsed.path)
@@ -302,7 +360,7 @@ def archive_glob(
     directory = directory_url.rstrip("/") + "/"
     sources = []
     for prefix, root in (local_catalog or {}).items():
-        if root.suffix.lower() == ".zip" and not root.is_dir():
+        if root.suffix.lower() in ARCHIVE_SUFFIXES and not root.is_dir():
             rel = _mapping_relative(directory, prefix)
             if rel is not None:
                 sources.append((root.expanduser(), rel, False))

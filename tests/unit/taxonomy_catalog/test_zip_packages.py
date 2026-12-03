@@ -5,6 +5,9 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import pytest
+from py7zr import SevenZipFile
+
 from bde_xbrl_editor.taxonomy.discovery import discover_dts
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.zip_cache import is_staged, resolve_mapped_url
@@ -22,6 +25,14 @@ def _archive(files: dict[str, str]) -> bytes:
     with ZipFile(stream, "w", ZIP_DEFLATED) as z:
         for name, value in files.items():
             z.writestr(name, value)
+    return stream.getvalue()
+
+
+def _seven_zip(files: dict[str, str]) -> bytes:
+    stream = io.BytesIO()
+    with SevenZipFile(stream, "w") as archive:
+        for name, value in files.items():
+            archive.writestr(value, name)
     return stream.getvalue()
 
 
@@ -74,10 +85,11 @@ def test_reject_unsafe_paths_and_non_official_packages(tmp_path: Path, monkeypat
     assert resolve_mapped_url("https://www.bde.es/es/%2E%2E/escape.xsd") is None
 
 
-def test_cross_zip_import_and_relative_include(tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("suffix", [".zip", ".7z"])
+def test_cross_archive_import_and_relative_include(tmp_path: Path, monkeypatch, suffix: str) -> None:
     monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path / "managed"))
     main = tmp_path / "main.zip"
-    other = tmp_path / "other.zip"
+    other = tmp_path / ("other" + suffix)
     symbols = tmp_path / "symbols"
     symbols.mkdir()
     (symbols / "types.xsd").write_text(f'<xs:schema xmlns:xs="{NS}" targetNamespace="urn:types"/>')
@@ -89,7 +101,8 @@ def test_cross_zip_import_and_relative_include(tmp_path: Path, monkeypatch) -> N
         '</xs:schema>',
         "unused.xml": "<unused/>",
     }))
-    other.write_bytes(_archive({
+    pack = _seven_zip if suffix == ".7z" else _archive
+    other.write_bytes(pack({
         "package/common.xsd": f'<xs:schema xmlns:xs="{NS}"/>',
         "package/third.xsd": f'<xs:schema xmlns:xs="{NS}" targetNamespace="urn:third"/>',
     }))
@@ -106,7 +119,7 @@ def test_cross_zip_import_and_relative_include(tmp_path: Path, monkeypatch) -> N
     assert next(iter(included)).name == "common.xsd"
     assert not skipped
     assert not (entry.parent / "unused.xml").exists()
-    assert not (tmp_path / "managed").exists()
+    assert (tmp_path / "managed").exists() == (suffix == ".7z")
 
 
 def test_folder_mode_keeps_existing_cache_and_zip_mode_prefers_managed(tmp_path, monkeypatch):
@@ -154,3 +167,33 @@ def test_implicit_presentation_companion_is_loaded_from_zip(tmp_path: Path):
     ).load(entry)
     assert {Path(p).name for p in taxonomy.linkbase_files} == {"entry-pre.xml"}
     assert not (entry.parent.parent / "tab/unused.xml").exists()
+
+
+def test_managed_7z_keeps_original_despite_zip_filename(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    good = _seven_zip({"www.bde.es/es/fr/xbrl/main/tax.xsd": "<original/>"})
+    bad = b"7z\xbc\xaf\x27\x1c" + bytes(8)
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.side_effect = lambda *a, **k: _Response(good)
+        result = sync_changed_packages(_data("a"), _data("b"))
+        assert result.installed == ("es-bde.zip",), result.failed
+        target = tmp_path / "es-bde.zip"
+        assert target.read_bytes() == good
+        indexes = list((tmp_path / ".archive-index-v1").rglob("*.zip"))
+        assert len(indexes) == 1
+        with ZipFile(indexes[0]) as index:
+            assert index.testzip() is None
+        entry = resolve_entry_point_path(ENTRY, use_zip=True)
+        assert entry is not None and entry.read_text() == "<original/>"
+        opener.return_value.open.side_effect = lambda *a, **k: _Response(bad)
+        assert sync_changed_packages(_data("b"), _data("c")).failed
+        assert target.read_bytes() == good
+        assert not list(tmp_path.rglob("*.part"))
+        replacement = _archive({"www.bde.es/es/fr/xbrl/main/tax.xsd": "<replacement/>"})
+        opener.return_value.open.side_effect = lambda *a, **k: _Response(replacement)
+        assert sync_changed_packages(_data("c"), _data("c")).installed == ("es-bde.zip",)
+        assert target.read_bytes() == replacement
+        assert not list((tmp_path / ".archive-index-v1").rglob("*.zip"))
+        updated = resolve_entry_point_path(ENTRY, use_zip=True)
+        assert updated is not None and updated.read_text() == "<replacement/>"
+        assert entry.read_text() == "<original/>"
