@@ -6,9 +6,10 @@ from dataclasses import dataclass, field
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QComboBox, QFormLayout, QLabel, QWidget
+from PySide6.QtWidgets import QComboBox, QFormLayout, QSizePolicy, QWidget
 
 from bde_xbrl_editor.ui import theme
+from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
 
 if False:  # pragma: no cover
     from bde_xbrl_editor.taxonomy.models import QName
@@ -64,16 +65,20 @@ class ZAxisSelector(QWidget):
             self.hide()
             return
 
+        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         for dimension in dimensions:
-            label = QLabel(dimension.label, self)
+            label = CompactLabel(dimension.label, self)
             label.setStyleSheet(
                 f"color: {theme.TEXT_MUTED}; font-size: 11px; font-weight: 600;"
             )
             combo = QComboBox(self)
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(16)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             combo.setStyleSheet(
                 f"""
                 QComboBox {{
-                    min-width: 240px;
+                    min-width: 112px;
                     background: {theme.INPUT_BG};
                     color: {theme.TEXT_MAIN};
                     border: 1px solid {theme.BORDER};
@@ -144,6 +149,7 @@ class ZAxisSelector(QWidget):
                 combo.clear()
                 for option in allowed_options:
                     combo.addItem(option.label, option.member_qname)
+                    combo.setItemData(combo.count() - 1, option.label, Qt.ItemDataRole.ToolTipRole)
                     combo.setItemData(
                         combo.count() - 1,
                         _USED_OPTION_COLOR if option.is_used else _MUTED_OPTION_COLOR,
@@ -157,6 +163,7 @@ class ZAxisSelector(QWidget):
                     idx = combo.findData(selected_member)
                     if idx >= 0:
                         combo.setCurrentIndex(idx)
+                combo.setToolTip(combo.currentText())
                 combo.setEnabled(combo.count() > 1)
                 combo.blockSignals(False)
         finally:

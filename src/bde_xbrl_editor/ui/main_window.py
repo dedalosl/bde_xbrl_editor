@@ -10,7 +10,8 @@ from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, Qt, QThread, QTimer
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QThread, QTimer
+from PySide6.QtGui import QGuiApplication, QScreen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -48,6 +49,7 @@ from bde_xbrl_editor.ui.loading import (
 )
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.activity_sidebar import ActivitySidebar
+from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
 from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
     LoaderSettingsDialog,
     load_decimal_separator,
@@ -127,6 +129,8 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("BDE XBRL Editor[*]")
         self.resize(1000, 700)
+        self._geometry_screen: QScreen | None = None
+        self._screen_tracking_started = False
 
         self._apply_stylesheet()
         self._cache = TaxonomyCache()
@@ -171,6 +175,70 @@ class MainWindow(QMainWindow):
         self._setup_central()
         self._setup_statusbar()
         self._install_missing_taxonomy_packages()
+
+    def showEvent(self, event) -> None:  # type: ignore[override]
+        super().showEvent(event)
+        handle = self.windowHandle()
+        if handle is not None and not self._screen_tracking_started:
+            handle.screenChanged.connect(self._watch_available_screen)
+            self._screen_tracking_started = True
+        self._watch_available_screen(self.screen())
+
+    def resizeEvent(self, event) -> None:  # type: ignore[override]
+        super().resizeEvent(event)
+        screen = self._geometry_screen
+        if (
+            screen is not None and isValid(screen)
+            and not (self.isFullScreen() or self.isMaximized() or self.isMinimized())
+            and not screen.availableGeometry().contains(self.frameGeometry())
+        ):
+            QTimer.singleShot(0, self._fit_to_available_screen)
+
+    def changeEvent(self, event) -> None:  # type: ignore[override]
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            QTimer.singleShot(0, self._fit_to_available_screen)
+
+    def _watch_available_screen(self, screen: QScreen | None) -> None:
+        screen = screen or QGuiApplication.primaryScreen()
+        if screen is not self._geometry_screen:
+            if self._geometry_screen is not None and isValid(self._geometry_screen):
+                with contextlib.suppress(RuntimeError, TypeError):
+                    self._geometry_screen.availableGeometryChanged.disconnect(self._fit_to_available_screen)
+            self._geometry_screen = screen
+            if screen is not None:
+                screen.availableGeometryChanged.connect(self._fit_to_available_screen)
+        self._fit_to_available_screen()
+        # The native frame can change after showing or switching DPI.
+        QTimer.singleShot(0, self._fit_to_available_screen)
+
+    def _fit_to_available_screen(self) -> None:
+        screen = self._geometry_screen
+        if screen is None or not isValid(screen):
+            return
+        if self.isFullScreen():
+            self.setMaximumSize(16777215, 16777215)  # Qt's unconstrained widget size.
+            return
+        available = screen.availableGeometry()
+        if not available.isValid():
+            return
+        handle = self.windowHandle()
+        if handle is not None:
+            margins = handle.frameMargins()
+            client = available.marginsRemoved(margins).size()
+        else:
+            client = available.size()
+        if not client.isValid() or client.isEmpty():
+            return
+        self.setMaximumSize(client)
+        if self.isMaximized() or self.isMinimized():
+            return  # The window manager owns the position in these states.
+        self.resize(self.size().boundedTo(client))
+        frame = self.frameGeometry()
+        left = max(available.left(), min(frame.left(), available.right() - frame.width() + 1))
+        top = max(available.top(), min(frame.top(), available.bottom() - frame.height() + 1))
+        if (left, top) != (frame.left(), frame.top()):
+            self.move(self.pos() + QPoint(left - frame.left(), top - frame.top()))
 
     @staticmethod
     def _table_identity(table: object | None) -> str:
@@ -517,7 +585,7 @@ class MainWindow(QMainWindow):
     def _setup_statusbar(self) -> None:
         self._status = QStatusBar()
         self.setStatusBar(self._status)
-        self._package_install_status = QLabel()
+        self._package_install_status = CompactLabel()
         self._status.addPermanentWidget(self._package_install_status)
         self._package_install_status.hide()
         self._status.showMessage("No taxonomy loaded")
@@ -738,7 +806,7 @@ class MainWindow(QMainWindow):
         )
         context_layout.addWidget(eyebrow)
 
-        title = QLabel()
+        title = CompactLabel()
         title.setStyleSheet(
             f"color: {theme.TEXT_MAIN}; font-size: 17px; font-weight: 700; background: transparent;"
         )
@@ -749,14 +817,13 @@ class MainWindow(QMainWindow):
         meta_row.setContentsMargins(0, 0, 0, 0)
         meta_row.setSpacing(8)
 
-        meta_label = QLabel()
+        meta_label = CompactLabel()
         meta_label.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
-        meta_row.addWidget(meta_label)
+        meta_row.addWidget(meta_label, stretch=1)
         self._context_meta_label = meta_label
 
-        meta_row.addStretch()
         context_layout.addLayout(meta_row)
         self._table_chip_label = None
         self._table_chip_sep = None

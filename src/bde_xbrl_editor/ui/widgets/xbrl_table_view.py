@@ -11,6 +11,7 @@ from lxml import etree
 from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
     QApplication,
     QCheckBox,
     QFrame,
@@ -45,6 +46,7 @@ from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.loading import TableLayoutLoadWorker
 from bde_xbrl_editor.ui.widgets.cell_edit_delegate import CellEditDelegate
 from bde_xbrl_editor.ui.widgets.column_header import MultiLevelColumnHeader
+from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
 from bde_xbrl_editor.ui.widgets.row_header import MultiLevelRowHeader
 from bde_xbrl_editor.ui.widgets.table_body_model import TableBodyModel
 from bde_xbrl_editor.ui.widgets.z_axis_selector import (
@@ -1805,13 +1807,13 @@ class XbrlTableView(QFrame):
         title_col.setContentsMargins(0, 0, 0, 0)
         title_col.setSpacing(2)
 
-        self._title_label = QLabel("No table selected", self._table_header)
+        self._title_label = CompactLabel("No table selected", self._table_header)
         self._title_label.setStyleSheet(
             f"color: {theme.TEXT_MAIN}; font-size: 17px; font-weight: 750; background: transparent;"
         )
         title_col.addWidget(self._title_label)
 
-        self._subtitle_label = QLabel("Select a table from the sidebar to start working.", self._table_header)
+        self._subtitle_label = CompactLabel("Select a table from the sidebar to start working.", self._table_header)
         self._subtitle_label.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
@@ -1887,6 +1889,13 @@ class XbrlTableView(QFrame):
 
         # Body QTableView
         self._body_view = QTableView(self)
+        # Keep the window independent of the total model size. The grid viewport
+        # and its headers move together when either native scrollbar is used.
+        self._body_view.setSizeAdjustPolicy(QAbstractScrollArea.SizeAdjustPolicy.AdjustIgnored)
+        self._body_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._body_view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self._body_view.setHorizontalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
+        self._body_view.setVerticalScrollMode(QTableView.ScrollMode.ScrollPerPixel)
         self._col_header = MultiLevelColumnHeader(parent=self._body_view)
         self._row_header = MultiLevelRowHeader(parent=self._body_view)
         self._body_view.setHorizontalHeader(self._col_header)
@@ -1899,7 +1908,7 @@ class XbrlTableView(QFrame):
         self._body_view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self._cell_info_tooltip = _CellInfoTooltipPopup(self._body_view)
         self._body_view.viewport().installEventFilter(self)
-        self._outer_layout.addWidget(self._body_view)
+        self._outer_layout.addWidget(self._body_view, stretch=1)
 
         self._table_request_timer = QTimer(self)
         self._table_request_timer.setSingleShot(True)
