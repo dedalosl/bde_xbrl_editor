@@ -7,8 +7,10 @@ startup.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -21,10 +23,14 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from bde_xbrl_editor.taxonomy import LoaderSettings
@@ -35,6 +41,12 @@ from bde_xbrl_editor.ui import theme
 
 _SETTINGS_FILE = Path.home() / ".bde_xbrl_editor" / "settings.json"
 _MAX_RECENT = 5
+_CACHE_DIR_VARS = {
+    "zip_cache_dir": "BDE_XBRL_ZIP_CACHE_DIR",
+    "parsed_cache_dir": "BDE_XBRL_PARSED_CACHE_DIR",
+}
+_cache_dirs_from_settings: set[str] = set()
+_cache_dirs_initialized = False
 
 
 def _read_raw() -> dict:
@@ -49,6 +61,42 @@ def _read_raw() -> dict:
 def _write_raw(data: dict) -> None:
     _SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
     _SETTINGS_FILE.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def load_cache_directories() -> dict[str, str]:
+    data = _read_raw()
+    return {
+        key: value.strip()
+        for key in _CACHE_DIR_VARS
+        if isinstance(value := data.get(key), str) and value.strip()
+    }
+
+
+def initialize_cache_directories() -> None:
+    """Apply saved overrides once at app start, before creating any workers.
+
+    Keep the environment interface used by archive/SQLite code and inherit
+    the same paths in spawned workers, even if Settings changes mid-session.
+    """
+    global _cache_dirs_initialized
+    if _cache_dirs_initialized:
+        return
+    _cache_dirs_initialized = True
+    for key, path in load_cache_directories().items():
+        variable = _CACHE_DIR_VARS[key]
+        if not os.environ.get(variable):
+            os.environ[variable] = path
+            _cache_dirs_from_settings.add(variable)
+
+
+def save_cache_directories(directories: dict[str, str]) -> None:
+    data = _read_raw()
+    for key in _CACHE_DIR_VARS:
+        if directories.get(key):
+            data[key] = directories[key]
+        else:
+            data.pop(key, None)
+    _write_raw(data)
 
 
 def load_saved_settings() -> LoaderSettings:
@@ -212,9 +260,44 @@ class LoaderSettingsDialog(QDialog):
     def __init__(self, current: LoaderSettings, parent=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Loader Settings")
-        self.setMinimumSize(760, 520)
         self._settings = current
         self._setup_ui(current)
+        screen = parent.screen() if parent is not None else self.screen()
+        available = screen.availableGeometry().size() if screen is not None else QSize(1032, 1004)
+        self._set_initial_size(available)
+
+    def _set_initial_size(self, available: QSize) -> None:
+        # Keep room for the native title bar and desktop edges, including on laptops.
+        width = min(1000, max(1, available.width() - 32))
+        height = min(940, max(1, available.height() - 64))
+        self.setMinimumSize(min(540, width), min(420, height))
+        self.resize(width, height)
+
+    @staticmethod
+    def _add_form_group(layout: QVBoxLayout, title: str) -> QFormLayout:
+        group = QGroupBox(title)
+        form = QFormLayout(group)
+        form.setContentsMargins(14, 16, 14, 14)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(8)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
+        layout.addWidget(group)
+        return form
+
+    @staticmethod
+    def _help_label(text: str, *, selectable: bool = False) -> QLabel:
+        label = QLabel(text)
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        policy = QSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Minimum)
+        policy.setHeightForWidth(True)
+        label.setSizePolicy(policy)
+        label.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        if selectable:
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        return label
 
     def _setup_ui(self, settings: LoaderSettings) -> None:
         self.setStyleSheet(
@@ -234,7 +317,7 @@ class LoaderSettingsDialog(QDialog):
                 border: 1px solid {theme.BORDER};
                 border-radius: 8px;
                 margin-top: 18px;
-                padding: 14px 12px 12px 12px;
+                padding: 3px;
                 font-weight: 700;
             }}
             QGroupBox::title {{
@@ -295,16 +378,28 @@ class LoaderSettingsDialog(QDialog):
         )
         layout.addWidget(title)
 
-        subtitle = QLabel("Control schema resolution and local URL mapping for taxonomy loads.")
+        subtitle = self._help_label("Configure how the editor opens taxonomies and finds their files.")
         subtitle.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
         layout.addWidget(subtitle)
 
-        form = QFormLayout()
-        form.setContentsMargins(0, 6, 0, 0)
-        form.setHorizontalSpacing(14)
-        form.setVerticalSpacing(9)
+        scroll = QScrollArea()
+        scroll.setObjectName("settingsScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        content = QWidget()
+        content.setObjectName("loaderSettingsContent")
+        scroll.setStyleSheet(
+            f"QScrollArea, QWidget#loaderSettingsContent {{ background: {theme.WINDOW_BG}; }}"
+        )
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(0, 0, 8, 0)
+        content_layout.setSpacing(12)
+        scroll.setWidget(content)
+        layout.addWidget(scroll, 1)
+
+        form = self._add_form_group(content_layout, "General")
 
         self._loader_page_mode = QComboBox()
         self._loader_page_mode.addItem("Classic — browse for entry-point files", "classic")
@@ -318,8 +413,13 @@ class LoaderSettingsDialog(QDialog):
         form.addRow("Welcome screen:", self._loader_page_mode)
 
         catalog_row = QHBoxLayout()
+        catalog_row.setSpacing(8)
         self._catalog_path_edit = QLineEdit()
-        self._catalog_path_edit.setPlaceholderText(f"Default: {default_generated_catalog_path()}")
+        self._catalog_path_edit.setPlaceholderText("Default catalog")
+        self._catalog_path_edit.setToolTip(str(default_generated_catalog_path()))
+        self._catalog_path_edit.textChanged.connect(
+            lambda path: self._catalog_path_edit.setToolTip(path or str(default_generated_catalog_path())),
+        )
         saved_catalog = load_taxonomy_catalog_path()
         if saved_catalog:
             self._catalog_path_edit.setText(saved_catalog)
@@ -329,25 +429,9 @@ class LoaderSettingsDialog(QDialog):
         catalog_row.addWidget(catalog_browse)
         form.addRow("Catalog JSON:", catalog_row)
 
-        self._cache_mode = QComboBox()
-        self._cache_mode.addItem("Local folders (standard)", "folders")
-        self._cache_mode.addItem("ZIP / 7z archives + local folders", "zip")
-        self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
-        self._cache_mode.setAccessibleName("Taxonomy cache mode")
-        form.addRow("Taxonomy cache:", self._cache_mode)
-        cache_help = QLabel(
-            f"Archive folder: {managed_zip_dir()}\n"
-            "Local folders remain a fallback. Switching modes does not move or delete files."
-        )
-        cache_help.setWordWrap(True)
-        form.addRow(cache_help)
-
-        self._allow_network = QCheckBox("Allow network resolution of remote schema references")
-        self._allow_network.setChecked(settings.allow_network)
-        form.addRow("Network:", self._allow_network)
-
         self._lang_edit = QLineEdit(", ".join(settings.language_preference))
-        form.addRow("Language preference (comma-separated):", self._lang_edit)
+        self._lang_edit.setPlaceholderText("Comma-separated, e.g. es, en")
+        form.addRow("Preferred languages:", self._lang_edit)
 
         self._decimal_separator = QComboBox()
         self._decimal_separator.addItem("Dot (1234.56)", ".")
@@ -356,14 +440,39 @@ class LoaderSettingsDialog(QDialog):
             self._decimal_separator.findData(load_decimal_separator())
         )
         self._decimal_separator.setAccessibleName("Decimal separator for display and input")
-        form.addRow("Decimal separator (display and input):", self._decimal_separator)
-        decimal_help = QLabel(
-            "Applies to decimal values in tables and editors. Do not enter thousands separators. "
-            "XBRL files always use a dot. An editor already open keeps its previous separator."
+        form.addRow("Decimal separator:", self._decimal_separator)
+        form.addRow(self._help_label(
+            "Applies to display and input. Do not enter thousands separators; XBRL files always use a dot. "
+            "Open editors keep their previous separator."
+        ))
+
+        form = self._add_form_group(content_layout, "Taxonomy cache")
+        self._cache_mode = QComboBox()
+        self._cache_mode.addItem("Local folders (standard)", "folders")
+        self._cache_mode.addItem("ZIP / 7z archives + local folders", "zip")
+        self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
+        self._cache_mode.setAccessibleName("Taxonomy cache mode")
+        form.addRow("Cache mode:", self._cache_mode)
+        self._cache_path_edits: dict[str, QLineEdit] = {}
+        saved_directories = load_cache_directories()
+        self._add_cache_directory_row(
+            form, "zip_cache_dir", "ZIP / 7z folder", saved_directories,
+            str(managed_zip_dir()), "Use default folder",
         )
-        decimal_help.setWordWrap(True)
-        form.addRow(decimal_help)
-        layout.addLayout(form)
+        parsed = os.environ.get(_CACHE_DIR_VARS["parsed_cache_dir"])
+        self._add_cache_directory_row(
+            form, "parsed_cache_dir", "Persistent cache folder", saved_directories,
+            str(Path(parsed).expanduser()) if parsed else "Disabled",
+            "Disabled when blank",
+        )
+        form.addRow(self._help_label(
+            "Folder changes take effect after restart. Files and mappings are not moved. "
+            "The archive folder is used in ZIP / 7z mode. The persistent cache is offline-only."
+        ))
+
+        self._allow_network = QCheckBox("Allow network resolution of remote schema references")
+        self._allow_network.setChecked(settings.allow_network)
+        form.addRow(self._allow_network)
 
         # --- Catalog group ---
         catalog_group = QGroupBox("URL-to-Path Catalog")
@@ -371,11 +480,10 @@ class LoaderSettingsDialog(QDialog):
         catalog_layout.setContentsMargins(12, 16, 12, 12)
         catalog_layout.setSpacing(10)
 
-        catalog_help = QLabel(
+        catalog_help = self._help_label(
             "Map remote URL prefixes to local directories or ZIP / 7z archives. "
             "The first source containing the file wins; use Move Up and Move Down to set priority."
         )
-        catalog_help.setWordWrap(True)
         catalog_help.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
@@ -384,13 +492,15 @@ class LoaderSettingsDialog(QDialog):
         # Table showing existing mappings
         self._catalog_table = QTableWidget(0, 2)
         self._catalog_table.setHorizontalHeaderLabels(["URL Prefix", "Local Path"])
-        self._catalog_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        self._catalog_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        self._catalog_table.setColumnWidth(0, 235)
         self._catalog_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._catalog_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._catalog_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._catalog_table.verticalHeader().setVisible(False)
         self._catalog_table.setAlternatingRowColors(True)
-        self._catalog_table.setMinimumHeight(210)
+        self._catalog_table.setMinimumHeight(136)
+        self._catalog_table.itemChanged.connect(self._update_mapping_tooltip)
         catalog_layout.addWidget(self._catalog_table)
 
         # Populate from existing settings
@@ -415,7 +525,8 @@ class LoaderSettingsDialog(QDialog):
         # Add-new-entry row
         add_group_layout = QHBoxLayout()
         self._new_url_edit = QLineEdit()
-        self._new_url_edit.setPlaceholderText("URL prefix  e.g. http://www.xbrl.org/2003/")
+        self._new_url_edit.setPlaceholderText("URL prefix")
+        self._new_url_edit.setToolTip("Example: https://www.xbrl.org/2003/")
         self._new_path_edit = QLineEdit()
         self._new_path_edit.setPlaceholderText("Local folder, ZIP or 7z")
         browse_btn = QPushButton("Folder…")
@@ -426,14 +537,17 @@ class LoaderSettingsDialog(QDialog):
         add_btn.clicked.connect(self._add_entry)
         add_group_layout.addWidget(self._new_url_edit, 3)
         add_group_layout.addWidget(self._new_path_edit, 3)
-        add_group_layout.addWidget(browse_btn)
-        add_group_layout.addWidget(zip_btn)
-        add_group_layout.addWidget(add_btn)
         catalog_layout.addLayout(add_group_layout)
+        add_buttons = QHBoxLayout()
+        add_buttons.addStretch()
+        add_buttons.addWidget(browse_btn)
+        add_buttons.addWidget(zip_btn)
+        add_buttons.addWidget(add_btn)
+        catalog_layout.addLayout(add_buttons)
 
-        layout.addWidget(catalog_group)
+        content_layout.addWidget(catalog_group)
 
-        saved_label = QLabel("Settings are saved to ~/.bde_xbrl_editor/settings.json")
+        saved_label = self._help_label("Settings are saved to ~/.bde_xbrl_editor/settings.json")
         saved_label.setStyleSheet(
             f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;"
         )
@@ -447,6 +561,51 @@ class LoaderSettingsDialog(QDialog):
     # ------------------------------------------------------------------
     # Catalog helpers
     # ------------------------------------------------------------------
+
+    def _add_cache_directory_row(
+        self, form: QFormLayout, key: str, title: str, saved: dict[str, str],
+        active: str, hint: str,
+    ) -> None:
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        field = QLineEdit(saved.get(key, ""))
+        field.setAccessibleName(title)
+        field.setPlaceholderText(hint)
+        field.setToolTip(field.text() or hint)
+        field.textChanged.connect(lambda value: field.setToolTip(value or hint))
+        self._cache_path_edits[key] = field
+        browse = QPushButton("Browse…")
+        browse.setAccessibleName(f"Browse for {title.lower()}")
+        browse.clicked.connect(lambda: self._browse_cache_directory(field, title, active))
+        controls.addWidget(field, 1)
+        controls.addWidget(browse)
+        caption = QLabel(f"{title}:")
+        caption.setBuddy(field)
+        form.addRow(caption, controls)
+
+        variable = _CACHE_DIR_VARS[key]
+        environment_override = bool(os.environ.get(variable)) and variable not in _cache_dirs_from_settings
+        suffix = f" ({variable} override)" if environment_override else ""
+        active_label = self._help_label(f"In use: {active}{suffix}", selectable=True)
+        active_label.setObjectName(f"{key}ActivePath")
+        active_label.setToolTip(f"{active}{suffix}")
+        form.addRow(active_label)
+
+    def _browse_cache_directory(self, field: QLineEdit, title: str, active: str) -> None:
+        try:
+            start = Path(field.text().strip() or active).expanduser()
+            if not start.is_dir():
+                start = Path.home()
+        except (OSError, ValueError, RuntimeError):
+            start = Path.home()
+        directory = QFileDialog.getExistingDirectory(self, title, str(start))
+        if directory:
+            field.setText(directory)
+
+    @staticmethod
+    def _update_mapping_tooltip(item: QTableWidgetItem) -> None:
+        if item.toolTip() != item.text():
+            item.setToolTip(item.text())
 
     def _append_catalog_row(self, url_prefix: str, local_path: str) -> None:
         row = self._catalog_table.rowCount()
@@ -519,8 +678,25 @@ class LoaderSettingsDialog(QDialog):
     # ------------------------------------------------------------------
 
     def _on_accept(self) -> None:
+        directories = {}
+        for key, field in self._cache_path_edits.items():
+            value = field.text().strip()
+            if not value:
+                continue
+            try:
+                path = Path(value).expanduser()
+                if not path.is_absolute():
+                    raise ValueError("Choose an absolute folder path.")
+                if path.exists() and not path.is_dir():
+                    raise ValueError("The path points to a file, not a folder.")
+                directories[key] = str(path)
+            except (OSError, ValueError, RuntimeError) as exc:
+                QMessageBox.warning(self, field.accessibleName(), str(exc))
+                field.setFocus()
+                return
         settings = self.get_settings()
         save_settings(settings)
+        save_cache_directories(directories)
         save_decimal_separator(self._decimal_separator.currentData())
         mode = self._loader_page_mode.currentData()
         if mode in ("classic", "catalog"):

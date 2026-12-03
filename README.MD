@@ -436,10 +436,9 @@ paquete anterior ni toca la caché descomprimida.
 - **Paquetes gestionados:** `es-bde.zip`, `es-bde-aux.zip` y `eu-eurofiling.zip`.
   Se guardan en `taxonomy-zips/`, al lado de la carpeta de caché activa. Si no
   se encuentra ninguna carpeta de caché, se usa `~/.bde_xbrl_editor/taxonomy-zips/`.
-  Si un paquete gestionado todavía se encuentra en esa ruta anterior, la aplicación
-  puede seguir leyéndolo hasta que haya una copia en la nueva. La variable
-  `BDE_XBRL_ZIP_CACHE_DIR` tiene prioridad. Los paquetes de EBA y SRB no se
-  descargan automáticamente.
+  Con la ubicación automática, el editor puede seguir leyendo un paquete en
+  la ruta anterior hasta que haya una copia en la nueva. Los paquetes de EBA
+  y SRB no se descargan automáticamente.
 - **Modo de caché:** en **Settings → Taxonomy cache**, conserva **Local folders
   (standard)** o elige **ZIP / 7z archives + local folders**. Solo este segundo
   modo usa los archivos comprimidos. Al guardar este modo (o iniciar el editor
@@ -462,3 +461,23 @@ paquete anterior ni toca la caché descomprimida.
 Referencia oficial del esquema de directorios: [Manual de carga del BdE](https://www.bde.es/f/webbde/INF/C3626/Taxonomias/Manual_carga_taxonomias_xbrl_v1.pdf).
 
 Las tablas se abren primero en el editor. Las reglas de validación se cargan en segundo plano, incluso cuando hay pocos archivos de fórmulas. Espera al aviso de que las reglas están listas antes de iniciar la validación.
+
+#### Variables de entorno de la caché
+
+No es obligatorio definirlas para usar el editor. Puedes elegir las carpetas
+**ZIP / 7z folder** y **Persistent cache folder** en **Settings → Taxonomy cache**.
+
+| Variable | Qué configura | Si no está definida |
+| --- | --- | --- |
+| `BDE_XBRL_ZIP_CACHE_DIR` | Carpeta donde se leen y descargan los ZIP/7z gestionados. | Se usa el ajuste **ZIP / 7z folder**. Si está vacío, el editor busca `taxonomy-zips/` junto a la caché activa. |
+| `BDE_XBRL_PARSED_CACHE_DIR` | Carpeta de la caché SQLite de taxonomías y reglas ya procesadas. Requiere el modo sin conexión. | Se usa el ajuste **Persistent cache folder**. Si está vacío, la caché persistente está desactivada. |
+| `BDE_XBRL_CACHE_DIR` | Carpeta de taxonomías descomprimidas que se consulta antes de las demás carpetas de caché. | El editor busca las carpetas `cache/` en sus ubicaciones habituales. |
+
+> **Prioridad:** si una variable de entorno está definida con un valor no
+> vacío al iniciar el editor, prevalece sobre la ruta correspondiente guardada
+> en Ajustes. Para volver a usar la ruta guardada, elimina esa variable del
+> entorno de lanzamiento y reinicia el editor. Cambiar una ruta no mueve los
+> archivos existentes ni cambia los mapeos manuales de URL.
+
+Para ejemplos de definición en macOS, Linux y Windows, consulta la
+[guía de la caché persistente](docs/persistent-taxonomy-cache.md).

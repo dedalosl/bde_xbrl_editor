@@ -12,6 +12,7 @@ import shutil
 import stat
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from fnmatch import fnmatchcase
 from functools import lru_cache
@@ -373,7 +374,36 @@ def _safe_folder_file(root: Path, rel: str) -> Path | None:
     return None
 
 
+_resolution_observer = ContextVar("archive_resolution_observer", default=None)
+
+
+@contextmanager
+def observe_catalog_resolution(observer):
+    """Record the exact local catalog decisions made by the current loader."""
+    token = _resolution_observer.set(observer)
+    try:
+        yield
+    finally:
+        _resolution_observer.reset(token)
+
+
+def current_stage_directory(*, create: bool = False) -> Path | None:
+    if create:
+        return _stage_root()
+    return Path(_stage.name).resolve() if _stage is not None else None
+
+
 def resolve_mapped_url(
+    url: str, local_catalog: dict[str, Path] | None = None, cache_roots: tuple[Path, ...] = (),
+    *, use_zip: bool = False,
+) -> Path | None:
+    result = _resolve_mapped_url(url, local_catalog, cache_roots, use_zip=use_zip)
+    if (observe := _resolution_observer.get()) is not None:
+        observe(url, local_catalog, cache_roots, use_zip, result)
+    return result
+
+
+def _resolve_mapped_url(
     url: str, local_catalog: dict[str, Path] | None = None, cache_roots: tuple[Path, ...] = (),
     *, use_zip: bool = False,
 ) -> Path | None:
