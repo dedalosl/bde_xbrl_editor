@@ -6,6 +6,7 @@ from datetime import date
 
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDateEdit,
     QFormLayout,
@@ -16,7 +17,9 @@ from PySide6.QtWidgets import (
 )
 
 from bde_xbrl_editor.instance.constants import BDE_DIM_NS
+from bde_xbrl_editor.instance.factory import supports_bde_preamble, validate_presenter_code
 from bde_xbrl_editor.instance.models import (
+    InstanceCreationError,
     InvalidEntityIdentifierError,
     InvalidReportingPeriodError,
     ReportingEntity,
@@ -33,22 +36,33 @@ class EntityPeriodPage(QWizardPage):
         self._taxonomy = taxonomy
         self.setTitle("Entity and Reporting Period")
         self.setSubTitle(
-            "Enter the entity identifier, reporting period, and Agrupacion value."
+            "Choose the reported entity, reporting period and optional test data."
         )
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        self._form = form
 
         self._identifier_edit = QLineEdit()
         self._identifier_edit.setPlaceholderText("e.g. ES0123456789")
         self._identifier_edit.textChanged.connect(self.completeChanged)
-        form.addRow("Entity Identifier *", self._identifier_edit)
+        form.addRow("Reported Entity *", self._identifier_edit)
 
         self._scheme_edit = QLineEdit()
         self._scheme_edit.setText("http://www.ecb.int/stats/money/mfi")
-        self._scheme_edit.setMinimumWidth(320)
         self._scheme_edit.textChanged.connect(self.completeChanged)
         form.addRow("Entity Scheme *", self._scheme_edit)
+
+        self._presenter_edit = QLineEdit()
+        self._presenter_edit.setObjectName("presenterEntity")
+        self._presenter_edit.setPlaceholderText("e.g. 0001")
+        self._presenter_edit.setToolTip("Four-digit BdE presenter code, without ES. Can differ from the reported entity.")
+        if supports_bde_preamble(taxonomy):
+            form.addRow("Presenter Entity", self._presenter_edit)
+        else:
+            self._presenter_edit.hide()
 
         self._agrupacion_dim_qname = QName(BDE_DIM_NS, "Agrupacion", prefix="es-be-cm-dim")
         self._agrupacion_combo = QComboBox()
@@ -79,6 +93,14 @@ class EntityPeriodPage(QWizardPage):
         self._end_date_edit.hide()
         form.addRow("End Date *", self._end_date_edit)
 
+        self._on_period_type_changed(self._period_type_combo.currentText())
+        self._silver_check = QCheckBox("Fill with silver test values")
+        self._silver_check.setObjectName("silverTestValues")
+        form.addRow(self._silver_check)
+        silver_help = QLabel("Uses cell IDs where possible and saves a review CSV alongside the XBRL.")
+        silver_help.setWordWrap(True)
+        form.addRow(silver_help)
+
         self._error_label = QLabel()
         self._error_label.setStyleSheet("color: red;")
         self._error_label.setWordWrap(True)
@@ -92,9 +114,9 @@ class EntityPeriodPage(QWizardPage):
 
     def _on_period_type_changed(self, period_type: str) -> None:
         is_instant = period_type == "instant"
-        self._instant_date_edit.setVisible(is_instant)
-        self._start_date_edit.setVisible(not is_instant)
-        self._end_date_edit.setVisible(not is_instant)
+        self._form.setRowVisible(self._instant_date_edit, is_instant)
+        self._form.setRowVisible(self._start_date_edit, not is_instant)
+        self._form.setRowVisible(self._end_date_edit, not is_instant)
 
     def validatePage(self) -> bool:
         self._error_label.setText("")
@@ -104,10 +126,11 @@ class EntityPeriodPage(QWizardPage):
                 scheme=self._scheme_edit.text().strip(),
             )
             self._build_period()
+            self.get_presenter_code()
             if self._agrupacion_combo.count() and self._agrupacion_combo.currentData() is None:
                 self._error_label.setText("Please select an Agrupacion value.")
                 return False
-        except (InvalidEntityIdentifierError, InvalidReportingPeriodError) as exc:
+        except (InstanceCreationError, InvalidEntityIdentifierError, InvalidReportingPeriodError) as exc:
             self._error_label.setText(str(exc))
             return False
         return True
@@ -142,7 +165,7 @@ class EntityPeriodPage(QWizardPage):
         if period_type == "instant":
             qd = self._instant_date_edit.date()
             instant_date = date(qd.year(), qd.month(), qd.day())
-            return ReportingPeriod(period_type="instant", instant_date=instant_date)
+            return ReportingPeriod(period_type="instant", instant_date=instant_date, instant_date_only=True)
         else:
             qs = self._start_date_edit.date()
             qe = self._end_date_edit.date()
@@ -163,3 +186,9 @@ class EntityPeriodPage(QWizardPage):
 
     def get_agrupacion_member(self) -> QName | None:
         return self._agrupacion_combo.currentData()
+
+    def get_presenter_code(self) -> str:
+        return validate_presenter_code(self._presenter_edit.text())
+
+    def wants_silver(self) -> bool:
+        return self._silver_check.isChecked()

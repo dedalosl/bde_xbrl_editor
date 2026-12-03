@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Literal
 
 from bde_xbrl_editor.instance.constants import (
     BDE_DIM_NS,
+    BDE_PBLO_NS,
     ISO4217_NS,
     XBRLDI_CONTEXT_ELEMENT,
     XBRLI_NS,
+    is_bde_schema_ref,
 )
 from bde_xbrl_editor.instance.context_builder import (
     build_dimensional_context,
@@ -39,8 +42,22 @@ _SHARES_MEASURE = f"{XBRLI_NS}:shares"
 _AGRUPACION_DIM_QNAME = QName(BDE_DIM_NS, "Agrupacion", prefix="es-be-cm-dim")
 
 
-def _is_bde_taxonomy(taxonomy: TaxonomyStructure) -> bool:
-    return any(getattr(table, "table_code", None) for table in taxonomy.tables)
+def supports_bde_preamble(taxonomy: TaxonomyStructure) -> bool:
+    entry_path = Path(taxonomy.metadata.entry_point_path)
+    return (
+        is_bde_schema_ref(staged_entry_url(entry_path) or "")
+        or QName(BDE_PBLO_NS, "EntidadPresentadora") in taxonomy.concepts
+        or "www.bde.es" in entry_path.parts
+        or any(table.table_code for table in taxonomy.tables)
+    )
+
+
+def validate_presenter_code(value: str) -> str:
+    """An explicit presenter is independent of the reported entity identifier."""
+    code = value.strip()
+    if code and re.fullmatch(r"[0-9]{4}", code) is None:
+        raise InstanceCreationError("Presenter entity must be exactly four digits, e.g. 0001.")
+    return code
 
 
 def unit_prepopulation(
@@ -108,6 +125,7 @@ class InstanceFactory:
         included_table_ids: list[str],
         dimensional_configs: dict[str, DimensionalConfiguration],
         agrupacion_member: QName | None = None,
+        presenter_code: str = "",
     ) -> XbrlInstance:
         """Create a new empty XbrlInstance.
 
@@ -127,6 +145,10 @@ class InstanceFactory:
           InvalidDimensionMemberError — assigned member not in allowed list
         """
         taxonomy = self._taxonomy
+        is_bde_taxonomy = supports_bde_preamble(taxonomy)
+        presenter_code = validate_presenter_code(presenter_code)
+        if presenter_code and not is_bde_taxonomy:
+            raise InstanceCreationError("This taxonomy does not support a BdE submission preamble.")
 
         # Guard: at least one table
         if not included_table_ids:
@@ -161,9 +183,17 @@ class InstanceFactory:
         all_contexts: list[XbrlContext] = []
 
         # 1. Filing-indicator context (always present, no dimensions)
+        preamble_period = period
+        if presenter_code:
+            reporting_date = period.instant_date if period.period_type == "instant" else period.end_date
+            if reporting_date is None:
+                raise InstanceCreationError("The BdE submission preamble requires a reporting end date.")
+            preamble_period = ReportingPeriod(
+                period_type="instant", instant_date=reporting_date, instant_date_only=True,
+            )
         fi_ctx = build_filing_indicator_context(
             entity,
-            period,
+            preamble_period,
             context_element,
             dimensions=report_level_dims,
             dim_containers=report_level_dim_containers,
@@ -197,7 +227,6 @@ class InstanceFactory:
 
         contexts = deduplicate_contexts(all_contexts)
 
-        is_bde_taxonomy = _is_bde_taxonomy(taxonomy)
         if is_bde_taxonomy:
             filing_indicators = [
                 FilingIndicator(
@@ -208,6 +237,7 @@ class InstanceFactory:
                 for table in taxonomy.tables
             ]
             bde_preambulo = BdePreambulo(
+                entidad_presentadora=presenter_code,
                 context_ref=fi_ctx.context_id,
                 estados_reportados=[
                     BdeEstadoReportado(

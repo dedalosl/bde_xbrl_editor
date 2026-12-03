@@ -19,20 +19,15 @@ from PySide6.QtWidgets import (
 )
 
 from bde_xbrl_editor.instance.constants import BDE_DIM_NS
-from bde_xbrl_editor.instance.models import DuplicateFactError, XbrlUnit
+from bde_xbrl_editor.instance.fact_defaults import NEW_FACT_DECIMALS, ensure_numeric_unit
+from bde_xbrl_editor.instance.models import DuplicateFactError
 from bde_xbrl_editor.instance.validator import XbrlTypeValidator, display_decimal_value
 from bde_xbrl_editor.taxonomy.models import QName, TaxonomyStructure
-from bde_xbrl_editor.taxonomy.type_traits import concept_is_pure, concept_is_shares
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.widgets.table_body_model import (
     CELL_CODE_ROLE,
     FACT_OPTIONS_ROLE,
     OPEN_KEY_ROLE,
-)
-from bde_xbrl_editor.validation.structural import (
-    _effective_simple_measure_count,
-    _is_iso4217_currency_code,
-    _resolved_unit_measure_qname,
 )
 
 if TYPE_CHECKING:
@@ -42,67 +37,6 @@ if TYPE_CHECKING:
 
 _FACT_ENUM_LANG_PREF = ["es", "en"]
 _AGRUPACION_DIM = QName(namespace=BDE_DIM_NS, local_name="Agrupacion")
-_NEW_FACT_DECIMALS = {
-    "monetary": "-3",
-    "decimal": "4",
-    "integer": "0",
-    "float": "4",
-    "double": "4",
-}
-
-
-def _ensure_numeric_unit(
-    instance: XbrlInstance, taxonomy: TaxonomyStructure, concept: QName, category: str
-) -> str:
-    """Reuse a family-compatible unit; create only the established standard fallback."""
-    declaration = taxonomy.concepts.get(concept)
-    xbrli = "http://www.xbrl.org/2003/instance"
-    iso4217 = "http://www.xbrl.org/2003/iso4217"
-    family = (
-        "EUR"
-        if category == "monetary"
-        else "shares"
-        if concept_is_shares(declaration)
-        else "pure"
-        if concept_is_pure(declaration)
-        else None
-    )
-    if family is None and instance.units:
-        # Generic numeric concepts retain the existing unit-selection policy.
-        return next(iter(instance.units))
-    measure = QName(iso4217, "EUR") if family == "EUR" else QName(xbrli, family or "pure")
-    for unit_id, unit in instance.units.items():
-        if unit.unit_form != "simple" or _effective_simple_measure_count(unit) != 1:
-            continue
-        actual = (
-            unit.simple_measure_qnames[0]
-            if len(unit.simple_measure_qnames) == 1
-            else _resolved_unit_measure_qname(unit)
-        )
-        compatible = (
-            actual is not None
-            and actual.namespace == iso4217
-            and _is_iso4217_currency_code(actual.local_name)
-            if family == "EUR"
-            else actual == measure
-        )
-        if compatible:
-            return unit_id
-    unit_id = family or "pure"
-    suffix = 1
-    while unit_id in instance.units:
-        unit_id = f"{family or 'pure'}_{suffix}"
-        suffix += 1
-    instance.units[unit_id] = XbrlUnit(
-        unit_id,
-        str(measure),
-        measure_qname=measure,
-        simple_measure_count=1,
-        simple_measure_qnames=(measure,),
-    )
-    return unit_id
-
-
 def _build_namespace_prefix_map(taxonomy: TaxonomyStructure) -> dict[str, str]:
     """Pick the most common XML prefix for each target namespace from declared concepts."""
     votes: dict[str, Counter[str]] = {}
@@ -652,10 +586,10 @@ class CellEditDelegate(QStyledItemDelegate):
                     instance, coordinate, on_changed=self._editor.changes_made.emit
                 )
                 category = _get_type_category(self._taxonomy, coordinate.concept)
-                decimals = _NEW_FACT_DECIMALS.get(category)
+                decimals = NEW_FACT_DECIMALS.get(category)
                 unit_ref = None
                 if decimals is not None:
-                    unit_ref = _ensure_numeric_unit(
+                    unit_ref = ensure_numeric_unit(
                         instance, self._taxonomy, coordinate.concept, category
                     )
                     declaration = self._taxonomy.concepts[coordinate.concept]
