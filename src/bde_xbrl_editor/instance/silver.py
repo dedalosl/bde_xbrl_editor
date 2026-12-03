@@ -153,7 +153,7 @@ def populate_silver(
     """Fill the newly created instance; the caller discards it if cancelled."""
     if instance.facts or instance.source_path is not None:
         raise InstanceCreationError("Silver values are only available for a new empty instance.")
-    engine = TableLayoutEngine(taxonomy)
+    engine = TableLayoutEngine(taxonomy, instance_for_dimensions=instance)
     validator = XbrlTypeValidator(taxonomy)
     rows: list[SilverRow] = []
     seen: dict[tuple[QName, str, str | None], tuple[str, str]] = {}
@@ -185,10 +185,8 @@ def populate_silver(
         cfg = instance.dimensional_configs.get(table_id)
         selected = dict(cfg.dimension_assignments) if cfg else {}
         table_context: Literal["segment", "scenario"] = "scenario"
-        for cube in taxonomy.hypercubes:
-            if cube.extended_link_role == table.extended_link_role and cube.context_element in {"segment", "scenario"}:
-                table_context = cube.context_element
-                break
+        if engine.dimension_checker.table_container(table.extended_link_role) == "segment":
+            table_context = "segment"
         try:
             first = engine.compute(table)
         except TableLayoutError as exc:
@@ -220,7 +218,9 @@ def populate_silver(
                                   table_id=table_id, slice_label=slice_label, concept=str(qname) if qname else "")
                     definition = taxonomy.concepts.get(qname) if qname else None
                     if not cell.is_applicable or cell.is_excluded or cell.cell_kind != "fact":
-                        rows.append(SilverRow(**detail, reason="Casilla no aplicable o excluida"))
+                        rows.append(SilverRow(**detail, reason=(
+                            cell.dimensional_issue or "Casilla no aplicable o excluida"
+                        )))
                         continue
                     if definition is None or definition.abstract or qname is None:
                         rows.append(SilverRow(**detail, reason="Sin concepto informable"))

@@ -457,6 +457,8 @@ class TableBodyModel(QAbstractTableModel):
                 allowed_rows.append(_html_row("Values", "".join(option_items)))
 
             context_rows = []
+            if cell.dimensional_issue:
+                context_rows.append(_html_row("Not reportable", escape(cell.dimensional_issue)))
             if coord.period_override is not None:
                 context_rows.append(_html_row("Period", escape(str(coord.period_override))))
 

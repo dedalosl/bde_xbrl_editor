@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from PySide6.QtCore import QEvent, QModelIndex, QPoint, QRect, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPolygon
@@ -29,6 +29,7 @@ from bde_xbrl_editor.ui.widgets.table_body_model import (
     FACT_OPTIONS_ROLE,
     OPEN_KEY_ROLE,
 )
+from bde_xbrl_editor.validation.cell_dimensions import CellDimensionChecker, report_dimensions
 
 if TYPE_CHECKING:
     from bde_xbrl_editor.instance.models import XbrlInstance
@@ -204,7 +205,9 @@ def _report_level_bde_dimensions(
 
 def _ensure_context_ref(
     instance: XbrlInstance, coordinate: CellCoordinate,
-    *, on_changed: Callable[[], None] | None = None,
+    *,
+    on_changed: Callable[[], None] | None = None,
+    context_element: Literal["segment", "scenario"] = "scenario",
 ) -> str:
     """Return the deterministic context_ref for this coordinate, creating the context if needed."""
     from bde_xbrl_editor.instance.context_builder import (  # noqa: PLC0415
@@ -218,11 +221,10 @@ def _ensure_context_ref(
     typed_dims = coordinate.typed_dimensions or {}
     typed_dimension_elements = coordinate.typed_dimension_elements or {}
     dim_containers = dict(report_level_dim_containers)
-    context_element = "scenario"
     for dim_qname in coordinate.explicit_dimensions or {}:
-        dim_containers[dim_qname] = "scenario"
+        dim_containers[dim_qname] = "segment" if dim_qname == _AGRUPACION_DIM else context_element
     for dim_qname in typed_dims:
-        dim_containers[dim_qname] = "scenario"
+        dim_containers[dim_qname] = context_element
     ctx_id = generate_context_id(
         instance.entity,
         instance.period,
@@ -260,6 +262,7 @@ class CellEditDelegate(QStyledItemDelegate):
     ) -> None:
         super().__init__(table_view_widget)
         self._taxonomy = taxonomy
+        self._dimension_checker: CellDimensionChecker | None = None
         self._editor = editor
         self._table_layout = table_layout
         self._table_view_widget = table_view_widget
@@ -566,6 +569,18 @@ class CellEditDelegate(QStyledItemDelegate):
                 self._editor.remove_fact(fact_index)
             return
 
+        # Guard commits too: editor state can outlive a table/axis refresh.
+        if self._dimension_checker is None:
+            self._dimension_checker = CellDimensionChecker(self._taxonomy)
+        checker = self._dimension_checker
+        issue = checker.check_cell(
+            coordinate.concept, coordinate.explicit_dimensions, coordinate.typed_dimensions,
+            table_elr, report_dimensions(instance),
+        )
+        if issue:
+            self._mark_invalid(editor_widget, issue)
+            return
+
         # Validate
         separator = editor_widget.property("decimal_separator") or self._decimal_separator
         validator = XbrlTypeValidator(self._taxonomy, separator)
@@ -583,7 +598,10 @@ class CellEditDelegate(QStyledItemDelegate):
                 self._editor.update_fact(fact_index, normalised)
             else:
                 context_ref = _ensure_context_ref(
-                    instance, coordinate, on_changed=self._editor.changes_made.emit
+                    instance, coordinate, on_changed=self._editor.changes_made.emit,
+                    context_element=(
+                        "segment" if checker.table_container(table_elr) == "segment" else "scenario"
+                    ),
                 )
                 category = _get_type_category(self._taxonomy, coordinate.concept)
                 decimals = NEW_FACT_DECIMALS.get(category)

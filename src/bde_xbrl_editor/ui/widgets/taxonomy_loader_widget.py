@@ -657,6 +657,10 @@ class TaxonomyLoaderWidget(QWidget):
         self._inst_worker.orphaned.connect(
             self._on_inst_orphaned, Qt.ConnectionType.QueuedConnection
         )
+        if hasattr(self._inst_worker, "dimensional_issues"):
+            self._inst_worker.dimensional_issues.connect(
+                self._on_open_dimensional_issues, Qt.ConnectionType.QueuedConnection,
+            )
         self._inst_thread.start()
 
     def _on_inst_load_finished(self, instance: object, taxonomy: object) -> None:
@@ -684,6 +688,14 @@ class TaxonomyLoaderWidget(QWidget):
         self._close_progress_dialog()
         self.instance_loaded.emit(instance, taxonomy)
 
+    def _on_open_dimensional_issues(self, count: int) -> None:
+        QMessageBox.warning(
+            self,
+            "Dimensional errors",
+            f"{count} fact(s) have a dimensional context that cannot be reported. "
+            "The original data has been preserved.",
+        )
+
     def _on_inst_orphaned(self, count: int) -> None:
         QMessageBox.information(
             self,
@@ -708,6 +720,7 @@ class TaxonomyLoaderWidget(QWidget):
                 ("finished", self._on_inst_load_finished),
                 ("error", self._on_inst_load_error),
                 ("orphaned", self._on_inst_orphaned),
+                ("dimensional_issues", self._on_open_dimensional_issues),
             ):
                 signal = getattr(worker, signal_name, None)
                 if signal is not None:

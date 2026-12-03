@@ -362,6 +362,11 @@ indicar también **Presenter Entity**, un código separado de cuatro dígitos
 como `0001`. Se guarda como `EntidadPresentadora` en el preámbulo, con un
 contexto de tipo instante a la fecha de cierre de la declaración.
 
+Al crear o editar una instancia, las casillas con un contexto dimensional no
+admitido se muestran no editables. Si abres una instancia antigua con hechos
+dimensionalmente inválidos, el editor avisa y conserva los datos originales:
+no los corrige ni los elimina automáticamente.
+
 Para una instancia de prueba, marca **Fill with silver test values**.
 El editor recorre los estados seleccionados y sus cortes dimensionales
 compatibles, sin inventar claves de ejes abiertos. Usa el ID de casilla
