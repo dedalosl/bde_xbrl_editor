@@ -157,3 +157,24 @@ def test_operands_fill_remaining_height_and_grow_with_window(qtbot):
     qtbot.waitUntil(lambda: view._operands.height() < expanded_height)
     assert view._operands.height() > initial_height
     assert view._precondition.toPlainText() == "$a != 0"
+
+
+
+def test_only_the_visible_workspace_sets_the_stack_minimum(qtbot):
+    from PySide6.QtCore import QSize
+    from PySide6.QtWidgets import QWidget
+
+    from bde_xbrl_editor.ui.main_window import _TaxonomyPages
+
+    pages = _TaxonomyPages()
+    qtbot.addWidget(pages)
+    tables, rules = QWidget(), QWidget()
+    tables.setMinimumSize(120, 100)
+    rules.setMinimumSize(600, 400)
+    pages.addWidget(tables)
+    pages.addWidget(rules)
+    assert pages.minimumSizeHint() == QSize(120, 100)
+    pages.setCurrentWidget(rules)
+    assert pages.minimumSizeHint() == QSize(600, 400)
+    pages.setCurrentWidget(tables)
+    assert pages.minimumSizeHint() == QSize(120, 100)
