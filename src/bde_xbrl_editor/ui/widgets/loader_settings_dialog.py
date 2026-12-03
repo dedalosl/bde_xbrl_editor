@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from bde_xbrl_editor.taxonomy import LoaderSettings
+from bde_xbrl_editor.taxonomy.zip_cache import managed_zip_dir
 from bde_xbrl_editor.taxonomy_catalog.models import LoaderPageMode
 from bde_xbrl_editor.taxonomy_catalog.scraper import default_generated_catalog_path
 from bde_xbrl_editor.ui import theme
@@ -334,7 +335,10 @@ class LoaderSettingsDialog(QDialog):
         self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
         self._cache_mode.setAccessibleName("Taxonomy cache mode")
         form.addRow("Taxonomy cache:", self._cache_mode)
-        cache_help = QLabel("Archive mode uses updated BdE packages and keeps local folders as a fallback. Switching modes does not move or delete files.")
+        cache_help = QLabel(
+            f"Archive folder: {managed_zip_dir()}\n"
+            "Local folders remain a fallback. Switching modes does not move or delete files."
+        )
         cache_help.setWordWrap(True)
         form.addRow(cache_help)
 
@@ -456,7 +460,12 @@ class LoaderSettingsDialog(QDialog):
             self._new_path_edit.setText(directory)
 
     def _browse_zip(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Select a taxonomy archive", str(Path.home()), "Taxonomy archives (*.zip *.7z)")
+        archive_dir = managed_zip_dir()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Select a taxonomy archive",
+            str(archive_dir if archive_dir.is_dir() else Path.home()),
+            "Taxonomy archives (*.zip *.7z)",
+        )
         if path:
             self._new_path_edit.setText(path)
 

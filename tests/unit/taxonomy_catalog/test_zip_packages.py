@@ -10,7 +10,7 @@ from py7zr import SevenZipFile
 
 from bde_xbrl_editor.taxonomy.discovery import discover_dts
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
-from bde_xbrl_editor.taxonomy.zip_cache import is_staged, resolve_mapped_url
+from bde_xbrl_editor.taxonomy.zip_cache import is_staged, managed_zip_dir, resolve_mapped_url
 from bde_xbrl_editor.taxonomy_catalog.models import CatalogMetadata, ModuleFile, TaxonomyCatalogData
 from bde_xbrl_editor.taxonomy_catalog.package_sync import package_name, sync_changed_packages
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
@@ -197,3 +197,37 @@ def test_managed_7z_keeps_original_despite_zip_filename(tmp_path: Path, monkeypa
         updated = resolve_entry_point_path(ENTRY, use_zip=True)
         assert updated is not None and updated.read_text() == "<replacement/>"
         assert entry.read_text() == "<original/>"
+
+def test_archive_directory_follows_folder_cache_and_reads_legacy_package(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    cache = tmp_path / "project" / "cache"
+    cache.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("BDE_XBRL_CACHE_DIR", str(cache))
+    monkeypatch.delenv("BDE_XBRL_ZIP_CACHE_DIR", raising=False)
+    legacy = home / ".bde_xbrl_editor" / "taxonomy-zips"
+    legacy.mkdir(parents=True)
+    (legacy / "es-bde.zip").write_bytes(_archive({"www.bde.es/es/fr/xbrl/main/tax.xsd": "<legacy/>"}))
+    sibling = cache.with_name("taxonomy-zips")
+    assert managed_zip_dir() == sibling
+    legacy_hit = resolve_mapped_url(ENTRY, use_zip=True)
+    assert legacy_hit is not None and legacy_hit.read_text() == "<legacy/>"
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        new = _archive({"www.bde.es/es/fr/xbrl/main/tax.xsd": "<new/>"})
+        opener.return_value.open.side_effect = lambda *a, **k: _Response(new)
+        assert sync_changed_packages(_data("a"), _data("b")).installed == ("es-bde.zip",)
+    assert (legacy / "es-bde.zip").exists()
+    assert (sibling / "es-bde.zip").read_bytes() == new
+    sibling_hit = resolve_mapped_url(ENTRY, use_zip=True)
+    assert sibling_hit is not None and sibling_hit.read_text() == "<new/>"
+    override = tmp_path / "custom"
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(override))
+    assert managed_zip_dir() == override
+    assert resolve_mapped_url(ENTRY, use_zip=True) is None
+
+
+def test_archive_directory_without_existing_folder_cache(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDE_XBRL_ZIP_CACHE_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.setattr("bde_xbrl_editor.taxonomy.zip_cache.first_existing_cache_root", lambda: None)
+    assert managed_zip_dir() == tmp_path / ".bde_xbrl_editor" / "taxonomy-zips"

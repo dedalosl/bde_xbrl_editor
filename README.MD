@@ -434,8 +434,12 @@ distingue los paquetes actualizados de los pendientes. Un fallo no borra el
 paquete anterior ni toca la caché descomprimida.
 
 - **Paquetes gestionados:** `es-bde.zip`, `es-bde-aux.zip` y `eu-eurofiling.zip`.
-  Se guardan en `~/.bde_xbrl_editor/taxonomy-zips/`; `BDE_XBRL_ZIP_CACHE_DIR`
-  cambia esa ubicación. Los paquetes de EBA y SRB no se descargan automáticamente.
+  Se guardan en `taxonomy-zips/`, al lado de la carpeta de caché activa. Si no
+  se encuentra ninguna carpeta de caché, se usa `~/.bde_xbrl_editor/taxonomy-zips/`.
+  Si un paquete gestionado todavía se encuentra en esa ruta anterior, la aplicación
+  puede seguir leyéndolo hasta que haya una copia en la nueva. La variable
+  `BDE_XBRL_ZIP_CACHE_DIR` tiene prioridad. Los paquetes de EBA y SRB no se
+  descargan automáticamente.
 - **Modo de caché:** en **Settings → Taxonomy cache**, conserva **Local folders
   (standard)** o elige **ZIP / 7z archives + local folders**. Solo este segundo
   modo usa los archivos comprimidos.

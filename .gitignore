@@ -44,6 +44,7 @@ Thumbs.db
 .claude/
 conformance/
 cache/
+taxonomy-zips/
 
 #Excluding files:
 !src/bde_xbrl_editor/conformance/*.py

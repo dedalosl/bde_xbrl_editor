@@ -19,6 +19,7 @@ from threading import RLock
 from urllib.parse import quote, unquote, urlsplit
 from zipfile import BadZipFile, ZipFile, ZipInfo
 
+from bde_xbrl_editor.paths import first_existing_cache_root
 from bde_xbrl_editor.taxonomy.seven_zip import is_seven_zip, prepare_seven_zip
 
 ARCHIVE_SUFFIXES = {".zip", ".7z"}
@@ -106,9 +107,28 @@ def install_managed_archive(temporary: Path, destination: Path, derived: Path | 
                 _publish_derived(derived, index)
 
 
+def _legacy_archive_dir() -> Path:
+    return Path.home() / ".bde_xbrl_editor" / "taxonomy-zips"
+
 
 def managed_zip_dir() -> Path:
-    return Path(os.environ.get("BDE_XBRL_ZIP_CACHE_DIR") or Path.home() / ".bde_xbrl_editor" / "taxonomy-zips").expanduser()
+    """Place archives beside the active directory cache, not inside it."""
+    override = os.environ.get("BDE_XBRL_ZIP_CACHE_DIR")
+    if override:
+        return Path(override).expanduser()
+    cache_root = first_existing_cache_root()
+    if cache_root is not None:
+        return cache_root.with_name("taxonomy-zips")
+    return _legacy_archive_dir()
+
+
+def _managed_archive_path(name: str) -> Path:
+    path = managed_zip_dir() / name
+    if not os.environ.get("BDE_XBRL_ZIP_CACHE_DIR") and not path.is_file():
+        legacy = _legacy_archive_dir() / name
+        if legacy.is_file():
+            return legacy
+    return path
 
 
 def url_suffixes(relative: str) -> tuple[str, ...]:
@@ -184,7 +204,7 @@ def staged_entry_url(path: Path) -> str | None:
 
 def zip_cache_revision(local_catalog: dict[str, Path] | None) -> str:
     paths = [root.expanduser() for root in (local_catalog or {}).values() if root.suffix.lower() in ARCHIVE_SUFFIXES]
-    paths.extend(managed_zip_dir() / name for name in PACKAGE_HOSTS)
+    paths.extend(_managed_archive_path(name) for name in PACKAGE_HOSTS)
     stamps = []
     for path in paths:
         try:
@@ -319,7 +339,7 @@ def resolve_mapped_url(
         for package, hosts in (PACKAGE_HOSTS.items() if use_zip else ()):
             if host in hosts:
                 for rel in url_suffixes(parsed.path):
-                    hit = _zip_path(managed_zip_dir() / package, host, rel, rel, official=True)
+                    hit = _zip_path(_managed_archive_path(package), host, rel, rel, official=True)
                     if hit is not None:
                         _original_urls.setdefault(hit, url)
                         return hit
@@ -364,7 +384,7 @@ def archive_glob(
             rel = _mapping_relative(directory, prefix)
             if rel is not None:
                 sources.append((root.expanduser(), rel, False))
-    sources.extend((managed_zip_dir() / n, parsed.path, True) for n, hosts in PACKAGE_HOSTS.items() if host in hosts)
+    sources.extend((_managed_archive_path(n), parsed.path, True) for n, hosts in PACKAGE_HOSTS.items() if host in hosts)
     names: set[str] = set()
     for archive, relative, official in sources:
         rels = url_suffixes(relative.rstrip("/")) if relative.strip("/") else ("",)
