@@ -132,3 +132,28 @@ def test_rule_workspace_navigation_keeps_the_current_grid_and_scroll(qtbot, monk
     window._rules_workspace._go.click()
     qtbot.waitUntil(lambda: table_view._layout is not None and table_view._layout.table_id == "T_B", timeout=7000)
     assert window._taxonomy_pages.currentIndex() == 0
+
+
+def test_operands_fill_remaining_height_and_grow_with_window(qtbot):
+    table = _table("T_A", "Primera")
+    with_condition = replace(_rule("R-02", "Condicional", "T_A"), precondition_xpath="$a != 0")
+    taxonomy = replace(
+        _taxonomy_with_tables(table),
+        formula_assertion_set=FormulaAssertionSet(assertions=(
+            _rule("R-01", "Límite", "T_A"), with_condition,
+        )),
+    )
+    view = ValidationRulesWorkspace(taxonomy)
+    qtbot.addWidget(view)
+    view.resize(950, 620)
+    view.show()
+    qtbot.waitUntil(lambda: view._operands.height() > 200)
+    initial_height = view._operands.height()
+    view.resize(950, 820)
+    qtbot.waitUntil(lambda: view._operands.height() >= initial_height + 190)
+    expanded_height = view._operands.height()
+    view._query.setText("R-02")
+    qtbot.waitUntil(lambda: view._precondition.isVisible())
+    qtbot.waitUntil(lambda: view._operands.height() < expanded_height)
+    assert view._operands.height() > initial_height
+    assert view._precondition.toPlainText() == "$a != 0"

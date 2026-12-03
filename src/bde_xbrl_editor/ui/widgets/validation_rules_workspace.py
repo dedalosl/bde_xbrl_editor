@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QTableView,
     QVBoxLayout,
@@ -250,16 +251,17 @@ class ValidationRulesWorkspace(QWidget):
         self._copy.clicked.connect(lambda: QApplication.clipboard().setText(self._expression.toPlainText()))
         formula_bar.addWidget(self._copy)
         body.addLayout(formula_bar)
-        self._expression = self._code_box(105)
+        self._expression = self._code_box(68)
         body.addWidget(self._expression)
         body.addWidget(QLabel("Operandos"))
-        self._operands = self._code_box(130)
-        body.addWidget(self._operands)
+        self._operands = self._code_box()
+        self._operands.setMinimumHeight(100)
+        self._operands.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        body.addWidget(self._operands, stretch=1)
         self._precondition_title = QLabel("Precondición")
         body.addWidget(self._precondition_title)
         self._precondition = self._code_box(75)
         body.addWidget(self._precondition)
-        body.addStretch(1)
         scroll.setWidget(detail)
         right_layout.addWidget(scroll, stretch=1)
 
@@ -278,11 +280,12 @@ class ValidationRulesWorkspace(QWidget):
         self.set_taxonomy(taxonomy)
 
     @staticmethod
-    def _code_box(height: int) -> QPlainTextEdit:
+    def _code_box(height: int | None = None) -> QPlainTextEdit:
         box = QPlainTextEdit()
         box.setReadOnly(True)
         box.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
-        box.setFixedHeight(height)
+        if height is not None:
+            box.setFixedHeight(height)
         return box
 
     def set_taxonomy(self, taxonomy: TaxonomyStructure) -> None:
@@ -368,7 +371,6 @@ class ValidationRulesWorkspace(QWidget):
         has_precondition = details.precondition not in ("", "—")
         self._precondition_title.setVisible(has_precondition)
         self._precondition.setVisible(has_precondition)
-        self._operands.setFixedHeight(130 if has_precondition else 174)
         self._copy.setEnabled(details.expression != "—")
 
     def _go_to_table(self) -> None:
