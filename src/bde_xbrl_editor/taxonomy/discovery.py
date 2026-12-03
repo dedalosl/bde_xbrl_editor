@@ -16,6 +16,7 @@ from urllib.request import url2pathname
 
 from lxml import etree
 
+from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.constants import NS_LINK, NS_XLINK, NS_XSD
 from bde_xbrl_editor.taxonomy.models import (
     TaxonomyDiscoveryError,
@@ -24,6 +25,7 @@ from bde_xbrl_editor.taxonomy.models import (
 )
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import is_staged, relative_archive_url, resolve_mapped_url
 
 # Linkbase reference element QName
 _LINKBASE_REF = f"{{{NS_LINK}}}linkbaseRef"
@@ -162,26 +164,19 @@ def _resolve_href(
         return None
 
     if _is_remote(href):
-        # Try local_catalog override first
-        if settings.local_catalog:
-            for prefix, local_root in settings.local_catalog.items():
-                if href.startswith(prefix):
-                    rel = href[len(prefix):].lstrip("/")
-                    for candidate in _catalog_path_candidates(local_root, rel):
-                        if candidate.exists():
-                            return candidate
-                    return _catalog_path_candidates(local_root, rel)[0]
-        if cache_root is not None:
-            mirrored = _resolve_href_from_cache_mirror(href, cache_root)
-            if mirrored is not None:
-                return mirrored
-        if not settings.allow_network:
-            return None  # caller will record as failing URI
-        # network allowed — cannot resolve without HTTP client; skip gracefully
-        return None
+        roots = (cache_root,) if cache_root is not None else ()
+        if cache_root is not None and is_staged(cache_root):
+            roots += tuple(iter_existing_cache_roots())
+        return resolve_mapped_url(href, settings.local_catalog, roots, use_zip=settings.cache_mode == "zip")
 
-    # Relative path — resolve against base_dir
-    resolved = (base_dir / href).resolve()
+    resolved = (base_dir / unquote(href)).resolve()
+    if settings.cache_mode == "zip" and not resolved.is_file():
+        url = relative_archive_url(resolved, cache_root, settings.local_catalog)
+        if url is not None:
+            roots = (cache_root,) if cache_root is not None else ()
+            if is_staged(resolved):
+                roots += tuple(iter_existing_cache_roots())
+            return resolve_mapped_url(url, settings.local_catalog, roots, use_zip=True) or resolved
     return resolved
 
 

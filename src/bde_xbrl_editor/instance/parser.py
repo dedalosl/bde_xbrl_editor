@@ -41,6 +41,7 @@ from bde_xbrl_editor.instance.temporal import normalize_lexical, parse_boundary
 from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.models import QName
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_bytes
+from bde_xbrl_editor.taxonomy.zip_cache import resolve_mapped_url
 
 if TYPE_CHECKING:
     from bde_xbrl_editor.taxonomy.loader import TaxonomyLoader
@@ -1305,17 +1306,18 @@ class InstanceParser:
                 return abs_candidate
 
         if is_remote:
-            catalog = self._loader.settings.local_catalog
-            if catalog:
-                for prefix, local_root in catalog.items():
-                    if schema_href.startswith(prefix):
-                        rel = schema_href[len(prefix) :].lstrip("/")
-                        for candidate in _catalog_path_candidates(local_root, rel):
-                            if candidate.exists():
-                                return candidate
+            settings = self._loader.settings
+            use_zip = getattr(settings, "cache_mode", "folders") == "zip"
+            candidate = resolve_mapped_url(schema_href, settings.local_catalog, use_zip=use_zip)
+            if candidate is not None:
+                return candidate
             default_cache_path = _resolve_default_xbrl_org_cache_path(schema_href)
             if default_cache_path is not None:
                 return default_cache_path
+            if not schema_href.startswith(_XBRL_ORG_REMOTE_PREFIXES):
+                candidate = resolve_mapped_url(schema_href, cache_roots=tuple(iter_existing_cache_roots()), use_zip=use_zip)
+                if candidate is not None:
+                    return candidate
 
         if self._resolver is not None:
             resolved = self._resolver(schema_href)

@@ -32,6 +32,7 @@ from bde_xbrl_editor.instance.models import (
     XbrlUnit,
 )
 from bde_xbrl_editor.taxonomy.models import QName, TaxonomyStructure
+from bde_xbrl_editor.taxonomy.zip_cache import staged_entry_url
 
 _PURE_MEASURE = f"{XBRLI_NS}:pure"
 _SHARES_MEASURE = f"{XBRLI_NS}:shares"
@@ -153,7 +154,8 @@ class InstanceFactory:
             context_element = taxonomy.hypercubes[0].context_element or XBRLDI_CONTEXT_ELEMENT  # type: ignore[assignment]
 
         # Build schema_ref_href
-        schema_ref_href = str(taxonomy.metadata.entry_point_path)
+        entry_path = Path(taxonomy.metadata.entry_point_path)
+        schema_ref_href = staged_entry_url(entry_path) or str(entry_path)
 
         # Generate contexts
         all_contexts: list[XbrlContext] = []

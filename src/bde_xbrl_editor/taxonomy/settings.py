@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
+
+CacheMode = Literal["folders", "zip"]
 
 
 @dataclass(frozen=True)
@@ -16,10 +19,11 @@ class LoaderSettings:
         language_preference: Ordered list of BCP-47 language codes tried when
             resolving labels.  Defaults to Spanish first, English fallback.
         local_catalog: Optional mapping of remote URI prefixes to local Path
-            roots.  Use to redirect XBRL.org or EBA schema references to a
+            roots or ZIP archives. Use to redirect XBRL.org or EBA schema references to a
             local mirror without enabling full network access.
     """
 
     allow_network: bool = False
     language_preference: list[str] = field(default_factory=lambda: ["es", "en"])
     local_catalog: dict[str, Path] | None = None
+    cache_mode: CacheMode = "folders"

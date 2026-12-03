@@ -60,6 +60,7 @@ def load_saved_settings() -> LoaderSettings:
             allow_network=bool(data.get("allow_network", False)),
             language_preference=list(data.get("language_preference", ["es", "en"])),
             local_catalog=catalog,
+            cache_mode="zip" if data.get("cache_mode") == "zip" else "folders",
         )
     except Exception:  # noqa: BLE001
         return LoaderSettings()
@@ -122,6 +123,7 @@ def save_settings(settings: LoaderSettings) -> None:
         "allow_network": settings.allow_network,
         "language_preference": list(settings.language_preference),
         "local_catalog": catalog,
+        "cache_mode": settings.cache_mode,
     })
     _write_raw(data)
 
@@ -326,6 +328,16 @@ class LoaderSettingsDialog(QDialog):
         catalog_row.addWidget(catalog_browse)
         form.addRow("Catalog JSON:", catalog_row)
 
+        self._cache_mode = QComboBox()
+        self._cache_mode.addItem("Local folders (standard)", "folders")
+        self._cache_mode.addItem("ZIP archives + local folders", "zip")
+        self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
+        self._cache_mode.setAccessibleName("Taxonomy cache mode")
+        form.addRow("Taxonomy cache:", self._cache_mode)
+        cache_help = QLabel("ZIP mode uses updated BdE packages and keeps local folders as a fallback. Switching modes does not move or delete files.")
+        cache_help.setWordWrap(True)
+        form.addRow(cache_help)
+
         self._allow_network = QCheckBox("Allow network resolution of remote schema references")
         self._allow_network.setChecked(settings.allow_network)
         form.addRow("Network:", self._allow_network)
@@ -356,8 +368,8 @@ class LoaderSettingsDialog(QDialog):
         catalog_layout.setSpacing(10)
 
         catalog_help = QLabel(
-            "Map remote URL prefixes to local directories. "
-            "The first matching prefix wins; use Move Up and Move Down to set priority."
+            "Map remote URL prefixes to local directories or ZIP archives. "
+            "The first source containing the file wins; use Move Up and Move Down to set priority."
         )
         catalog_help.setWordWrap(True)
         catalog_help.setStyleSheet(
@@ -401,14 +413,17 @@ class LoaderSettingsDialog(QDialog):
         self._new_url_edit = QLineEdit()
         self._new_url_edit.setPlaceholderText("URL prefix  e.g. http://www.xbrl.org/2003/")
         self._new_path_edit = QLineEdit()
-        self._new_path_edit.setPlaceholderText("Local directory path")
-        browse_btn = QPushButton("Browse…")
+        self._new_path_edit.setPlaceholderText("Local folder or ZIP")
+        browse_btn = QPushButton("Folder…")
         browse_btn.clicked.connect(self._browse_path)
+        zip_btn = QPushButton("ZIP…")
+        zip_btn.clicked.connect(self._browse_zip)
         add_btn = QPushButton("Add")
         add_btn.clicked.connect(self._add_entry)
         add_group_layout.addWidget(self._new_url_edit, 3)
         add_group_layout.addWidget(self._new_path_edit, 3)
         add_group_layout.addWidget(browse_btn)
+        add_group_layout.addWidget(zip_btn)
         add_group_layout.addWidget(add_btn)
         catalog_layout.addLayout(add_group_layout)
 
@@ -439,6 +454,11 @@ class LoaderSettingsDialog(QDialog):
         directory = QFileDialog.getExistingDirectory(self, "Select Local Directory")
         if directory:
             self._new_path_edit.setText(directory)
+
+    def _browse_zip(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Select a taxonomy ZIP", str(Path.home()), "ZIP (*.zip)")
+        if path:
+            self._new_path_edit.setText(path)
 
     def _browse_catalog_json(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -523,4 +543,5 @@ class LoaderSettingsDialog(QDialog):
             allow_network=self._allow_network.isChecked(),
             language_preference=lang_pref,
             local_catalog=catalog or None,
+            cache_mode="zip" if self._cache_mode.currentData() == "zip" else "folders",
         )

@@ -29,10 +29,10 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
 
 from lxml import etree
 
+from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.constants import (
     NS_FORMULA,
     NS_LINK,
@@ -47,7 +47,9 @@ from bde_xbrl_editor.taxonomy.models import (
     TableDefinitionPWD,
     TaxonomyParseError,
 )
+from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import relative_archive_url, resolve_mapped_url
 
 _TABLE_LOCALS = frozenset({"table"})
 _BREAKDOWN_LOCALS = frozenset({"breakdown"})
@@ -270,26 +272,30 @@ def _cache_root_for(path: Path) -> Path | None:
     return None
 
 
-def _resolve_href_to_local_path(href: str, *, base_path: Path) -> Path | None:
+def _resolve_href_to_local_path(href: str, *, base_path: Path, settings: LoaderSettings | None = None) -> Path | None:
     href = (href or "").strip()
     if not href:
         return None
     href_no_fragment = href.split("#", 1)[0]
     if not href_no_fragment:
         return None
+    use_zip = settings is not None and settings.cache_mode == "zip"
+    catalog = settings.local_catalog if settings else None
     if href_no_fragment.startswith(("http://", "https://")):
-        parsed = urlparse(href_no_fragment)
         cache_root = _cache_root_for(base_path)
-        if cache_root is None:
-            return None
-        return cache_root / parsed.netloc / parsed.path.lstrip("/")
-    return (base_path.parent / href_no_fragment).resolve()
+        roots = ((cache_root,) if cache_root is not None else ()) + tuple(iter_existing_cache_roots())
+        return resolve_mapped_url(href_no_fragment, catalog, roots, use_zip=use_zip)
+    target = (base_path.parent / href_no_fragment).resolve()
+    remote = relative_archive_url(target, _cache_root_for(base_path), catalog) if use_zip else None
+    return (resolve_mapped_url(remote, catalog, tuple(iter_existing_cache_roots()), use_zip=True) or target
+            if remote and not target.is_file() else target)
 
 
 def _candidate_label_files_for_rend_path(
     linkbase_path: Path,
     *,
     language_preference: tuple[str, ...] = ("es", "en"),
+    settings: LoaderSettings | None = None,
 ) -> list[Path]:
     """Return label linkbase candidates for one render linkbase, ordered by preference.
 
@@ -305,6 +311,10 @@ def _candidate_label_files_for_rend_path(
 
     def _add(path: Path) -> None:
         resolved = path.resolve()
+        if not resolved.is_file() and settings is not None and settings.cache_mode == "zip":
+            remote = relative_archive_url(resolved, _cache_root_for(linkbase_path), settings.local_catalog)
+            if remote:
+                resolved = resolve_mapped_url(remote, settings.local_catalog, tuple(iter_existing_cache_roots()), use_zip=True) or resolved
         if resolved.is_file() and resolved not in seen:
             seen.add(resolved)
             candidates.append(resolved)
@@ -368,6 +378,7 @@ def _descendant_members_from_role(
     seed_member_clark: str,
     role_href_map: dict[str, str],
     base_path: Path,
+    settings: LoaderSettings | None = None,
 ) -> list[str]:
     if not role_uri:
         return []
@@ -376,7 +387,7 @@ def _descendant_members_from_role(
     if not role_href:
         return []
 
-    schema_path = _resolve_href_to_local_path(role_href, base_path=base_path)
+    schema_path = _resolve_href_to_local_path(role_href, base_path=base_path, settings=settings)
     if schema_path is None or not schema_path.is_file():
         return []
 
@@ -391,7 +402,7 @@ def _descendant_members_from_role(
         if lb_ref.get(_XLINK_ROLE) != ROLE_DEFINITION_LINKBASE_REF:
             continue
         lb_href = lb_ref.get(_XLINK_HREF_ATTR, "")
-        lb_path = _resolve_href_to_local_path(lb_href, base_path=schema_path)
+        lb_path = _resolve_href_to_local_path(lb_href, base_path=schema_path, settings=settings)
         if lb_path is not None and lb_path.is_file():
             def_linkbases.append(lb_path)
 
@@ -420,7 +431,7 @@ def _descendant_members_from_role(
             for loc in def_link.iter(f"{{{NS_LINK}}}loc"):
                 loc_label = loc.get(_XLINK_LABEL_ATTR, "")
                 loc_href = loc.get(_XLINK_HREF_ATTR, "")
-                target_path = _resolve_href_to_local_path(loc_href, base_path=def_linkbase)
+                target_path = _resolve_href_to_local_path(loc_href, base_path=def_linkbase, settings=settings)
                 if target_path is None:
                     continue
                 fragment = loc_href.split("#", 1)[1] if "#" in loc_href else ""
@@ -464,6 +475,7 @@ def _parse_explicit_dimension_filter_resource(
     complement: bool,
     role_href_map: dict[str, str],
     base_path: Path,
+    settings: LoaderSettings | None = None,
 ) -> dict[str, Any] | None:
     """Parse a df:explicitDimension resource attached through aspectNodeFilterArc."""
     if filter_el.tag != _DF_EXPLICIT_DIM:
@@ -500,6 +512,7 @@ def _parse_explicit_dimension_filter_resource(
                 seed_member_clark=member_clark,
                 role_href_map=role_href_map,
                 base_path=base_path,
+                settings=settings,
             ) if axis == "descendant" and arcrole == "http://xbrl.org/int/dim/arcrole/domain-member" else [],
         })
 
@@ -583,6 +596,7 @@ def parse_table_linkbase(
     linkbase_path: Path,
     label_lookup: dict[QName, list] | None = None,  # QName → list[Label]
     language_preference: tuple[str, ...] = ("es", "en"),
+    *, settings: LoaderSettings | None = None,
 ) -> list[TableDefinitionPWD]:
     """Parse a PWD Table Linkbase file and return all table definitions.
 
@@ -620,6 +634,7 @@ def parse_table_linkbase(
     for candidate in _candidate_label_files_for_rend_path(
         linkbase_path,
         language_preference=language_preference,
+        settings=settings,
     ):
         _parse_node_label_file(
             candidate,
@@ -646,6 +661,7 @@ def parse_table_linkbase(
             id_fin_map,
             role_href_map,
             linkbase_path,
+            settings,
         )
 
     # If the root is itself a linkbase or directly contains tables
@@ -659,6 +675,7 @@ def parse_table_linkbase(
             id_fin_map,
             role_href_map,
             linkbase_path,
+            settings,
         )
 
     return tables
@@ -673,6 +690,7 @@ def _parse_linkbase_element(
     id_fin_map: dict[str, str] | None = None,
     role_href_map: dict[str, str] | None = None,
     linkbase_path: Path | None = None,
+    settings: LoaderSettings | None = None,
 ) -> None:
     """Parse table elements from within a linkbase or linkbase container."""
     for table_el in _iter_supported_table_elements(container, _TABLE_LOCALS):
@@ -733,6 +751,7 @@ def _parse_linkbase_element(
                     complement=el.get("complement", "false").lower() == "true",
                     role_href_map=role_href_map or {},
                     base_path=linkbase_path or Path("."),
+                    settings=settings,
                 )
                 if parsed_filter is not None:
                     aspect_node_filters.setdefault(frm, []).append(parsed_filter)

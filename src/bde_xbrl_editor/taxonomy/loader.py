@@ -38,7 +38,7 @@ from bde_xbrl_editor.taxonomy.constants import (
     NS_XSD,
 )
 from bde_xbrl_editor.taxonomy.discovery import (
-    _resolve_href_from_cache_mirror,
+    _resolve_href,
     _should_skip_linkbase,
     discover_dts,
     find_taxonomy_cache_root,
@@ -94,8 +94,15 @@ from bde_xbrl_editor.taxonomy.schema import (
     extract_monetary_value_type_qnames,
     parse_schema_raw,
 )
-from bde_xbrl_editor.taxonomy.settings import LoaderSettings
+from bde_xbrl_editor.taxonomy.settings import CacheMode, LoaderSettings
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import (
+    archive_glob,
+    relative_archive_url,
+    staged_entry_url,
+    staged_url,
+    zip_cache_revision,
+)
 
 ProgressCallback = Callable[[str, int, int], None]
 FormulaChunkCallback = Callable[[Any], None]
@@ -262,6 +269,7 @@ def _classify_linkbases(linkbase_paths: list[Path]) -> dict[str, list[Path]]:
 def _find_companion_tab_presentation_linkbases(
     entry_point: Path,
     known_linkbases: list[Path],
+    settings: LoaderSettings | None = None,
 ) -> list[Path]:
     """Find sibling ``tab/*pre*.xml`` files that DTS discovery may miss."""
     known = set(known_linkbases)
@@ -274,9 +282,14 @@ def _find_companion_tab_presentation_linkbases(
     seen: set[Path] = set()
     for root in search_roots:
         tab_dir = root / "tab"
-        if not tab_dir.is_dir():
-            continue
-        for path in sorted(tab_dir.glob("*pre*.xml")):
+        paths = set(tab_dir.glob("*pre*.xml"))
+        if settings is not None and settings.cache_mode == "zip":
+            cache_root = find_taxonomy_cache_root(entry_point)
+            remote = relative_archive_url(tab_dir.resolve(), cache_root, settings.local_catalog)
+            if remote is not None:
+                roots = (cache_root,) if cache_root is not None else ()
+                paths.update(archive_glob(remote, "*pre*.xml", settings.local_catalog, roots))
+        for path in sorted(paths):
             if path in known or path in seen:
                 continue
             if _sniff_linkbase_type(path) != "pres":
@@ -572,23 +585,19 @@ def _resolve_typed_domain_ref_path(
     local_catalog: dict[str, Path] | None = None,
     *,
     cache_root: Path | None = None,
+    cache_mode: CacheMode = "folders",
 ) -> Path | None:
     if not source_schema_path or "#" not in typed_domain_ref:
         return None
     ref_path, _fragment = typed_domain_ref.rsplit("#", 1)
     if not ref_path:
         return Path(source_schema_path).resolve()
-    if ref_path.startswith(("http://", "https://")):
-        for prefix, local_root in (local_catalog or {}).items():
-            if ref_path.startswith(prefix):
-                rel = ref_path[len(prefix) :].lstrip("/")
-                return (local_root / rel).resolve()
-        if cache_root is not None:
-            mirrored = _resolve_href_from_cache_mirror(ref_path, cache_root)
-            if mirrored is not None:
-                return mirrored
-        return None
-    return (Path(source_schema_path).parent / ref_path).resolve()
+    return _resolve_href(
+        ref_path,
+        Path(source_schema_path).parent,
+        LoaderSettings(local_catalog=local_catalog, cache_mode=cache_mode),
+        cache_root=cache_root,
+    )
 
 
 def _apply_and_check_typed_domain_refs(
@@ -598,6 +607,7 @@ def _apply_and_check_typed_domain_refs(
     local_catalog: dict[str, Path] | None = None,
     *,
     cache_root: Path | None = None,
+    cache_mode: CacheMode = "folders",
 ) -> dict[QName, Concept]:
     """Validate typedDomainRef syntax rules and attach resolved domain elements."""
     global_elements, fragment_kinds = _collect_schema_fragment_index(schema_paths)
@@ -624,6 +634,7 @@ def _apply_and_check_typed_domain_refs(
             typed_domain_ref,
             local_catalog,
             cache_root=cache_root,
+            cache_mode=cache_mode,
         )
         if target_path is None or "#" not in typed_domain_ref:
             raise TaxonomyParseError(
@@ -1635,6 +1646,8 @@ class TaxonomyLoader:
         entry_point = Path(entry_point).resolve()
         seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
         cache_key = _loader_cache_key(entry_point, seed_paths)
+        if self._settings.cache_mode == "zip":
+            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
 
         cached = self._cache.get(cache_key)
         if cached is not None:
@@ -1672,6 +1685,8 @@ class TaxonomyLoader:
         entry_point = Path(entry_point).resolve()
         seed_paths = _normalize_seed_paths(instance_linkbase_seeds)
         cache_key = _loader_cache_key(entry_point, seed_paths)
+        if self._settings.cache_mode == "zip":
+            cache_key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
         self._cache.invalidate(cache_key)
         structure = self._do_load(entry_point, progress_callback, seed_linkbases=seed_paths)
         if seed_paths:
@@ -1820,7 +1835,7 @@ class TaxonomyLoader:
             if cb:
                 cb(msg, step, _TOTAL_STEPS)
 
-        inferred_catalog = _infer_local_catalog_from_cache(entry_point)
+        inferred_catalog = _infer_local_catalog_from_cache(entry_point) if self._settings.cache_mode == "folders" else {}
         if self._settings.local_catalog:
             local_catalog = dict(self._settings.local_catalog)
             for prefix, local_root in inferred_catalog.items():
@@ -1844,6 +1859,7 @@ class TaxonomyLoader:
         companion_tab_linkbases = _find_companion_tab_presentation_linkbases(
             entry_point,
             linkbase_paths,
+            effective_settings,
         )
         all_linkbase_paths = list(linkbase_paths)
         all_linkbase_paths.extend(companion_tab_linkbases)
@@ -2022,6 +2038,13 @@ class TaxonomyLoader:
         # Keys are both the absolute local path string and, when the local_catalog
         # is configured, the corresponding HTTP URL string.
         schema_ns_map: dict[str, str] = dict(schema_path_to_ns)
+        if effective_settings.cache_mode == "zip":
+            for path_str, ns in schema_path_to_ns.items():
+                path = Path(path_str)
+                for remote in (staged_url(path), staged_entry_url(path)):
+                    if remote is not None and ":" in remote:
+                        for scheme in ("http", "https"):
+                            schema_ns_map[scheme + ":" + remote.split(":", 1)[1]] = ns
         if effective_settings.local_catalog:
             for url_prefix, local_root in effective_settings.local_catalog.items():
                 url_prefix_stripped = url_prefix.rstrip("/")
@@ -2140,6 +2163,7 @@ class TaxonomyLoader:
             schema_paths,
             effective_settings.local_catalog,
             cache_root=find_taxonomy_cache_root(entry_point),
+            cache_mode=effective_settings.cache_mode,
         )
         concepts = _apply_extensible_enumeration_values(concepts, definition_arcs)
         hypercubes = _rebuild_hypercubes(definition_arcs)
@@ -2171,6 +2195,7 @@ class TaxonomyLoader:
             lambda lb_path: parse_table_linkbase(
                 lb_path,
                 language_preference=tuple(effective_settings.language_preference),
+                settings=effective_settings,
             ),
             workers=linkbase_workers,
             error_message_factory=lambda exc: f"Unexpected error parsing table linkbase: {exc}",

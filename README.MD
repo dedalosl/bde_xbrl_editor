@@ -423,3 +423,28 @@ URL de slides: PENDIENTE_DE_COMPLETAR
 ## Licencia
 
 Pendiente de definir.
+
+### Caché de taxonomías en ZIP (experimental)
+
+La comprobación del catálogo conserva su funcionamiento. Además, si detecta una
+revisión de uno de los paquetes oficiales de distribución publicados por el BdE,
+descarga ese ZIP en segundo plano. Verifica tamaño, estructura y CRC antes de
+sustituir el ZIP gestionado. El panel del catálogo distingue los ZIP actualizados
+de los que siguen pendientes, y permite volver a comprobar. Un fallo no borra
+el ZIP anterior ni toca la caché descomprimida.
+
+- **Paquetes gestionados:** `es-bde.zip`, `es-bde-aux.zip` y `eu-eurofiling.zip`. Se
+  guardan en `~/.bde_xbrl_editor/taxonomy-zips/`; `BDE_XBRL_ZIP_CACHE_DIR` permite
+  cambiar esa ubicación. Los paquetes de EBA y SRB no se descargan automáticamente.
+- **Modo de caché:** en **Settings → Taxonomy cache**, conserva **Local folders (standard)**
+  o elige **ZIP archives + local folders**. Solo este segundo modo usa los ZIP.
+- **Mapeo manual:** en **Settings → URL-to-Path Catalog**, añade la URL base
+  y elige una carpeta con **Folder…** o un ZIP con **ZIP…**. La raíz del ZIP
+  equivale a la raíz del mapeo. Se consultan primero los mapeos configurados,
+  luego los ZIP gestionados y por último las carpetas de caché. Los paquetes
+  que solo contienen un archivo 7z interno se deben preparar por separado.
+- Las importaciones pueden atravesar carpetas y varios ZIP sin acceso a la red.
+  Solo se materializan los miembros usados en una ubicación temporal. Mantén
+  la caché de carpetas durante la prueba: no se retira ni se migra automáticamente.
+
+Referencia oficial del esquema de directorios: [Manual de carga del BdE](https://www.bde.es/f/webbde/INF/C3626/Taxonomias/Manual_carga_taxonomias_xbrl_v1.pdf).

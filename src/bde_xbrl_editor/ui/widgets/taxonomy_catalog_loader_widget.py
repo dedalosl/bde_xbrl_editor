@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from bde_xbrl_editor.performance import LoadTiming, StageTiming, format_duration
 from bde_xbrl_editor.taxonomy import LoaderSettings, TaxonomyCache, TaxonomyLoader
+from bde_xbrl_editor.taxonomy.zip_cache import is_staged
 from bde_xbrl_editor.taxonomy_catalog.changes import (
     build_file_snapshot,
     collect_flagged_updates,
@@ -50,6 +51,7 @@ from bde_xbrl_editor.taxonomy_catalog.models import (
     Taxonomy,
     TaxonomyCatalogData,
 )
+from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_changed_packages
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
 from bde_xbrl_editor.taxonomy_catalog.scraper import (
     bundled_catalog_path,
@@ -390,7 +392,7 @@ class _TaxonomyCard(QFrame):
 class _CatalogCheckWorker(QObject):
     """Run the catalog scraper off the UI thread."""
 
-    finished = Signal(object, object, str, str)  # data, report, path, checked_at
+    finished = Signal(object, object, str, str, object)  # data, report, path, checked_at, ZIP result
     error = Signal(str, str)  # message, checked_at
 
     def __init__(self, previous_data: TaxonomyCatalogData | None) -> None:
@@ -407,12 +409,14 @@ class _CatalogCheckWorker(QObject):
             catalog_path = run_catalog_scrape(should_cancel=lambda: self._cancelled)
             data = load_catalog(catalog_path)
             report = detect_catalog_delta(self._previous_data, data)
+            package_result = sync_changed_packages(self._previous_data, data, should_cancel=lambda: self._cancelled)
         except Exception as exc:  # noqa: BLE001
             if self._cancelled:
                 return
             self.error.emit(str(exc), checked_at)
             return
-        self.finished.emit(data, report, str(catalog_path), checked_at)
+        if not self._cancelled:
+            self.finished.emit(data, report, str(catalog_path), checked_at, package_result)
 
 
 class TaxonomyCatalogLoaderWidget(QWidget):
@@ -461,6 +465,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._taxonomy_card_states: dict[str, str] = {}
         self._catalog_check_running = False
         self._catalog_check_error: str | None = None
+        self._package_result = PackageSyncResult()
         self._last_catalog_check_at, _ = load_catalog_web_check()
         self._instance_open_dialog: QDialog | None = None
         self._inst_path_edit: QLineEdit | None = None
@@ -1046,7 +1051,12 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         report: object,
         catalog_path: str,
         checked_at: str,
+        package_result: object = None,
     ) -> None:
+        if isinstance(package_result, PackageSyncResult):
+            self._package_result = package_result
+            if package_result.installed:
+                self._cache.clear()
         self._cleanup_catalog_check_thread()
         self._catalog_check_running = False
         self._last_catalog_check_at = checked_at
@@ -1209,12 +1219,21 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             label = f"Comprobado: {self._format_check_timestamp(self._last_catalog_check_at)}"
             panel_style = self._catalog_check_panel_style("idle")
 
+        package_notes = []
+        if not self._catalog_check_running:
+            if self._package_result.installed:
+                label += f" · {len(self._package_result.installed)} ZIP actualizado(s)"
+                package_notes.append("ZIP actualizados: " + ", ".join(self._package_result.installed))
+                if self._settings.cache_mode == "folders":
+                    package_notes.append("Activa el modo ZIP en Ajustes para usar estas descargas.")
+            if self._package_result.failed:
+                label += f" · {len(self._package_result.failed)} ZIP pendiente(s)"
+                package_notes.extend(self._package_result.failed)
         self._catalog_check_panel.setStyleSheet(panel_style)
         self._catalog_check_label.setText(label)
-        self._catalog_check_label.setToolTip(
-            self._catalog_check_error or self._catalog_header_update_tooltip()
-        )
-        self._catalog_check_now_btn.setVisible(not pending_count)
+        tooltip = self._catalog_check_error or self._catalog_header_update_tooltip()
+        self._catalog_check_label.setToolTip("\n".join(filter(None, [tooltip, *package_notes])))
+        self._catalog_check_now_btn.setVisible(not pending_count or bool(self._package_result.failed))
         self._catalog_check_now_btn.setEnabled(not self._catalog_check_running)
         self._catalog_view_updates_btn.setVisible(bool(pending_count))
         self._catalog_apply_updates_btn.setVisible(bool(pending_count))
@@ -1233,6 +1252,10 @@ class TaxonomyCatalogLoaderWidget(QWidget):
                 message += f" · {count} cambio(s) disponibles"
             elif self._catalog_check_error:
                 message += " · error al comprobar cambios"
+            if self._package_result.installed:
+                message += " · ZIP actualizados: " + ", ".join(self._package_result.installed)
+            if self._package_result.failed:
+                message += " · Hay descargas de ZIP pendientes"
         self.status_message_changed.emit(message)
 
     @staticmethod
@@ -1323,6 +1346,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             url,
             local_catalog=self._settings.local_catalog,
             alternate_urls=alternates,
+            use_zip=self._settings.cache_mode == "zip",
         )
         if local is None:
             cache_hint = Path.cwd() / "cache" / "www.bde.es"
@@ -1375,7 +1399,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         )
         local_path = self._pending_local_path or ""
         with contextlib.suppress(OSError):
-            if local_path:
+            if local_path and not is_staged(Path(local_path)):
                 add_recent_file(local_path)
         self._pending_entry_url = None
         self._pending_local_path = None

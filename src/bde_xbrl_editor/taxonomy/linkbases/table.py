@@ -13,6 +13,7 @@ from bde_xbrl_editor.taxonomy.linkbases.table_pwd import (
     parse_table_linkbase as parse_table_linkbase_pwd,
 )
 from bde_xbrl_editor.taxonomy.models import TableDefinitionPWD, TaxonomyParseError
+from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
 
 
@@ -50,6 +51,7 @@ def parse_table_linkbase(
     linkbase_path: Path,
     label_lookup: dict | None = None,
     language_preference: tuple[str, ...] = ("es", "en"),
+    *, settings: LoaderSettings | None = None,
 ) -> list[TableDefinitionPWD]:
     """Parse a table linkbase using the processor for its namespace version."""
     version = detect_table_linkbase_version(linkbase_path)
@@ -61,6 +63,7 @@ def parse_table_linkbase(
         )
     return parse_table_linkbase_pwd(
         linkbase_path,
+        settings=settings,
         label_lookup=label_lookup,
         language_preference=language_preference,
     )

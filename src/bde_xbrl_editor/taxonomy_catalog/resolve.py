@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 
 from bde_xbrl_editor.paths import iter_existing_cache_roots
 from bde_xbrl_editor.taxonomy.discovery import _catalog_path_candidates
+from bde_xbrl_editor.taxonomy.zip_cache import resolve_mapped_url
 
 
 def catalog_path_candidates(local_root: Path, rel: str) -> list[Path]:
@@ -69,10 +70,10 @@ def resolve_entry_point_path(
     *,
     local_catalog: dict[str, Path] | None = None,
     alternate_urls: tuple[str, ...] = (),
+    use_zip: bool = False,
 ) -> Path | None:
     """Map an entry-point URL to a local .xsd path when possible."""
-    # User-configured mappings override auto-discovered cache mirrors.
-    effective_catalog = merge_local_catalogs(discover_mirror_catalog(), local_catalog)
+    cache_roots = tuple(iter_existing_cache_roots())
 
     for candidate_url in (*_url_variants(url), *alternate_urls):
         trimmed = candidate_url.strip()
@@ -92,17 +93,9 @@ def resolve_entry_point_path(
             return path_candidate.resolve()
 
         if trimmed.startswith(("http://", "https://", "ftp://")):
-            for prefix, local_root in sorted(
-                effective_catalog.items(),
-                key=lambda item: len(item[0]),
-                reverse=True,
-            ):
-                if not trimmed.startswith(prefix):
-                    continue
-                rel = trimmed[len(prefix) :].lstrip("/")
-                for candidate in catalog_path_candidates(local_root, rel):
-                    if candidate.is_file():
-                        return candidate.resolve()
+            local = resolve_mapped_url(trimmed, local_catalog, cache_roots, use_zip=use_zip)
+            if local is not None:
+                return local
 
         if path_candidate.exists():
             return path_candidate.resolve()
