@@ -26,7 +26,6 @@ def isolated_settings(monkeypatch, tmp_path):
         "bde_xbrl_editor.ui.widgets.loader_settings_dialog._SETTINGS_FILE",
         tmp_path / "settings.json",
     )
-    monkeypatch.setattr("bde_xbrl_editor.ui.main_window.load_saved_settings", lambda: {})
     monkeypatch.setattr("bde_xbrl_editor.ui.main_window.load_decimal_separator", lambda: ".")
 
 
@@ -98,7 +97,6 @@ def test_application_drains_validation_before_exit(tmp_path, operation):
         from bde_xbrl_editor.validation.orchestrator import InstanceValidator
         module.load_loader_page_mode = lambda: "classic"
         settings._SETTINGS_FILE = Path(os.environ["XDG_CONFIG_HOME"]) / "settings.json"
-        module.load_saved_settings = lambda: {}
         module.load_decimal_separator = lambda: "."
         app = QApplication([])
         window = module.MainWindow()
@@ -351,7 +349,6 @@ def test_application_quit_authorizes_before_retirement(tmp_path, answer):
         from bde_xbrl_editor.validation.orchestrator import InstanceValidator
         settings._SETTINGS_FILE = Path(os.environ["XDG_CONFIG_HOME"]) / "settings.json"
         module.load_loader_page_mode = lambda: "classic"
-        module.load_saved_settings = lambda: {}
         module.load_decimal_separator = lambda: "."
         app = QApplication([])
         window = module.MainWindow()

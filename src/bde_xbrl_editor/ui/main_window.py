@@ -41,7 +41,11 @@ from bde_xbrl_editor.performance import (
 )
 from bde_xbrl_editor.taxonomy import TaxonomyCache, TaxonomyLoader, TaxonomyStructure
 from bde_xbrl_editor.ui import theme
-from bde_xbrl_editor.ui.loading import FormulaHydrationWorker, InstanceLoadWorker
+from bde_xbrl_editor.ui.loading import (
+    FormulaHydrationWorker,
+    InstanceLoadWorker,
+    MissingTaxonomyPackagesThread,
+)
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.activity_sidebar import ActivitySidebar
 from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
@@ -127,6 +131,7 @@ class MainWindow(QMainWindow):
         self._apply_stylesheet()
         self._cache = TaxonomyCache()
         self._settings = load_saved_settings()
+        self._package_install_thread: MissingTaxonomyPackagesThread | None = None
         self._decimal_separator = load_decimal_separator()
         self._current_taxonomy: TaxonomyStructure | None = None
         self._current_instance = None  # XbrlInstance | None
@@ -165,6 +170,7 @@ class MainWindow(QMainWindow):
         self._setup_menu()
         self._setup_central()
         self._setup_statusbar()
+        self._install_missing_taxonomy_packages()
 
     @staticmethod
     def _table_identity(table: object | None) -> str:
@@ -448,6 +454,12 @@ class MainWindow(QMainWindow):
             shutdown()
 
     def _shutdown_background_tasks(self) -> None:
+        if self._package_install_thread is not None:
+            thread = self._package_install_thread
+            self._package_install_thread = None
+            thread.cancelled.set()
+            thread.wait()
+            thread.deleteLater()
         self._shutdown_loader_widget()
         central = self.centralWidget()
         if central is not None and central is not self._loader_widget:
@@ -505,6 +517,9 @@ class MainWindow(QMainWindow):
     def _setup_statusbar(self) -> None:
         self._status = QStatusBar()
         self.setStatusBar(self._status)
+        self._package_install_status = QLabel()
+        self._status.addPermanentWidget(self._package_install_status)
+        self._package_install_status.hide()
         self._status.showMessage("No taxonomy loaded")
 
     def _on_loader_status_message(self, message: str) -> None:
@@ -536,11 +551,63 @@ class MainWindow(QMainWindow):
                 self._loader_widget._loader = TaxonomyLoader(
                     cache=self._cache, settings=self._settings
                 )
+            self._install_missing_taxonomy_packages()
 
     def _on_loader_settings_changed(self) -> None:
         self._settings = load_saved_settings()
         self._apply_decimal_separator(load_decimal_separator())
         self._show_loader_widget()
+        self._install_missing_taxonomy_packages()
+
+    def _install_missing_taxonomy_packages(self) -> None:
+        thread = self._package_install_thread
+        if self._settings.cache_mode != "zip":
+            if thread is not None:
+                thread.cancelled.set()
+            self._package_install_status.hide()
+            return
+        if thread is not None:
+            return
+        thread = MissingTaxonomyPackagesThread(self._settings.local_catalog, parent=self)
+        self._package_install_thread = thread
+        thread.progress.connect(self._on_taxonomy_package_progress, Qt.ConnectionType.QueuedConnection)
+        thread.finished.connect(self._on_taxonomy_packages_installed)
+        thread.start()
+
+    def _on_taxonomy_package_progress(self, message: str) -> None:
+        if self._package_install_thread is None or self._settings.cache_mode != "zip":
+            return
+        self._package_install_status.setText(message)
+        self._package_install_status.setToolTip("Preparación en segundo plano.")
+        self._package_install_status.show()
+
+    def _on_taxonomy_packages_installed(self) -> None:
+        thread = self._package_install_thread
+        if thread is None:
+            return
+        result = thread.result
+        cancelled = thread.cancelled.is_set()
+        self._package_install_thread = None
+        thread.deleteLater()
+        if result.installed:
+            self._cache.clear()
+        if self._settings.cache_mode != "zip":
+            return
+        if cancelled:
+            self._install_missing_taxonomy_packages()
+            if self._package_install_thread is not None:
+                return
+        if result.failed:
+            self._package_install_status.setText("Quedan paquetes de taxonomías pendientes")
+            self._package_install_status.setToolTip(
+                "\n".join(result.failed) + "\nVuelve a guardar los ajustes para reintentar."
+            )
+        elif result.installed or result.prepared:
+            self._package_install_status.setText("Caché comprimida lista")
+            names = dict.fromkeys((*result.installed, *result.prepared))
+            self._package_install_status.setToolTip(", ".join(names))
+        else:
+            self._package_install_status.hide()
 
     def _on_taxonomy_loaded(self, structure: TaxonomyStructure) -> None:
         workspace_started_at = time.perf_counter()

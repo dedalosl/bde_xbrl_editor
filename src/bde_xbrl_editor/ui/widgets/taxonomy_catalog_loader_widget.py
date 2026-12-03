@@ -52,7 +52,6 @@ from bde_xbrl_editor.taxonomy_catalog.models import (
     TaxonomyCatalogData,
 )
 from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_changed_packages
-from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
 from bde_xbrl_editor.taxonomy_catalog.scraper import (
     bundled_catalog_path,
     default_generated_catalog_path,
@@ -394,6 +393,7 @@ class _CatalogCheckWorker(QObject):
 
     finished = Signal(object, object, str, str, object)  # data, report, path, checked_at, ZIP result
     error = Signal(str, str)  # message, checked_at
+    package_progress = Signal(str)
 
     def __init__(self, previous_data: TaxonomyCatalogData | None) -> None:
         super().__init__()
@@ -409,7 +409,10 @@ class _CatalogCheckWorker(QObject):
             catalog_path = run_catalog_scrape(should_cancel=lambda: self._cancelled)
             data = load_catalog(catalog_path)
             report = detect_catalog_delta(self._previous_data, data)
-            package_result = sync_changed_packages(self._previous_data, data, should_cancel=lambda: self._cancelled)
+            package_result = sync_changed_packages(
+                self._previous_data, data, should_cancel=lambda: self._cancelled,
+                report=self.package_progress.emit,
+            )
         except Exception as exc:  # noqa: BLE001
             if self._cancelled:
                 return
@@ -464,6 +467,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._catalog_header_update_counts = (0, 0, 0)  # taxonomies, entry points, files
         self._taxonomy_card_states: dict[str, str] = {}
         self._catalog_check_running = False
+        self._catalog_package_progress = ""
         self._catalog_check_error: str | None = None
         self._package_result = PackageSyncResult()
         self._last_catalog_check_at, _ = load_catalog_web_check()
@@ -1028,6 +1032,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
 
         self._catalog_check_error = None
         self._catalog_check_running = True
+        self._catalog_package_progress = ""
         self._update_catalog_check_ui()
 
         baseline_data = self._pending_catalog_data or self._catalog_data
@@ -1035,6 +1040,8 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._catalog_check_thread = QThread(self)
         self._catalog_check_worker.moveToThread(self._catalog_check_thread)
         self._catalog_check_thread.started.connect(self._catalog_check_worker.run)
+        self._catalog_check_thread.finished.connect(self._catalog_check_worker.deleteLater)
+        self._catalog_check_thread.finished.connect(self._catalog_check_thread.deleteLater)
         self._catalog_check_worker.finished.connect(
             self._on_catalog_check_finished,
             Qt.ConnectionType.QueuedConnection,
@@ -1043,7 +1050,15 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             self._on_catalog_check_error,
             Qt.ConnectionType.QueuedConnection,
         )
+        self._catalog_check_worker.package_progress.connect(
+            self._on_catalog_package_progress, Qt.ConnectionType.QueuedConnection,
+        )
         self._catalog_check_thread.start()
+
+    def _on_catalog_package_progress(self, message: str) -> None:
+        if self._catalog_check_running:
+            self._catalog_package_progress = message
+            self._update_catalog_check_ui()
 
     def _on_catalog_check_finished(
         self,
@@ -1108,12 +1123,20 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         save_catalog_web_check(checked_at, None)
         self._update_catalog_check_ui()
 
-    def _cleanup_catalog_check_thread(self) -> None:
-        if self._catalog_check_thread is not None:
-            self._catalog_check_thread.quit()
-            self._catalog_check_thread.wait()
+    def _cleanup_catalog_check_thread(self, *, wait: bool = True) -> None:
+        thread, worker = self._catalog_check_thread, self._catalog_check_worker
         self._catalog_check_thread = None
         self._catalog_check_worker = None
+        if thread is None:
+            return
+        if not wait and (app := QCoreApplication.instance()) is not None:
+            # The worker may still be unwinding a blocked HTTPS read or 7z.
+            thread.setParent(app)
+            app.aboutToQuit.connect(thread.wait)
+            thread.finished.connect(lambda retained_worker=worker: None)
+        thread.quit()
+        if wait:
+            thread.wait()
 
     def _cancel_catalog_check(self, *_args: object) -> None:
         if self._catalog_check_timer is not None:
@@ -1124,12 +1147,14 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             for signal_name, callback in (
                 ("finished", self._on_catalog_check_finished),
                 ("error", self._on_catalog_check_error),
+                ("package_progress", self._on_catalog_package_progress),
             ):
                 signal = getattr(self._catalog_check_worker, signal_name, None)
                 if signal is not None:
                     with contextlib.suppress(RuntimeError, TypeError):
                         signal.disconnect(callback)
-        self._cleanup_catalog_check_thread()
+        self._catalog_check_running = False
+        self._cleanup_catalog_check_thread(wait=False)
 
     def _show_pending_catalog_updates(self) -> None:
         if self._pending_catalog_report is None:
@@ -1207,7 +1232,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             else 0
         )
         if self._catalog_check_running:
-            label = "Comprobando cambios en BDE..."
+            label = self._catalog_package_progress or "Comprobando cambios en BDE..."
             panel_style = self._catalog_check_panel_style("checking")
         elif pending_count:
             label = f"{pending_count} cambio(s) disponibles"
@@ -1339,47 +1364,56 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._start_taxonomy_load(path)
 
     def _on_entry_point_requested(self, url: str, alternate_url: str = "") -> None:
-        if self._loading:
-            return
         alternates = tuple(u for u in (alternate_url,) if u and u != url)
-        local = resolve_entry_point_path(
-            url,
-            local_catalog=self._settings.local_catalog,
-            alternate_urls=alternates,
-            use_zip=self._settings.cache_mode == "zip",
-        )
-        if local is None:
-            cache_hint = Path.cwd() / "cache" / "www.bde.es"
-            QMessageBox.warning(
-                self,
-                "Ruta local no encontrada",
-                "No se pudo resolver este punto de entrada a un archivo .xsd local.\n\n"
-                f"URL: {url}\n"
-                + (f"Nombre: {alternate_url}\n" if alternate_url and alternate_url != url else "")
-                + "\nDescarga la taxonomía en la carpeta cache (p. ej. "
-                f"{cache_hint}) o añade un mapeo en Settings → URL-to-Path Catalog.\n"
-                "También puedes usar la pantalla clásica para seleccionar el .xsd directamente.",
-            )
-            return
-        self._start_taxonomy_load(str(local), entry_url=url)
+        self._start_taxonomy_load(url, entry_url=url, alternate_urls=alternates)
 
-    def _start_taxonomy_load(self, path: str, *, entry_url: str | None = None) -> None:
+    def _on_entry_point_not_found(self) -> None:
+        url = self._pending_entry_url
+        self._cleanup_thread()
+        self._loading = False
+        self._pending_entry_url = None
+        self._pending_local_path = None
+        self._close_progress_dialog()
+        cache_hint = Path.cwd() / "cache" / "www.bde.es"
+        QMessageBox.warning(
+            self,
+            "Ruta local no encontrada",
+            "No se pudo resolver este punto de entrada a un archivo .xsd local.\n\n"
+            f"URL: {url}\n"
+            "Si el paquete se está descargando en segundo plano, inténtalo cuando termine. "
+            f"También puedes usar la caché local ({cache_hint}) o añadir un mapeo "
+            "en Settings → URL-to-Path Catalog.",
+        )
+
+    def _start_taxonomy_load(
+        self, path: str, *, entry_url: str | None = None, alternate_urls: tuple[str, ...] = (),
+    ) -> None:
+        if self._loading or self._inst_thread is not None:
+            return
         self._loading = True
         self._pending_entry_url = entry_url
-        self._pending_local_path = path
+        self._pending_local_path = None if entry_url else path
         self._taxonomy_load_started_at = time.perf_counter()
         self.last_taxonomy_load_timing = None
 
-        progress = self._show_progress_dialog("Loading Taxonomy…", "Initialising taxonomy load…")
+        progress = self._show_progress_dialog(
+            "Loading Taxonomy…", "Buscando el punto de entrada de la taxonomía…", modal=False,
+        )
         progress.set_context("Taxonomy", path)
 
-        self._worker = TaxonomyLoadWorker(self._loader, path)
+        self._worker = TaxonomyLoadWorker(
+            self._loader, path, resolve_with=self._settings if entry_url else None,
+            alternate_urls=alternate_urls,
+        )
         self._thread = QThread(self)
         self._worker.moveToThread(self._thread)
         self._thread.started.connect(self._worker.run)
         self._thread.finished.connect(self._worker.deleteLater)
         self._worker.finished.connect(self._on_load_finished, Qt.ConnectionType.QueuedConnection)
         self._worker.error.connect(self._on_load_error, Qt.ConnectionType.QueuedConnection)
+        self._worker.entry_not_found.connect(
+            self._on_entry_point_not_found, Qt.ConnectionType.QueuedConnection,
+        )
         self._worker.progress.connect(
             progress.update_progress,
             Qt.ConnectionType.QueuedConnection,
@@ -1388,6 +1422,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
 
     def _on_load_finished(self, payload: object) -> None:
         structure, skipped_urls = payload  # type: ignore[misc]
+        resolved_path = self._worker.resolved_path if self._worker is not None else None
         self._cleanup_thread()
         self._loading = False
         elapsed = 0.0
@@ -1397,7 +1432,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             total_seconds=elapsed,
             stages=(StageTiming("taxonomy load", elapsed),),
         )
-        local_path = self._pending_local_path or ""
+        local_path = resolved_path or self._pending_local_path or ""
         with contextlib.suppress(OSError):
             if local_path and not is_staged(Path(local_path)):
                 add_recent_file(local_path)
@@ -1426,6 +1461,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
     def _on_load_error(self, message: str) -> None:
         self._cleanup_thread()
         self._loading = False
+        self._pending_entry_url = None
         self._pending_local_path = None
         self._close_progress_dialog()
         QMessageBox.critical(self, "Taxonomy Load Error", message)
@@ -1439,6 +1475,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             for signal_name, callback in (
                 ("finished", self._on_load_finished),
                 ("error", self._on_load_error),
+                ("entry_not_found", self._on_entry_point_not_found),
             ):
                 signal = getattr(worker, signal_name, None)
                 if signal is not None:
@@ -1477,7 +1514,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._on_load_instance()
 
     def _on_load_instance(self) -> None:
-        if self._inst_path_edit is None:
+        if self._loading or self._inst_thread is not None or self._inst_path_edit is None:
             return
         path = self._inst_path_edit.text().strip()
         if not path:
@@ -1568,9 +1605,15 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             self._reload_catalog(show_errors=False)
             self.settings_changed.emit()
 
-    def _show_progress_dialog(self, title: str, message: str) -> TaxonomyProgressDialog:
+    def _show_progress_dialog(
+        self, title: str, message: str, *, modal: bool = True,
+    ) -> TaxonomyProgressDialog:
         if self._progress_dialog is None:
             self._progress_dialog = TaxonomyProgressDialog(self)
+        self._progress_dialog.setModal(modal)
+        self._progress_dialog.setWindowModality(
+            Qt.WindowModality.WindowModal if modal else Qt.WindowModality.NonModal
+        )
         self._progress_dialog.setWindowTitle(title)
         self._progress_dialog.reset()
         self._progress_dialog.setLabelText(message)

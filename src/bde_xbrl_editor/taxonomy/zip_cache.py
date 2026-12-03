@@ -11,6 +11,8 @@ import re
 import shutil
 import stat
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -35,6 +37,20 @@ _WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]
 _stage: TemporaryDirectory[str] | None = None
 _original_urls: dict[Path, str] = {}
 _open_archives: OrderedDict[tuple[Path, int, int], ZipFile] = OrderedDict()
+_preparation_callbacks: ContextVar[tuple[Callable[[str], None], Callable[[], bool]] | None] = (
+    ContextVar("archive_preparation_callbacks", default=None)
+)
+
+
+@contextlib.contextmanager
+def archive_preparation_progress(
+    report: Callable[[str], None], should_cancel: Callable[[], bool] = lambda: False,
+) -> Iterator[None]:
+    token = _preparation_callbacks.set((report, should_cancel))
+    try:
+        yield
+    finally:
+        _preparation_callbacks.reset(token)
 
 
 def _archive_reader(path: Path, size: int, modified: int) -> ZipFile:
@@ -75,11 +91,22 @@ def _compatible_archive(path: Path, size: int, modified: int) -> Path:
     destination = _derived_archive(path, size, modified)
     if destination.is_file():
         return destination
+    callbacks = _preparation_callbacks.get()
+    should_cancel = callbacks[1] if callbacks else lambda: False
+    if should_cancel():
+        raise InterruptedError("Preparación del 7z cancelada.")
+    if callbacks:
+        callbacks[0](f"Preparando índice de caché: {path.name}…")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=destination.parent, suffix=".part", delete=False) as handle:
         temporary = Path(handle.name)
     try:
-        prepare_seven_zip(path, temporary, safe_name=_safe_relative, max_member_bytes=MAX_MEMBER_BYTES)
+        prepare_seven_zip(
+            path, temporary, safe_name=_safe_relative, max_member_bytes=MAX_MEMBER_BYTES,
+            should_cancel=should_cancel,
+        )
+        if should_cancel():
+            raise InterruptedError("Preparación del 7z cancelada.")
         actual = path.stat()
         if (actual.st_size, actual.st_mtime_ns) != (size, modified):
             raise OSError("El 7z cambió mientras se preparaba.")
@@ -129,6 +156,49 @@ def _managed_archive_path(name: str) -> Path:
         if legacy.is_file():
             return legacy
     return path
+
+
+def prepare_local_archives(
+    local_catalog: dict[str, Path] | None,
+    *,
+    report: Callable[[str], None],
+    should_cancel: Callable[[], bool],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Warm missing 7z sidecars for managed files and explicit archive mappings."""
+    paths = [_managed_archive_path(name) for name in PACKAGE_HOSTS]
+    paths.extend(
+        path.expanduser() for path in (local_catalog or {}).values()
+        if path.suffix.lower() in ARCHIVE_SUFFIXES
+    )
+    prepared, failed, seen = [], [], set()
+    with archive_preparation_progress(report, should_cancel):
+        for candidate in paths:
+            if should_cancel():
+                break
+            try:
+                path = candidate.resolve()
+                if path in seen or not path.is_file():
+                    continue
+                seen.add(path)
+                while not should_cancel():
+                    if _STAGE_LOCK.acquire(timeout=0.1):
+                        try:
+                            if should_cancel():
+                                break
+                            state = path.stat()
+                            if is_seven_zip(path) and not _derived_archive(
+                                path, state.st_size, state.st_mtime_ns
+                            ).is_file():
+                                _compatible_archive(path, state.st_size, state.st_mtime_ns)
+                                prepared.append(path.name)
+                        finally:
+                            _STAGE_LOCK.release()
+                        break
+            except InterruptedError:
+                break
+            except (OSError, BadZipFile, RuntimeError) as exc:
+                failed.append(f"{candidate.name}: {exc}")
+    return tuple(prepared), tuple(failed)
 
 
 def url_suffixes(relative: str) -> tuple[str, ...]:

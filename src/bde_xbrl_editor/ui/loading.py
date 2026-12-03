@@ -7,7 +7,7 @@ import queue
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, QThread, Signal, Slot
 
 from bde_xbrl_editor.taxonomy import (
     LoaderSettings,
@@ -15,6 +15,33 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoader,
     TaxonomyLoadError,
 )
+from bde_xbrl_editor.taxonomy.zip_cache import archive_preparation_progress, prepare_local_archives
+from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_missing_packages
+from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
+
+
+class MissingTaxonomyPackagesThread(QThread):
+    """Install the official archives without blocking the editor."""
+
+    progress = Signal(str)
+
+    def __init__(self, local_catalog: dict[str, Path] | None = None, *, parent: QObject) -> None:
+        super().__init__(parent)
+        self.cancelled = threading.Event()
+        self.result = PackageSyncResult()
+        self._local_catalog = local_catalog
+
+    def run(self) -> None:
+        try:
+            result = sync_missing_packages(
+                should_cancel=self.cancelled.is_set, report=self.progress.emit,
+            )
+            prepared, failed = prepare_local_archives(
+                self._local_catalog, report=self.progress.emit, should_cancel=self.cancelled.is_set,
+            )
+            self.result = PackageSyncResult(result.installed, result.failed + failed, prepared)
+        except Exception as exc:  # noqa: BLE001
+            self.result = PackageSyncResult(failed=(str(exc),))
 
 
 def _instance_load_process_entry(
@@ -42,12 +69,13 @@ def _instance_load_process_entry(
         resolved_taxonomy = taxonomy
 
     try:
-        instance, orphaned_facts = parser.load(
-            path,
-            progress_callback=on_progress,
-            taxonomy_resolved_callback=on_taxonomy_ready,
-            preloaded_taxonomy=preloaded_taxonomy,
-        )
+        with archive_preparation_progress(lambda message: on_progress(message, 0, 0)):
+            instance, orphaned_facts = parser.load(
+                path,
+                progress_callback=on_progress,
+                taxonomy_resolved_callback=on_taxonomy_ready,
+                preloaded_taxonomy=preloaded_taxonomy,
+            )
         taxonomy = resolved_taxonomy or preloaded_taxonomy
         if taxonomy is None:
             on_progress("Preparing editor…", 96, 100)
@@ -153,10 +181,18 @@ class TaxonomyLoadWorker(QObject):
     error = Signal(str)
     progress = Signal(str, int, int)
 
-    def __init__(self, loader: TaxonomyLoader, path: str | Path) -> None:
+    entry_not_found = Signal()
+
+    def __init__(
+        self, loader: TaxonomyLoader, path: str | Path,
+        *, resolve_with: LoaderSettings | None = None, alternate_urls: tuple[str, ...] = (),
+    ) -> None:
         super().__init__()
         self._loader = loader
         self._path = str(path)
+        self._resolve_with = resolve_with
+        self._alternate_urls = alternate_urls
+        self.resolved_path = None if resolve_with is not None else self._path
         self._cancel_event = threading.Event()
 
     def cancel(self) -> None:
@@ -169,7 +205,23 @@ class TaxonomyLoadWorker(QObject):
                 self.progress.emit(message, current, total)
 
         try:
-            structure = self._loader.load(self._path, progress_callback=on_progress)
+            with archive_preparation_progress(
+                lambda message: on_progress(message, 0, 0), self._cancel_event.is_set,
+            ):
+                if self._resolve_with is not None:
+                    local = resolve_entry_point_path(
+                        self._path, local_catalog=self._resolve_with.local_catalog,
+                        alternate_urls=self._alternate_urls,
+                        use_zip=self._resolve_with.cache_mode == "zip",
+                    )
+                    if self._cancel_event.is_set():
+                        return
+                    if local is None:
+                        self.entry_not_found.emit()
+                        return
+                    self.resolved_path = str(local)
+                assert self.resolved_path is not None
+                structure = self._loader.load(self.resolved_path, progress_callback=on_progress)
             if self._cancel_event.is_set():
                 return
             skipped = self._loader.last_skipped_urls
@@ -337,12 +389,15 @@ class InstanceLoadWorker(QObject):
             self.progress.emit(message, current, total)
 
         try:
-            instance, taxonomy, orphaned_count = _parse_instance_with_preloaded_taxonomy(
-                self._path,
-                self._settings,
-                self._preloaded_taxonomy,
-                progress_callback=on_progress,
-            )
+            with archive_preparation_progress(
+                lambda message: on_progress(message, 0, 0), self._cancel_event.is_set,
+            ):
+                instance, taxonomy, orphaned_count = _parse_instance_with_preloaded_taxonomy(
+                    self._path,
+                    self._settings,
+                    self._preloaded_taxonomy,
+                    progress_callback=on_progress,
+                )
             if self._cancel_event.is_set():
                 return
             if orphaned_count:

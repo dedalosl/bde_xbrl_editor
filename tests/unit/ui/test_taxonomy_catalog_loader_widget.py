@@ -319,11 +319,21 @@ def test_shutdown_disconnects_catalog_check_callbacks(
     class Worker:
         finished = Signal()
         error = Signal()
+        package_progress = Signal()
 
         def cancel(self) -> None:
             events.append("cancel")
 
     class Thread:
+        class Finished:
+            def connect(self, callback) -> None:
+                events.append("cleanup_when_finished")
+
+        finished = Finished()
+
+        def setParent(self, _parent):
+            events.append("detach")
+
         def quit(self) -> None:
             events.append("quit")
 
@@ -339,6 +349,47 @@ def test_shutdown_disconnects_catalog_check_callbacks(
         "cancel",
         "disconnect:_on_catalog_check_finished",
         "disconnect:_on_catalog_check_error",
+        "disconnect:_on_catalog_package_progress",
+        "detach",
+        "cleanup_when_finished",
         "quit",
-        "wait",
     ]
+
+
+def test_catalog_entry_resolution_leaves_gui_available(qtbot, monkeypatch, tmp_path):
+    import threading
+
+    from PySide6.QtCore import QThread
+
+    from bde_xbrl_editor.ui import loading
+
+    started = threading.Event()
+    release = threading.Event()
+    gui_thread = QThread.currentThread()
+
+    def resolve(*args, **kwargs):
+        assert QThread.currentThread() != gui_thread
+        started.set()
+        release.wait(timeout=3)
+        return None
+
+    monkeypatch.setattr(loading, "resolve_entry_point_path", resolve)
+    messages = []
+    monkeypatch.setattr(
+        "bde_xbrl_editor.ui.widgets.taxonomy_catalog_loader_widget.QMessageBox.warning",
+        lambda *_args: messages.append("missing"),
+    )
+    catalog = tmp_path / "taxonomies.json"
+    _write_empty_catalog(catalog)
+    widget = TaxonomyCatalogLoaderWidget(catalog_path=catalog)
+    qtbot.addWidget(widget)
+    try:
+        widget._on_entry_point_requested("https://www.bde.es/taxonomy.xsd")
+        qtbot.waitUntil(started.is_set)
+        assert not widget._progress_dialog.isModal()
+        assert widget._loading
+        assert not messages
+    finally:
+        release.set()
+        qtbot.waitUntil(lambda: not widget._loading)
+    assert messages == ["missing"]
