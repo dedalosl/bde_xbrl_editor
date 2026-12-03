@@ -1996,9 +1996,9 @@ def _parse_formula_roots(
                 if tag == _TAG_VARIABLE_ARC:
                     variable_entries[source].append((target, parsed.name or ""))
                     variable_meta[source].append(replace(parsed, from_label=source, to_label=target))
-                    if target in parameters:
-                        bound_parameters.add(target)
                 elif tag == _TAG_PARAMETER_ARC:
+                    # A variableArc aliases a parameter for this variable set
+                    # without hiding its declared name from other sets.
                     parameter_entries[source].append((target, parsed.name or ""))
                     parameter_meta[source].append(replace(parsed, from_label=source, to_label=target))
                     bound_parameters.add(target)

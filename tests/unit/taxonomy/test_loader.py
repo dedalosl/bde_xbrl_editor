@@ -1112,3 +1112,19 @@ def test_formula_locator_uses_document_and_id_not_just_fragment(tmp_path, mode) 
     assert len(rules) == 1
     assert [v.variable_name for v in rules[0].variables] == ["a"]
     assert rules[0].variables[0].concept_filter.local_name == "Correct"
+
+
+
+def test_variable_arc_preserves_parameter_under_its_global_name(tmp_path: Path) -> None:
+    linkbase = tmp_path / "parameter-alias.xml"
+    linkbase.write_text(_formula_document("""<gen:link xlink:type="extended">
+      <variable:parameter xlink:type="resource" xlink:label="p" name="shared" select="3"/>
+      <va:valueAssertion id="uses-alias" xlink:type="resource" xlink:label="a" test="$local eq 3"/>
+      <va:valueAssertion id="uses-name" xlink:type="resource" xlink:label="b" test="$shared eq 3"/>
+      <variable:variableArc xlink:type="arc" xlink:from="a" xlink:to="p" name="local"/>
+    </gen:link>"""), encoding="utf-8")
+    bundle = parse_formula_linkbase_bundle([linkbase])
+    assert [parameter.parameter_name for parameter in bundle.global_parameters] == ["shared"]
+    by_id = {a.assertion_id: a for a in bundle.assertions}
+    assert [p.parameter_name for p in by_id["uses-alias"].parameters] == ["local", "shared"]
+    assert [p.parameter_name for p in by_id["uses-name"].parameters] == ["shared"]
