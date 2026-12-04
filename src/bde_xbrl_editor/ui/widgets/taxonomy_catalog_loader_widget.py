@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from bde_xbrl_editor.performance import LoadTiming, StageTiming, format_duration
 from bde_xbrl_editor.taxonomy import LoaderSettings, TaxonomyCache, TaxonomyLoader
-from bde_xbrl_editor.taxonomy.zip_cache import is_staged
+from bde_xbrl_editor.taxonomy.zip_cache import is_staged, managed_zip_dir
 from bde_xbrl_editor.taxonomy_catalog.changes import (
     build_file_snapshot,
     collect_flagged_updates,
@@ -51,7 +51,12 @@ from bde_xbrl_editor.taxonomy_catalog.models import (
     Taxonomy,
     TaxonomyCatalogData,
 )
-from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_changed_packages
+from bde_xbrl_editor.taxonomy_catalog.package_sync import (
+    OFFICIAL_PACKAGE_URLS,
+    PackageSyncResult,
+    package_name,
+    sync_changed_packages,
+)
 from bde_xbrl_editor.taxonomy_catalog.scraper import (
     bundled_catalog_path,
     default_generated_catalog_path,
@@ -59,6 +64,7 @@ from bde_xbrl_editor.taxonomy_catalog.scraper import (
 )
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.loading import InstanceLoadWorker, TaxonomyLoadWorker
+from bde_xbrl_editor.ui.package_monitor import PackageObservation, remote_date, update_available
 from bde_xbrl_editor.ui.widgets.catalog_updates_dialog import CatalogUpdatesDialog
 from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
     add_recent_file,
@@ -399,9 +405,10 @@ class _CatalogCheckWorker(QObject):
     error = Signal(str, str)  # message, checked_at
     package_progress = Signal(str)
 
-    def __init__(self, previous_data: TaxonomyCatalogData | None) -> None:
+    def __init__(self, previous_data: TaxonomyCatalogData | None, *, install_packages: bool = True) -> None:
         super().__init__()
         self._previous_data = previous_data
+        self._install_packages = install_packages
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -416,7 +423,7 @@ class _CatalogCheckWorker(QObject):
             package_result = sync_changed_packages(
                 self._previous_data, data, should_cancel=lambda: self._cancelled,
                 report=self.package_progress.emit,
-            )
+            ) if self._install_packages else PackageSyncResult()
         except Exception as exc:  # noqa: BLE001
             if self._cancelled:
                 return
@@ -474,6 +481,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._catalog_package_progress = ""
         self._catalog_check_error: str | None = None
         self._package_result = PackageSyncResult()
+        self._package_observations: dict[str, PackageObservation] = {}
         self._last_catalog_check_at, _ = load_catalog_web_check()
         self._instance_open_dialog: QDialog | None = None
         self._inst_path_edit: QLineEdit | None = None
@@ -849,24 +857,50 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         refs.update({ref.url: ref for ref in self._visible_catalog_update_refs})
         return refs
 
+    def set_package_observations(self, observations: dict[str, PackageObservation]) -> None:
+        self._package_observations = observations.copy()
+        self._refresh_global_resources()
+
     def _global_resources(self) -> tuple[tuple[str, ModuleFile, bool], ...]:
-        if self._catalog_data is None:
-            return ()
         update_refs = self._catalog_update_refs_by_url()
         rows: list[tuple[str, ModuleFile, bool]] = []
-        for doc in self._catalog_data.general_documents:
-            rows.append((
-                "General document",
-                doc,
-                doc.is_updated_since_last_check or doc.url in update_refs,
-            ))
-        for link in self._catalog_data.taxonomy_related_links:
-            rows.append((
-                "Related link",
-                link,
-                link.is_updated_since_last_check or link.url in update_refs,
-            ))
+        if self._catalog_data is not None:
+            for kind, resources in (
+                ("General document", self._catalog_data.general_documents),
+                ("Related link", self._catalog_data.taxonomy_related_links),
+            ):
+                rows.extend(
+                    (kind, item, item.is_updated_since_last_check or item.url in update_refs)
+                    for item in resources
+                )
+        present = {package_name(item.url) for _, item, _ in rows}
+        if self._settings.check_bde_packages_on_startup:
+            rows.extend(
+                ("Paquete del BdE", ModuleFile(label=name, url=url), False)
+                for name, url in OFFICIAL_PACKAGE_URLS.items() if name not in present
+            )
         return tuple(rows)
+
+    def _package_resource_details(self, resource: ModuleFile) -> tuple[str, str]:
+        name = package_name(resource.url)
+        if name is None:
+            return "", ""
+        info = self._package_observations.get(name)
+        date = remote_date(info.last_modified if info else resource.last_modified)
+        if date:
+            detail = f"Actualizado por el BdE: {date.astimezone().strftime('%d/%m/%Y')}"
+        elif info:
+            detail = f"Última comprobación: {self._format_check_timestamp(info.checked_at)}"
+        else:
+            detail = "Fecha del BdE no disponible"
+        badge = ""
+        if self._settings.check_bde_packages_on_startup and info:
+            root = managed_zip_dir()
+            if not (root / name).is_file():
+                badge = "No instalado"
+            elif update_available(name, info, root):
+                badge = "Actualización disponible"
+        return detail, badge
 
     def _refresh_global_resources(self) -> None:
         while self._global_resources_layout.count():
@@ -880,16 +914,23 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             return
 
         for kind, resource, updated in resources:
+            detail, package_badge = self._package_resource_details(resource)
             row = QFrame()
             row.setObjectName("GlobalResourceRow")
             row.setStyleSheet(
-                self._global_resource_row_style(updated=updated)
+                self._global_resource_row_style(updated=updated or bool(package_badge))
             )
             row_layout = QHBoxLayout(row)
             row_layout.setContentsMargins(8, 6, 8, 6)
             row_layout.setSpacing(8)
 
-            label = QLabel(f"{kind} · {resource.label}")
+            caption = f"{kind} · {resource.label}"
+            if detail:
+                caption += f"\n{detail}"
+            if package_badge:
+                caption += f"\n{package_badge}"
+            label = QLabel(caption)
+            label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
             label.setToolTip(resource.url)
             label.setStyleSheet(
@@ -897,7 +938,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             )
             row_layout.addWidget(label, stretch=1)
 
-            if updated:
+            if updated and not package_badge:
                 badge = QLabel("Actualizado")
                 badge.setStyleSheet(
                     f"background: {_UPDATE_BG}; color: #92400E; font-size: 10px;"
@@ -925,7 +966,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             )
         return (
             f"QFrame#GlobalResourceRow {{ background: {theme.SURFACE_BG};"
-            " border: 1px solid transparent; border-radius: 6px; }}"
+            " border: 1px solid transparent; border-radius: 6px; }"
         )
 
     def _update_catalog_meta_label(self) -> None:
@@ -1013,7 +1054,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         )
 
     def _maybe_start_scheduled_catalog_check(self) -> None:
-        if not self.isVisible():
+        if self._settings.check_bde_packages_on_startup or not self.isVisible():
             self._emit_catalog_status()
             return
         if self._checked_within_last_day():
@@ -1040,7 +1081,9 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._update_catalog_check_ui()
 
         baseline_data = self._pending_catalog_data or self._catalog_data
-        self._catalog_check_worker = _CatalogCheckWorker(baseline_data)
+        self._catalog_check_worker = _CatalogCheckWorker(
+            baseline_data, install_packages=not self._settings.check_bde_packages_on_startup,
+        )
         self._catalog_check_thread = QThread(self)
         self._catalog_check_worker.moveToThread(self._catalog_check_thread)
         self._catalog_check_thread.started.connect(self._catalog_check_worker.run)

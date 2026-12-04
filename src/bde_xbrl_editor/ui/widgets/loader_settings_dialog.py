@@ -113,6 +113,7 @@ def load_saved_settings() -> LoaderSettings:
             language_preference=list(data.get("language_preference", ["es", "en"])),
             local_catalog=catalog,
             cache_mode="zip" if data.get("cache_mode") == "zip" else "folders",
+            check_bde_packages_on_startup=data.get("check_bde_packages_on_startup") is True,
         )
     except Exception:  # noqa: BLE001
         return LoaderSettings()
@@ -176,6 +177,7 @@ def save_settings(settings: LoaderSettings) -> None:
         "language_preference": list(settings.language_preference),
         "local_catalog": catalog,
         "cache_mode": settings.cache_mode,
+        "check_bde_packages_on_startup": settings.check_bde_packages_on_startup,
     })
     _write_raw(data)
 
@@ -493,6 +495,12 @@ class LoaderSettingsDialog(QDialog):
         self._cache_mode.setCurrentIndex(max(0, self._cache_mode.findData(settings.cache_mode)))
         self._cache_mode.setAccessibleName("Taxonomy cache mode")
         form.addRow("Cache mode:", self._cache_mode)
+        self._check_bde_packages = QCheckBox("Check BdE packages at startup")
+        self._check_bde_packages.setChecked(settings.check_bde_packages_on_startup)
+        self._check_bde_packages.setToolTip(
+            "Checks only the official ZIP / 7z packages in the background. Downloads require confirmation."
+        )
+        form.addRow(self._check_bde_packages)
         self._cache_path_edits: dict[str, QLineEdit] = {}
         saved_directories = load_cache_directories()
         self._add_cache_directory_row(
@@ -771,4 +779,5 @@ class LoaderSettingsDialog(QDialog):
             language_preference=lang_pref,
             local_catalog=catalog or None,
             cache_mode="zip" if self._cache_mode.currentData() == "zip" else "folders",
+            check_bde_packages_on_startup=self._check_bde_packages.isChecked(),
         )

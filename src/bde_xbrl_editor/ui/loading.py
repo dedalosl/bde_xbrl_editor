@@ -24,7 +24,12 @@ from bde_xbrl_editor.taxonomy.zip_cache import (
     prepare_local_archives,
     use_parent_archive_stage,
 )
-from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_missing_packages
+from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile
+from bde_xbrl_editor.taxonomy_catalog.package_sync import (
+    PackageSyncResult,
+    sync_missing_packages,
+    sync_selected_packages,
+)
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
 
 
@@ -44,14 +49,23 @@ class MissingTaxonomyPackagesThread(QThread):
 
     progress = Signal(str)
 
-    def __init__(self, local_catalog: dict[str, Path] | None = None, *, parent: QObject) -> None:
+    def __init__(
+        self, local_catalog: dict[str, Path] | None = None, *, parent: QObject,
+        selected: tuple[ModuleFile, ...] | None = None,
+    ) -> None:
         super().__init__(parent)
         self.cancelled = threading.Event()
         self.result = PackageSyncResult()
         self._local_catalog = local_catalog
+        self.selected = selected
 
     def run(self) -> None:
         try:
+            if self.selected is not None:
+                self.result = sync_selected_packages(
+                    self.selected, should_cancel=self.cancelled.is_set, report=self.progress.emit,
+                )
+                return
             result = sync_missing_packages(
                 should_cancel=self.cancelled.is_set, report=self.progress.emit,
             )

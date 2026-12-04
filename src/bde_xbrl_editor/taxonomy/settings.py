@@ -29,3 +29,4 @@ class LoaderSettings:
     cache_mode: CacheMode = "folders"
     defer_formula_assertions: bool = False  # The interactive editor opts in; batch callers stay synchronous.
     background_snapshot_writes: bool = False
+    check_bde_packages_on_startup: bool = False  # UI opt-in; independent of DTS network access.

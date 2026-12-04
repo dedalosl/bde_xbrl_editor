@@ -354,6 +354,22 @@ python -m pytest tests/integration/conformance/ -v -m "not slow"
 - Filtrado por taxonomias vigentes y no vigentes.
 - Deteccion de recursos actualizados desde la ultima revision.
 
+### Comprobar paquetes del BdE al iniciar
+
+En **Settings → Taxonomy cache**, activa **Check BdE packages at startup**
+(desactivado por defecto). Este modo sustituye el chequeo automático del catálogo
+completo y la descarga de paquetes al arrancar: solo consulta las cabeceras de
+los paquetes oficiales ZIP/7z en segundo plano. **Comprobar** sigue disponible
+para revisar el catálogo completo manualmente.
+
+En **Global resources** se muestra la fecha comunicada por el BdE, o la última
+comprobación si el servidor no da una fecha. **Actualizar paquetes del BdE…**
+indica que hay paquetes pendientes y pide confirmación antes de descargarlos.
+Si estás sin conexión, conserva la caché y los datos de la última comprobación.
+La descarga no extrae ni sobrescribe la caché de carpetas. Una copia que no
+tenga registro previo y coincida en tamaño establece una referencia inicial:
+eso no certifica que sus bytes coincidan con los del servidor.
+
 ### Creacion y edicion de instancias
 
 En la primera pantalla de **New Instance…**, indica la entidad presentada,
