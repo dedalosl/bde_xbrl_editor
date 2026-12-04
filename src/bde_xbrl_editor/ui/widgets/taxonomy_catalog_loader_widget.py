@@ -926,23 +926,29 @@ class TaxonomyCatalogLoaderWidget(QWidget):
                 other.append((kind, resource, updated))
 
         if packages:
-            section = QWidget()
-            section.setObjectName("GlobalPackagesSection")
-            section_layout = QVBoxLayout(section)
-            section_layout.setContentsMargins(0, 0, 0, 8)
-            section_layout.setSpacing(4)
-            heading = QLabel("Paquetes del BdE")
-            heading.setObjectName("GlobalPackagesHeading")
-            heading.setStyleSheet(f"color: {theme.TEXT_MAIN}; font-weight: 700; font-size: 12px;")
-            section_layout.addWidget(heading)
+            section = self._add_global_resource_section("Paquetes del BdE", "GlobalPackages")
             for name in OFFICIAL_PACKAGE_URLS:
                 if name in packages:
-                    section_layout.addWidget(self._global_resource_row(*packages[name], name=name))
-            self._global_resources_layout.addWidget(section)
+                    section.addWidget(self._global_resource_row(*packages[name], name=name))
 
-        for resource in other:
-            self._global_resources_layout.addWidget(self._global_resource_row(*resource))
+        if other:
+            section = self._add_global_resource_section("Other documents", "GlobalDocuments")
+            for resource in other:
+                section.addWidget(self._global_resource_row(*resource))
         self._global_resources_layout.addStretch()
+
+    def _add_global_resource_section(self, title: str, prefix: str) -> QVBoxLayout:
+        section = QWidget()
+        section.setObjectName(f"{prefix}Section")
+        layout = QVBoxLayout(section)
+        layout.setContentsMargins(0, 0, 0, 8)
+        layout.setSpacing(4)
+        heading = QLabel(title)
+        heading.setObjectName(f"{prefix}Heading")
+        heading.setStyleSheet(f"color: {theme.TEXT_MAIN}; font-weight: 700; font-size: 12px;")
+        layout.addWidget(heading)
+        self._global_resources_layout.addWidget(section)
+        return layout
 
     def _global_resource_row(
         self, kind: str, resource: ModuleFile, updated: bool, *, name: str | None = None,

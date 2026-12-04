@@ -110,7 +110,15 @@ def test_startup_setting_and_explicit_download_confirmation(qtbot, tmp_path, mon
     assert all(label.font().bold() for label in names)
     section = window._loader_widget._global_resources_layout.itemAt(0).widget()
     assert section.objectName() == "GlobalPackagesSection"
-    assert section.findChild(QLabel, "GlobalPackagesHeading").text() == "Paquetes del BdE"
+    packages_heading = section.findChild(QLabel, "GlobalPackagesHeading")
+    assert packages_heading.text() == "Paquetes del BdE"
+    documents = window._loader_widget._global_resources_layout.itemAt(1).widget()
+    assert documents.objectName() == "GlobalDocumentsSection"
+    documents_heading = documents.findChild(QLabel, "GlobalDocumentsHeading")
+    assert documents_heading.text() == "Other documents"
+    assert documents_heading.styleSheet() == packages_heading.styleSheet()
+    assert documents.findChildren(QWidget, "GlobalResourceRow")
+    assert not documents.findChildren(QLabel, "GlobalPackageName")
     assert [row.text() for row in section.findChildren(QLabel, "GlobalPackageName")] == [
         "es-bde.zip", "es-bde-aux.zip", "eu-eurofiling.zip",
     ]
