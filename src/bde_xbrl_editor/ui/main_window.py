@@ -24,11 +24,14 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
     QStackedWidget,
     QStatusBar,
+    QTabWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -189,6 +192,7 @@ class MainWindow(QMainWindow):
         self._validation_worker = None  # ValidationWorker | None
         self._validation_panel = None  # ValidationPanel | None
         self._validation_stack: QStackedWidget | None = None
+        self._validation_tabs: QTabWidget | None = None
         self._validation_collapsed_button: QPushButton | None = None
         self._pending_validation_navigation = None
 
@@ -461,7 +465,7 @@ class MainWindow(QMainWindow):
         self._placement_action = validation_menu.addAction("Check fact placement…")
         self._placement_action.setEnabled(False)
         self._placement_action.triggered.connect(
-            lambda: self._instance_audit.open(audit_fact_placement, "Ubicación de hechos")
+            lambda: self._instance_audit.open(audit_fact_placement)
         )
 
         self._show_validation_panel_action = validation_menu.addAction("Show Validation Panel")
@@ -475,7 +479,10 @@ class MainWindow(QMainWindow):
     def _clear_browser_view_refs(self) -> None:
         """Drop references to Qt-owned browser widgets before replacing the central view."""
         self._document_generation += 1
-        self._instance_audit.stop_run(hide=True)
+        self._instance_audit.stop_run()
+        self._show_validation_panel_action.setEnabled(False)
+        if dock := self._find_validation_dock():
+            dock.hide()
         self._placement_action.setEnabled(False)
         if self._validation_panel is not None:
             self._validation_panel.clear()
@@ -980,10 +987,18 @@ class MainWindow(QMainWindow):
             action_layout.addWidget(close_inst_btn)
 
             validate_btn = QPushButton("Validate")
-            validate_btn.setStyleSheet(primary_btn_style)
+            validate_btn.setObjectName("InstanceValidationMenuButton")
+            validate_btn.setStyleSheet(
+                primary_btn_style
+                + "QPushButton { padding-right: 23px; }"
+                + "QPushButton::menu-indicator { subcontrol-position: right center; right: 7px; }"
+            )
             validate_btn.setFixedHeight(30)
-            validate_btn.setToolTip("Run validation on the current instance (Ctrl+Shift+V)")
-            validate_btn.clicked.connect(self._on_validate_from_context_bar)
+            validate_btn.setToolTip("Choose a validation or instance check")
+            validation_menu = QMenu(validate_btn)
+            validation_menu.addAction(self._validate_action)
+            validation_menu.addAction(self._placement_action)
+            validate_btn.setMenu(validation_menu)
             action_layout.addWidget(validate_btn)
 
             save_btn = QPushButton("Save")
@@ -1336,17 +1351,6 @@ class MainWindow(QMainWindow):
             f"taxonomy and will be preserved verbatim on save.",
         )
 
-    def _build_instance_audit_bar(self) -> QHBoxLayout:
-        """Keep instance diagnostics visible without crowding the file actions."""
-        layout = QHBoxLayout()
-        layout.setContentsMargins(12, 4, 12, 4)
-        placement = QPushButton("Check fact placement")
-        placement.setToolTip("Find reported facts that do not appear in a valid table cell.")
-        placement.clicked.connect(self._placement_action.trigger)
-        layout.addWidget(placement)
-        layout.addStretch()
-        return layout
-
     def _load_instance(self, instance, *, enable_editing: bool = False) -> None:
         from bde_xbrl_editor.ui.instance_editor_adapter import (
             InstanceEditorAdapter,  # noqa: PLC0415
@@ -1396,7 +1400,6 @@ class MainWindow(QMainWindow):
 
         self._context_bar = self._build_context_bar(instance=instance)
         container_layout.addWidget(self._context_bar)
-        container_layout.addLayout(self._build_instance_audit_bar())
         container_layout.addWidget(splitter, stretch=1)
 
         self.setCentralWidget(container)
@@ -1422,6 +1425,8 @@ class MainWindow(QMainWindow):
             self._set_validation_panel_expanded(False, "Validation — not run")
         if self._validation_panel:
             self._validation_panel.clear()
+        if self._validation_tabs is not None:
+            self._validation_tabs.setCurrentIndex(0)
         self._show_validation_panel_action.setEnabled(True)
 
         self._close_loading_dialog()
@@ -1845,8 +1850,20 @@ class MainWindow(QMainWindow):
             """
         )
         self._validation_collapsed_button.clicked.connect(self._show_validation_panel)
+        self._validation_tabs = QTabWidget(self._validation_stack)
+        self._validation_tabs.setObjectName("InstanceValidationTabs")
+        self._validation_tabs.addTab(self._validation_panel, "Validation")
+        self._instance_audit.add_page(self._validation_tabs, "Fact placement")
+
+        collapse = QToolButton(self._validation_tabs)
+        collapse.setText("▾")
+        collapse.setAccessibleName("Collapse results")
+        collapse.setToolTip("Collapse results")
+        collapse.clicked.connect(lambda: self._set_validation_panel_expanded(False))
+        self._validation_tabs.setCornerWidget(collapse)
+
         self._validation_stack.addWidget(self._validation_collapsed_button)
-        self._validation_stack.addWidget(self._validation_panel)
+        self._validation_stack.addWidget(self._validation_tabs)
 
         dock = QDockWidget("", self)
         dock.setObjectName("ValidationDock")
@@ -1893,10 +1910,6 @@ class MainWindow(QMainWindow):
             if dock.objectName() == "ValidationDock":
                 return dock
         return None
-
-    def _on_validate_from_context_bar(self) -> None:
-        """Start a validation run from the compact command bar."""
-        self._trigger_validation()
 
     def _validation_binding(self) -> tuple[int, int, int, int]:
         return (self._document_generation, self._content_revision,
@@ -1948,8 +1961,9 @@ class MainWindow(QMainWindow):
             return
 
         self._ensure_validation_panel()
-        assert self._validation_panel is not None  # guaranteed by _ensure_validation_panel
-        self._set_validation_panel_expanded(True)
+        assert self._validation_panel is not None and self._validation_tabs is not None
+        self._validation_tabs.setCurrentWidget(self._validation_panel)
+        self._show_validation_panel()
 
         from bde_xbrl_editor.ui.widgets.validation_panel import ValidationWorker  # noqa: PLC0415
 
@@ -2086,7 +2100,8 @@ class MainWindow(QMainWindow):
             label = "Validation — passed"
         else:
             label = f"Validation — {report.error_count} error(s)"
-        self._set_validation_panel_expanded(True, label)
+        expanded = self._validation_stack is not None and self._validation_stack.currentIndex() == 1
+        self._set_validation_panel_expanded(expanded, label)
         if report.run_status is ValidationRunStatus.CANCELLED:
             status = "CANCELLED"
         else:

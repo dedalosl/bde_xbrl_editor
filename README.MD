@@ -411,8 +411,9 @@ conservar los ceros iniciales. Los datos silver no son aptos para presentar al B
 
 ### Comprobar la ubicación de hechos
 
-Con una instancia abierta, pulsa **Check fact placement** debajo de la barra
-de contexto, o usa **Validation → Check fact placement…**. El
+Con una instancia abierta, elige **Check fact placement…** desde el botón
+**Validate** o el menú **Validation**. El informe se abre en la pestaña
+**Fact placement** del panel inferior, junto a **Validation**. El
 panel distingue los hechos que el visor no muestra, los conceptos no
 reconocidos y los hechos visibles solo en una casilla dimensionalmente
 inválida. Incluye los datos del contexto y el XML original si está disponible.

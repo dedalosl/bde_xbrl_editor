@@ -1,4 +1,4 @@
-"""Virtualised auxiliary report for instance audit results."""
+"""Virtualised instance audit reports for the shared validation dock."""
 
 from threading import Event
 
@@ -14,7 +14,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QDockWidget,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -162,39 +161,47 @@ class InstanceAuditController(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.window = window
-        self.dock = None
+        self._pages = {}
         self.panel = None
         self.pending = None
         self._token = 0
         self._cancelled = Event()
         self._silver = False
+        self._running = False
 
-    def stop_run(self, *, hide=False):
+    def add_page(self, tabs, label, *, silver=False):
+        panel = InstanceAuditPanel(tabs)
+        panel.reset("Ejecuta la comprobación desde el menú Validate.")
+        panel.cancel.connect(self._cancel_run)
+        panel.navigate.connect(self.navigate)
+        tabs.addTab(panel, label)
+        self._pages[silver] = panel
+
+    def _cancel_run(self):
         self._token += 1
         self._cancelled.set()
         self.pending = None
-        if self.panel is not None:
-            self.panel.reset("Vuelve a ejecutar la comprobación para actualizar el informe.")
-        if hide and self.dock is not None:
-            self.dock.hide()
+        if self._running:
+            self.panel.reset("Comprobación cancelada.")
+        self._running = False
 
-    def open(self, operation, title, *, silver=False):
+    def stop_run(self):
+        self._cancel_run()
+        for page in self._pages.values():
+            page.reset("Ejecuta la comprobación desde el menú Validate.")
+
+    def open(self, operation, *, silver=False):
         window = self.window
         if window._current_instance is None or window._current_taxonomy is None:
             return
-        self.stop_run()
+        window._ensure_validation_panel()
+        self._cancel_run()
         self._silver = silver
-        if self.dock is None:
-            self.dock = QDockWidget(window)
-            self.dock.setObjectName("InstanceAuditDock")
-            self.panel = InstanceAuditPanel(self.dock)
-            self.dock.setWidget(self.panel)
-            window.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.dock)
-            self.panel.cancel.connect(self.stop_run)
-            self.panel.navigate.connect(self.navigate)
-        self.dock.setWindowTitle(title)
+        self.panel = self._pages[silver]
         self.panel.reset("Preparando comprobación…", running=True)
-        self.dock.show()
+        window._validation_tabs.setCurrentWidget(self.panel)
+        window._show_validation_panel()
+        self._running = True
         self._cancelled = Event()
         job = _AuditJob(self._token, operation, audit_snapshot(window._current_instance),
                         window._current_taxonomy, window._current_language_preference(), self._cancelled)
@@ -211,6 +218,7 @@ class InstanceAuditController(QObject):
     def _complete(self, token, result, error):
         if token != self._token:
             return
+        self._running = False
         if error or result is None:
             self.panel.reset(f"No se pudo completar la comprobación: {error}" if error else "Comprobación cancelada.")
         else:

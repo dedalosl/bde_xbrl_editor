@@ -1,6 +1,7 @@
 from dataclasses import replace
 
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import QDockWidget, QPushButton
 
 from bde_xbrl_editor.instance.models import Fact, OrphanedFact
 from bde_xbrl_editor.instance.silver import populate_silver
@@ -56,12 +57,30 @@ def test_audit_panel_navigates_to_the_exact_invalid_cell(qtbot, monkeypatch, tmp
     assert not window._placement_action.isEnabled()
     window._current_taxonomy = tax
     window._load_instance(instance)
-    check = next(b for b in window.findChildren(QPushButton) if b.text() == "Check fact placement")
-    qtbot.waitUntil(check.isVisible)
-    assert check.isEnabled()
+    button = window.findChild(QPushButton, "InstanceValidationMenuButton")
+    qtbot.waitUntil(button.isVisible)
+    assert window._validate_action in button.menu().actions()
+    assert window._placement_action in button.menu().actions()
     assert window._placement_action.isEnabled()
-    check.click()
+    with qtbot.waitSignal(button.menu().aboutToShow):
+        # A QPushButton may enter a nested event loop while its menu is open.
+        QTimer.singleShot(100, button.menu().hide)
+        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    # Use the same QAction exposed by both menus.
+    button.menu().actions()[1].trigger()
     qtbot.waitUntil(lambda: window._instance_audit.panel.model.rowCount() == 1, timeout=6000)
+    dock = window.findChild(QDockWidget, "ValidationDock")
+    assert len(window.findChildren(QDockWidget)) == 1
+    assert window._validation_tabs.currentWidget() is window._instance_audit.panel
+    assert window._instance_audit.panel.isVisible()
+    assert not window._validation_panel.isVisible()
+    assert 220 <= dock.height() <= 420
+    shared_height = dock.height()
+    window._validation_tabs.setCurrentWidget(window._validation_panel)
+    assert window._validation_panel.isVisible()
+    assert dock.height() == shared_height
+    assert not window._instance_audit.panel.isVisible()
+    window._validation_tabs.setCurrentWidget(window._instance_audit.panel)
     panel = window._instance_audit.panel
     panel.go.click()
     qtbot.waitUntil(lambda: window._table_view._layout is not None, timeout=6000)
