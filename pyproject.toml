@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bde-xbrl-editor"
-version = "0.1.1"
+version = "0.1.10"
 description = "BDE XBRL Editor — desktop application for creating, editing, and validating XBRL financial reporting documents for Banco de España taxonomies"
 readme = "README.MD"
 requires-python = ">=3.13"
