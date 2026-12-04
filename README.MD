@@ -370,6 +370,15 @@ La descarga no extrae ni sobrescribe la caché de carpetas. Una copia que no
 tenga registro previo y coincida en tamaño establece una referencia inicial:
 eso no certifica que sus bytes coincidan con los del servidor.
 
+### Leer operandos de validación
+
+En **VAL**, selecciona una regla para ver sus operandos en filas plegables.
+Los datos muestran la etiqueta del concepto cuando está disponible. Despliega
+una fila para ver los filtros, el periodo, la unidad y el valor alternativo;
+**Ver detalles técnicos** muestra los identificadores originales. También se
+distinguen las variables calculadas y los parámetros. **Copiar** conserva
+la fórmula original e **Ir a la tabla** mantiene la navegación de la regla.
+
 ### Creacion y edicion de instancias
 
 En la primera pantalla de **New Instance…**, indica la entidad presentada,

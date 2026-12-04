@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from bde_xbrl_editor.taxonomy.label_resolver import LabelResolver
 from bde_xbrl_editor.taxonomy.models import (
     BooleanFilterDefinition,
     ConsistencyAssertionDefinition,
@@ -135,3 +136,117 @@ def build_formula_display_details(assertion: FormulaAssertion) -> FormulaDisplay
         operands_text=format_operand_details(assertion.variables),
         precondition=assertion.precondition_xpath or "—",
     )
+
+
+@dataclass(frozen=True)
+class OperandSummary:
+    """One operand's readable filters and original identifiers, separate from evaluation."""
+
+    name: str
+    caption: str
+    rows: tuple[tuple[str, str], ...] = ()
+    technical: tuple[str, ...] = ()
+
+
+def build_operand_summaries(
+    assertion: FormulaAssertion, labels: LabelResolver | None,
+) -> tuple[OperandSummary, ...]:
+    def name(qname: QName) -> str:
+        label = labels.resolve(qname) if labels is not None else str(qname)
+        return label if label != str(qname) else qname.local_name
+
+    def qname_text(qname: QName) -> str:
+        return f"{{{qname.namespace}}}{qname.local_name}" if qname.namespace else qname.local_name
+
+    def readable(condition, depth: int = 0) -> str:
+        if isinstance(condition, DimensionFilter):
+            dimension = name(condition.dimension_qname)
+            keys = tuple(map(name, condition.member_qnames))
+            values = ", ".join(keys)
+            if not values:
+                return f"{dimension}: {'ausente' if condition.exclude else 'presente'}"
+            if condition.member_axis:
+                operator = "excluye" if condition.exclude else "selecciona"
+                return f"{dimension}: {operator} {values} (eje: {condition.member_axis})"
+            if len(keys) > 1:
+                return f"{dimension}: {'ninguno de' if condition.exclude else 'uno de'} {values}"
+            return f"{dimension} {'≠' if condition.exclude else '='} {values}"
+        if isinstance(condition, TypedDimensionFilter):
+            return f"{name(condition.dimension_qname)}: {'ausente' if condition.exclude else 'presente'}"
+        if isinstance(condition, XPathFilterDefinition):
+            prefix = "No se cumple" if condition.complement else "Se cumple"
+            return f"{prefix}: {condition.xpath_expr}"
+        if isinstance(condition, BooleanFilterDefinition):
+            group = "Todas las condiciones" if condition.filter_type == "and" else "Alguna condición"
+            if condition.complement:
+                group = f"No ({group.lower()})"
+            children = [
+                "  " * depth + "• " + readable(child, depth + 1)
+                for child in condition.children
+            ]
+            return "\n".join((group + ":", *children)) if children else group + ": sin filtros definidos"
+        return str(condition)
+
+    def identifiers(condition) -> list[str]:
+        if isinstance(condition, DimensionFilter):
+            result = [qname_text(condition.dimension_qname), *map(qname_text, condition.member_qnames)]
+            result.extend(v for v in (condition.member_linkrole, condition.member_arcrole) if v)
+            return result
+        if isinstance(condition, TypedDimensionFilter):
+            return [qname_text(condition.dimension_qname)]
+        if isinstance(condition, BooleanFilterDefinition):
+            return [item for child in condition.children for item in identifiers(child)]
+        return []
+
+    summaries: list[OperandSummary] = []
+    for variable in assertion.variables:
+        concept = variable.concept_filter
+        caption = name(concept) if concept is not None else "Hecho sin concepto fijo"
+        if variable.bind_as_sequence:
+            caption += " · Secuencia"
+        rows: list[tuple[str, str]] = []
+        technical = [qname_text(concept)] if concept is not None else []
+        if variable.period_filter:
+            rows.append(("Periodo", "Instante" if variable.period_filter == "instant" else "Duración"))
+        if variable.unit_filter is not None:
+            rows.append(("Unidad", ("Distinta de " if variable.unit_filter_exclude else "")
+                         + name(variable.unit_filter)))
+            technical.append(qname_text(variable.unit_filter))
+        for title, conditions in (
+            ("Dimensión", variable.dimension_filters), ("Dimensión tipada", variable.typed_dimension_filters),
+            ("Filtro XPath", variable.xpath_filters), ("Grupo lógico", variable.boolean_filters),
+        ):
+            rows.extend((title, readable(condition)) for condition in conditions)
+            technical.extend(value for condition in conditions for value in identifiers(condition))
+        if variable.fallback_value is not None:
+            rows.append(("Si no hay coincidencias", variable.fallback_value))
+        if variable.nils:
+            rows.append(("Valores nulos", "Admitidos"))
+        if variable.matches:
+            technical.append("matches=true")
+        for resource in variable.filter_resources:
+            reference = f" · ${resource.variable.lstrip('$')}" if resource.variable else ""
+            xpath = f": {resource.test_xpath}" if resource.test_xpath else ""
+            technical.append(f"{'NOT ' if resource.complement else ''}{resource.local_name}{reference}{xpath}")
+        summaries.append(OperandSummary(
+            variable.variable_name, caption, tuple(rows), tuple(dict.fromkeys(technical)),
+        ))
+
+    for variable in assertion.general_variables:
+        rows = [("Selección XPath", variable.select_xpath)]
+        if variable.fallback_value is not None:
+            rows.append(("Alternativa", variable.fallback_value))
+        caption = "Variable calculada · Secuencia" if variable.bind_as_sequence else "Variable calculada"
+        summaries.append(OperandSummary(variable.variable_name, caption, tuple(rows)))
+
+    for parameter in assertion.parameters:
+        rows = [("Obligatorio", "Sí" if parameter.required else "No")]
+        if parameter.select_xpath is not None:
+            rows.append(("Selección XPath", parameter.select_xpath))
+        if parameter.as_type is not None:
+            rows.append(("Tipo", parameter.as_type))
+        summaries.append(OperandSummary(
+            parameter.arc_name or parameter.parameter_name, "Parámetro", tuple(rows),
+        ))
+
+    return tuple(summaries)

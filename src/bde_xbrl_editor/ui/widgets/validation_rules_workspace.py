@@ -28,7 +28,12 @@ from PySide6.QtWidgets import (
 from bde_xbrl_editor.taxonomy.models import FormulaAssertion, TaxonomyStructure
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
-from bde_xbrl_editor.validation.formula.details import build_formula_display_details
+from bde_xbrl_editor.ui.widgets.validation_operands import ValidationOperands
+from bde_xbrl_editor.validation.formula.details import (
+    build_operand_summaries,
+    format_assertion_expression,
+    format_assertion_type,
+)
 
 _COLUMNS = ("Código", "Regla", "Tabla", "Severidad")
 
@@ -253,9 +258,9 @@ class ValidationRulesWorkspace(QWidget):
         body.addLayout(formula_bar)
         self._expression = self._code_box(68)
         body.addWidget(self._expression)
-        body.addWidget(QLabel("Operandos"))
-        self._operands = self._code_box()
-        self._operands.setMinimumHeight(100)
+        self._operands_title = QLabel("Operandos")
+        body.addWidget(self._operands_title)
+        self._operands = ValidationOperands()
         self._operands.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         body.addWidget(self._operands, stretch=1)
         self._precondition_title = QLabel("Precondición")
@@ -289,6 +294,7 @@ class ValidationRulesWorkspace(QWidget):
         return box
 
     def set_taxonomy(self, taxonomy: TaxonomyStructure) -> None:
+        self._labels = taxonomy.labels
         self._pending = getattr(taxonomy, "deferred_formula_plan", None) is not None
         if not self._pending:
             self._progress = ""
@@ -355,23 +361,29 @@ class ValidationRulesWorkspace(QWidget):
             self._id.setText("Detalle de la regla")
             self._description.setText("Selecciona una regla para inspeccionarla.")
             self._meta.clear()
-            for box in (self._expression, self._operands, self._precondition):
+            for box in (self._expression, self._precondition):
                 box.clear()
+            self._operands_title.setText("Operandos")
+            self._operands.set_operands(None)
             self._copy.setEnabled(False)
             self._precondition_title.hide()
             self._precondition.hide()
             return
-        details = build_formula_display_details(row.assertion)
-        self._id.setText(row.assertion.assertion_id)
+        assertion = row.assertion
+        expression = format_assertion_expression(assertion)
+        precondition = assertion.precondition_xpath or "—"
+        self._id.setText(assertion.assertion_id)
         self._description.setText(row.description)
-        self._meta.setText(f"{details.assertion_type}  ·  {row.severity}  ·  Tabla: {row.table_label}")
-        self._expression.setPlainText(details.expression)
-        self._operands.setPlainText(details.operands_text)
-        self._precondition.setPlainText(details.precondition)
-        has_precondition = details.precondition not in ("", "—")
+        self._meta.setText(f"{format_assertion_type(assertion)}  ·  {row.severity}  ·  Tabla: {row.table_label}")
+        self._expression.setPlainText(expression)
+        operands = build_operand_summaries(assertion, self._labels)
+        self._operands_title.setText(f"Operandos ({len(operands)})")
+        self._operands.set_operands(assertion.assertion_id, operands)
+        self._precondition.setPlainText(precondition)
+        has_precondition = precondition != "—"
         self._precondition_title.setVisible(has_precondition)
         self._precondition.setVisible(has_precondition)
-        self._copy.setEnabled(details.expression != "—")
+        self._copy.setEnabled(expression != "—")
 
     def _go_to_table(self) -> None:
         row = self._selected()
