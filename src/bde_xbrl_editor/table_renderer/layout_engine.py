@@ -778,6 +778,7 @@ class TableLayoutEngine:
                             cell.fact_value = result.fact_value
                             cell.fact_decimals = result.fact_decimals
                             cell.is_duplicate = result.duplicate_count > 1
+                            cell.displayed_fact_index = result.fact_index
 
             table_label = (
                 _preferred_variant(getattr(table, "label_variants", ()), lang_pref)
@@ -814,6 +815,7 @@ class TableLayoutEngine:
                     cell.fact_value = None
                     cell.fact_decimals = None
                     cell.is_duplicate = False
+                    cell.displayed_fact_index = None
             return layout
 
         if self._fact_mapper is None:
@@ -829,8 +831,10 @@ class TableLayoutEngine:
                     cell.fact_value = result.fact_value
                     cell.fact_decimals = result.fact_decimals
                     cell.is_duplicate = result.duplicate_count > 1
+                    cell.displayed_fact_index = result.fact_index
                 else:
                     cell.fact_value = None
                     cell.fact_decimals = None
                     cell.is_duplicate = False
+                    cell.displayed_fact_index = None
         return layout

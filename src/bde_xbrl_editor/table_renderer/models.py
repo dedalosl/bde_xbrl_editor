@@ -76,6 +76,7 @@ class BodyCell:
     open_dimension_info: tuple[Any, ...] = field(default_factory=tuple)
     fact_options: tuple[str, ...] = field(default_factory=tuple)
     dimensional_issue: str = ""
+    displayed_fact_index: int | None = None  # index of the actual rendered value
 
 
 @dataclass
@@ -95,6 +96,7 @@ class FactMatchResult:
     fact_value: str | None = None
     fact_decimals: str | None = None
     duplicate_count: int = 0
+    fact_index: int | None = None
 
 
 @dataclass

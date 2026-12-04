@@ -42,6 +42,7 @@ from bde_xbrl_editor.performance import (
 )
 from bde_xbrl_editor.taxonomy import TaxonomyCache, TaxonomyLoader, TaxonomyStructure
 from bde_xbrl_editor.ui import theme
+from bde_xbrl_editor.ui.instance_audit import audit_fact_placement
 from bde_xbrl_editor.ui.loading import (
     FormulaHydrationWorker,
     InstanceLoadWorker,
@@ -51,6 +52,7 @@ from bde_xbrl_editor.ui.package_monitor import PackageMonitor
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.activity_sidebar import ActivitySidebar
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
+from bde_xbrl_editor.ui.widgets.instance_audit_panel import InstanceAuditController
 from bde_xbrl_editor.ui.widgets.loader_settings_dialog import (
     LoaderSettingsDialog,
     load_decimal_separator,
@@ -190,6 +192,7 @@ class MainWindow(QMainWindow):
         self._validation_collapsed_button: QPushButton | None = None
         self._pending_validation_navigation = None
 
+        self._instance_audit = InstanceAuditController(self)
         self._setup_menu()
         self._setup_central()
         self._setup_statusbar()
@@ -455,6 +458,12 @@ class MainWindow(QMainWindow):
         self._validate_action.setEnabled(False)
         self._validate_action.triggered.connect(self._trigger_validation)
 
+        self._placement_action = validation_menu.addAction("Check fact placement…")
+        self._placement_action.setEnabled(False)
+        self._placement_action.triggered.connect(
+            lambda: self._instance_audit.open(audit_fact_placement, "Ubicación de hechos")
+        )
+
         self._show_validation_panel_action = validation_menu.addAction("Show Validation Panel")
         self._show_validation_panel_action.setEnabled(False)
         self._show_validation_panel_action.triggered.connect(self._show_validation_panel)
@@ -466,6 +475,8 @@ class MainWindow(QMainWindow):
     def _clear_browser_view_refs(self) -> None:
         """Drop references to Qt-owned browser widgets before replacing the central view."""
         self._document_generation += 1
+        self._instance_audit.stop_run(hide=True)
+        self._placement_action.setEnabled(False)
         if self._validation_panel is not None:
             self._validation_panel.clear()
         self._cleanup_validation_thread(cancel=True)
@@ -1335,6 +1346,7 @@ class MainWindow(QMainWindow):
         self._clear_browser_view_refs()
 
         self._current_instance = instance
+        self._placement_action.setEnabled(True)
         self._editor = InstanceEditorAdapter(instance, parent=self)
         self._connect_document_signal(self._editor.changes_made, self._editor, "_on_changes_made")
         self._connect_document_signal(self._editor.filing_indicators_changed, self._editor, "_on_filing_indicators_changed")
@@ -1571,6 +1583,7 @@ class MainWindow(QMainWindow):
     # ------------------------------------------------------------------
 
     def _on_table_selected(self, table) -> None:
+        self._instance_audit.pending = None
         if self._table_view is None or self._current_taxonomy is None:
             return
         if self._rules_workspace is not None:
@@ -1646,12 +1659,14 @@ class MainWindow(QMainWindow):
                         f"{len(self._current_taxonomy.concepts)} concepts, {len(self._current_taxonomy.tables)} tables — {timing_text}"
                     )
             self._pending_initial_table_started_at = None
+        self._instance_audit.layout_ready(layout)
         if self._pending_validation_navigation is not None:
             context_ref, finding = self._pending_validation_navigation
             self._pending_validation_navigation = None
             self._on_navigate_to_cell(context_ref, finding)
 
     def _on_changes_made(self) -> None:
+        self._instance_audit.stop_run()
         self._invalidate_validation()
         self.setWindowModified(True)
         if self._sidebar is not None and isValid(self._sidebar) and self._current_instance is not None and self._current_taxonomy is not None:
@@ -1750,6 +1765,7 @@ class MainWindow(QMainWindow):
             self._sidebar.set_instance_editing_enabled(enabled)
 
     def _on_filing_indicators_changed(self) -> None:
+        self._instance_audit.stop_run()
         self._invalidate_validation()
         self.setWindowModified(True)
         if self._sidebar is not None and isValid(self._sidebar) and self._current_instance is not None and self._current_taxonomy is not None:
