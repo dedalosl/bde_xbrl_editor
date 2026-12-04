@@ -4,13 +4,15 @@ from dataclasses import replace
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import Mock
+from zipfile import ZipFile
 
 import pytest
 
 from bde_xbrl_editor.instance.parser import InstanceParser
-from bde_xbrl_editor.taxonomy import LoaderSettings, TaxonomyCache, TaxonomyLoader
+from bde_xbrl_editor.taxonomy import LoaderSettings, TaxonomyCache, TaxonomyLoader, zip_cache
 from bde_xbrl_editor.taxonomy.models import Concept, QName, TaxonomyMetadata, TaxonomyStructure
 from bde_xbrl_editor.ui import loading
+from tests.unit.taxonomy.test_persistent_cache import ENTRY, RULES
 
 AMOUNT = QName("urn:test", "Amount")
 EXTRA = QName("urn:test", "Extra")
@@ -360,3 +362,77 @@ def test_legacy_warm_taxonomy_can_hydrate_real_deferred_formula(monkeypatch, tmp
     assert not hasattr(legacy, "instance_dts_roots")
     assert legacy.formula_assertion_set.assertions == ()
     loader._do_load.assert_not_called()
+
+
+@pytest.mark.parametrize("cache_mode", ["zip", "folders"])
+def test_cold_instance_can_load_deferred_formulas_after_process_exit(
+    qtbot, monkeypatch, tmp_path, cache_mode,
+):
+    monkeypatch.delenv("BDE_XBRL_PARSED_CACHE_DIR", raising=False)
+    monkeypatch.setattr(zip_cache, "_stage", None)
+    root = tmp_path / "source"
+    entry_xml = (
+        ENTRY.format(formula="rules.xml")
+        .replace("http://example.test/tax", "urn:test")
+        .replace('xbrli:periodType="duration"', 'xbrli:periodType="instant"')
+    )
+    catalog = {"https://taxonomy.example.test": root}
+    if cache_mode == "zip":
+        root = root.with_suffix(".zip")
+        catalog["https://taxonomy.example.test"] = root
+        with ZipFile(root, "w") as archive:
+            archive.writestr("entry.xsd", entry_xml)
+            archive.writestr("rules.xml", RULES)
+    else:
+        root.mkdir()
+        (root / "entry.xsd").write_text(entry_xml, encoding="utf-8")
+        (root / "rules.xml").write_text(RULES, encoding="utf-8")
+
+    path = instance_file(tmp_path)
+    path.write_text(
+        path.read_text().replace('xlink:href="b.xsd"', 'xlink:href="https://taxonomy.example.test/entry.xsd"'),
+        encoding="utf-8",
+    )
+    settings = LoaderSettings(cache_mode=cache_mode, defer_formula_assertions=True, local_catalog=catalog)
+    cache = TaxonomyCache()
+    worker = loading.InstanceLoadWorker(cache, settings, path)
+    errors = []
+    worker.error.connect(errors.append)
+    with qtbot.waitSignal(worker.finished, timeout=1000) as completed:
+        worker.run()
+
+    assert not errors
+    assert worker._process is None
+    instance, structure = completed.args
+    assert [(fact.concept, fact.value) for fact in instance.facts] == [(AMOUNT, "1234.56")]
+    assert not structure.formula_assertion_set.assertions
+    plan = structure.deferred_formula_plan
+    assert plan is not None and len(plan.formula_paths) == 1
+    assert structure.metadata.entry_point_path.is_file()
+    assert all(path.is_file() for path in plan.formula_paths)
+    if cache_mode == "zip":
+        assert zip_cache.is_staged(structure.metadata.entry_point_path)
+    else:
+        assert zip_cache.current_stage_directory() is None
+
+    loader = TaxonomyLoader(cache=cache, settings=settings)
+    rule_worker = loading.FormulaHydrationWorker(loader, structure)
+    with qtbot.waitSignal(rule_worker.finished, timeout=1000) as hydrated:
+        rule_worker.run()
+    updated, = hydrated.args
+    assert {rule.assertion_id for rule in updated.formula_assertion_set.assertions} == {"a", "b"}
+    assert updated.deferred_formula_plan is None
+
+
+def test_missing_deferred_formula_file_is_not_reported_as_zero_rules(tmp_path, monkeypatch):
+    monkeypatch.delenv("BDE_XBRL_PARSED_CACHE_DIR", raising=False)
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(ENTRY.format(formula="rules.xml"), encoding="utf-8")
+    rules = tmp_path / "rules.xml"
+    rules.write_text(RULES, encoding="utf-8")
+    loader = TaxonomyLoader(TaxonomyCache(), LoaderSettings(defer_formula_assertions=True))
+    structure = loader.load(entry)
+    assert structure.deferred_formula_plan is not None
+    rules.unlink()
+    with pytest.raises(FileNotFoundError, match="Validation linkbase unavailable: rules.xml"):
+        loader.hydrate_deferred_formula_assertions(structure)
