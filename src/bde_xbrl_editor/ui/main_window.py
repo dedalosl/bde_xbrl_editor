@@ -47,6 +47,7 @@ from bde_xbrl_editor.ui.loading import (
     InstanceLoadWorker,
     MissingTaxonomyPackagesThread,
 )
+from bde_xbrl_editor.ui.package_monitor import PackageMonitor
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.activity_sidebar import ActivitySidebar
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
@@ -149,6 +150,8 @@ class MainWindow(QMainWindow):
             load_saved_settings(), defer_formula_assertions=True, background_snapshot_writes=True,
         )
         self._package_install_thread: MissingTaxonomyPackagesThread | None = None
+        self._package_monitor = PackageMonitor(self)
+        self._package_monitor.changed.connect(self._refresh_package_updates)
         self._decimal_separator = load_decimal_separator()
         self._current_taxonomy: TaxonomyStructure | None = None
         self._current_instance = None  # XbrlInstance | None
@@ -190,7 +193,10 @@ class MainWindow(QMainWindow):
         self._setup_menu()
         self._setup_central()
         self._setup_statusbar()
+        self._refresh_package_updates()
         self._install_missing_taxonomy_packages()
+        if self._settings.check_bde_packages_on_startup:
+            QTimer.singleShot(0, self._start_package_check)
 
     def showEvent(self, event) -> None:  # type: ignore[override]
         super().showEvent(event)
@@ -541,6 +547,7 @@ class MainWindow(QMainWindow):
             shutdown()
 
     def _shutdown_background_tasks(self) -> None:
+        self._package_monitor.stop()
         if self._package_install_thread is not None:
             thread = self._package_install_thread
             self._package_install_thread = None
@@ -593,6 +600,7 @@ class MainWindow(QMainWindow):
         widget.settings_changed.connect(self._on_loader_settings_changed)
         if isinstance(widget, TaxonomyCatalogLoaderWidget):
             widget.status_message_changed.connect(self._on_loader_status_message)
+            widget.set_package_observations(self._package_monitor.observations)
         if path is not None:
             if isinstance(widget, TaxonomyLoaderWidget):
                 widget._path_edit.setText(path)
@@ -607,6 +615,10 @@ class MainWindow(QMainWindow):
         self._package_install_status = CompactLabel()
         self._status.addPermanentWidget(self._package_install_status)
         self._package_install_status.hide()
+        self._package_updates_button = QPushButton("Actualizar paquetes del BdE…")
+        self._package_updates_button.clicked.connect(self._confirm_package_updates)
+        self._status.addPermanentWidget(self._package_updates_button)
+        self._package_updates_button.hide()
         self._status.showMessage("No taxonomy loaded")
 
     def _on_loader_status_message(self, message: str) -> None:
@@ -640,6 +652,7 @@ class MainWindow(QMainWindow):
                 self._loader_widget._loader = TaxonomyLoader(
                     cache=self._cache, settings=self._settings
                 )
+            self._refresh_package_updates()
             self._install_missing_taxonomy_packages()
 
     def _on_loader_settings_changed(self) -> None:
@@ -648,25 +661,61 @@ class MainWindow(QMainWindow):
         )
         self._apply_decimal_separator(load_decimal_separator())
         self._show_loader_widget()
+        self._refresh_package_updates()
         self._install_missing_taxonomy_packages()
+
+    def _start_package_check(self) -> None:
+        if self._settings.check_bde_packages_on_startup:
+            self._package_monitor.start()
+
+    def _refresh_package_updates(self) -> None:
+        if not self._settings.check_bde_packages_on_startup:
+            self._package_monitor.stop()
+        available = self._package_monitor.available() if self._settings.check_bde_packages_on_startup else ()
+        button = self._package_updates_button
+        button.setVisible(bool(available))
+        button.setEnabled(self._package_install_thread is None)
+        button.setToolTip(", ".join(item.label for item in available))
+        widget = self._loader_widget
+        if isinstance(widget, TaxonomyCatalogLoaderWidget) and isValid(widget):
+            widget.set_package_observations(self._package_monitor.observations)
+
+    def _confirm_package_updates(self) -> None:
+        if not self._settings.check_bde_packages_on_startup or self._package_install_thread is not None:
+            return
+        packages = self._package_monitor.available()
+        if not packages:
+            return
+        names = "\n".join(item.label for item in packages)
+        message = f"¿Descargar y verificar estos paquetes del BdE?\n\n{names}"
+        if self._settings.cache_mode == "folders":
+            message += "\n\nLas carpetas de caché no cambiarán. Activa ZIP / 7z para usar los paquetes."
+        if QMessageBox.question(self, "Paquetes del BdE", message) != QMessageBox.StandardButton.Yes:
+            return
+        thread = MissingTaxonomyPackagesThread(parent=self, selected=packages)
+        self._start_package_install(thread)
 
     def _install_missing_taxonomy_packages(self) -> None:
         thread = self._package_install_thread
-        if self._settings.cache_mode != "zip":
-            if thread is not None:
+        if self._settings.cache_mode != "zip" or self._settings.check_bde_packages_on_startup:
+            if thread is not None and thread.selected is None:
                 thread.cancelled.set()
             self._package_install_status.hide()
             return
         if thread is not None:
             return
-        thread = MissingTaxonomyPackagesThread(self._settings.local_catalog, parent=self)
+        self._start_package_install(MissingTaxonomyPackagesThread(self._settings.local_catalog, parent=self))
+
+    def _start_package_install(self, thread: MissingTaxonomyPackagesThread) -> None:
         self._package_install_thread = thread
+        self._package_updates_button.setEnabled(False)
         thread.progress.connect(self._on_taxonomy_package_progress, Qt.ConnectionType.QueuedConnection)
         thread.finished.connect(self._on_taxonomy_packages_installed)
         thread.start()
 
     def _on_taxonomy_package_progress(self, message: str) -> None:
-        if self._package_install_thread is None or self._settings.cache_mode != "zip":
+        thread = self._package_install_thread
+        if thread is None or (thread.selected is None and self._settings.cache_mode != "zip"):
             return
         self._package_install_status.setText(message)
         self._package_install_status.setToolTip("Preparación en segundo plano.")
@@ -678,11 +727,13 @@ class MainWindow(QMainWindow):
             return
         result = thread.result
         cancelled = thread.cancelled.is_set()
+        selected = thread.selected is not None
         self._package_install_thread = None
         thread.deleteLater()
         if result.installed:
             self._cache.clear()
-        if self._settings.cache_mode != "zip":
+        self._refresh_package_updates()
+        if not selected and self._settings.cache_mode != "zip":
             return
         if cancelled:
             self._install_missing_taxonomy_packages()
@@ -690,9 +741,9 @@ class MainWindow(QMainWindow):
                 return
         if result.failed:
             self._package_install_status.setText("Quedan paquetes de taxonomías pendientes")
-            self._package_install_status.setToolTip(
-                "\n".join(result.failed) + "\nVuelve a guardar los ajustes para reintentar."
-            )
+            retry = ("Usa el botón de actualización para reintentar." if selected
+                     else "Vuelve a guardar los ajustes para reintentar.")
+            self._package_install_status.setToolTip("\n".join((*result.failed, retry)))
         elif result.installed or result.prepared:
             self._package_install_status.setText("Caché comprimida lista")
             names = dict.fromkeys((*result.installed, *result.prepared))

@@ -36,7 +36,7 @@ from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile, TaxonomyCatalogD
 _MAX_PACKAGE = 10 * 1024**3
 _CHUNK = 1024**2
 _SYNC_LOCK = Lock()
-_OFFICIAL_URLS = {
+OFFICIAL_PACKAGE_URLS = {
     name: f"https://www.bde.es/es/fr/documentacion/taxonomias/{name[:-4]}/{name}"
     for name in PACKAGE_HOSTS
 }
@@ -87,7 +87,7 @@ def _revision(item: ModuleFile) -> tuple[object, ...]:
 
 def _download(
     url: str, target: Path, should_cancel: Callable[[], bool], report: Callable[[str], None],
-) -> None:
+) -> ModuleFile:
     if package_name(url) != target.name:
         raise ValueError("URL de paquete del BdE no reconocida.")
     temporary: Path | None = None
@@ -104,6 +104,10 @@ def _download(
                 size = int(raw_size) if raw_size is not None else None
                 if size is not None and not 0 < size <= _MAX_PACKAGE:
                     raise OSError("Tamaño del paquete fuera del límite.")
+                metadata = ModuleFile(
+                    url=url, etag=response.headers.get("ETag"),
+                    last_modified=response.headers.get("Last-Modified"), content_length=size,
+                )
                 written = 0
                 while not should_cancel():
                     chunk = response.read(_CHUNK)
@@ -134,6 +138,7 @@ def _download(
         if should_cancel():
             raise InterruptedError("Descarga cancelada.")
         install_managed_archive(temporary, target, derived)
+        return metadata
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -164,7 +169,7 @@ def _validate_zip(path: Path, package: str, should_cancel: Callable[[], bool]) -
 
 def missing_managed_packages(root: Path | None = None) -> tuple[str, ...]:
     directory = root if root is not None else managed_zip_dir()
-    return tuple(name for name in _OFFICIAL_URLS if not (directory / name).is_file())
+    return tuple(name for name in OFFICIAL_PACKAGE_URLS if not (directory / name).is_file())
 
 
 @contextlib.contextmanager
@@ -197,7 +202,7 @@ def sync_missing_packages(
                 break
             try:
                 directory.mkdir(parents=True, exist_ok=True)
-                _download(_OFFICIAL_URLS[name], directory / name, should_cancel, report)
+                _download(OFFICIAL_PACKAGE_URLS[name], directory / name, should_cancel, report)
                 installed.append(name)
             except InterruptedError:
                 break
@@ -243,6 +248,46 @@ def sync_changed_packages(
                 with contextlib.suppress(OSError):
                     stamp.write_text(signature, encoding="utf-8")
                     pending.unlink(missing_ok=True)
+            except InterruptedError:
+                break
+            except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
+                failed.append(f"{name}: {exc}")
+    return PackageSyncResult(tuple(installed), tuple(failed))
+
+
+def sync_selected_packages(
+    packages: tuple[ModuleFile, ...],
+    *,
+    root: Path | None = None,
+    should_cancel: Callable[[], bool] = lambda: False,
+    report: Callable[[str], None] = lambda _message: None,
+) -> PackageSyncResult:
+    """Download only the packages explicitly approved by the operator."""
+    directory = root if root is not None else managed_zip_dir()
+    installed, failed = [], []
+    with _serialized_sync(should_cancel) as active:
+        if not active:
+            return PackageSyncResult()
+        for item in packages:
+            if should_cancel():
+                break
+            name = package_name(item.url)
+            if name is None:
+                continue
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+                actual = _download(item.url, directory / name, should_cancel, report)
+                installed.append(name)
+                with contextlib.suppress(OSError):
+                    receipt = ModuleFile(
+                        url=item.url, etag=actual.etag or item.etag,
+                        last_modified=actual.last_modified or item.last_modified,
+                        content_length=actual.content_length or (directory / name).stat().st_size,
+                    )
+                    (directory / (name + ".revision")).write_text(
+                        json.dumps(_revision(receipt)), encoding="utf-8",
+                    )
+                    (directory / (name + ".pending")).unlink(missing_ok=True)
             except InterruptedError:
                 break
             except (OSError, ValueError, BadZipFile, RuntimeError) as exc:
