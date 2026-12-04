@@ -25,6 +25,7 @@ class FactMapper:
     def __init__(self, taxonomy: TaxonomyStructure) -> None:
         self._taxonomy = taxonomy
         self._indexed_instance_id: int | None = None
+        self._fact_indexes: dict[int, int] = {}
         # Per concept: facts with precomputed normalised explicit/typed dims (no Agrupacion).
         self._facts_by_concept: dict[QName, list[tuple[Fact, dict[QName, QName], dict[QName, str]]]] = {}
 
@@ -180,6 +181,7 @@ class FactMapper:
             return
 
         by_concept: dict[QName, list[tuple[Fact, dict[QName, QName], dict[QName, str]]]] = {}
+        self._fact_indexes = {id(fact): index for index, fact in enumerate(instance.facts)}
         for fact in instance.facts:
             bindings = self._fact_context_bindings(instance, fact)
             if bindings is None:
@@ -220,19 +222,13 @@ class FactMapper:
         count = len(matching)
         if count == 0:
             return FactMatchResult(matched=False, duplicate_count=0)
-        if count == 1:
-            fact = matching[0]
-            return FactMatchResult(
-                matched=True,
-                fact_value=fact.value,
-                fact_decimals=fact.decimals,
-                duplicate_count=1,
-            )
-        # Multiple matches — true table-level duplicate
+        # The grid displays the first match; an equally matching second
+        # fact does not acquire a location unless another cell displays it.
         fact = matching[0]
         return FactMatchResult(
             matched=True,
             fact_value=fact.value,
             fact_decimals=fact.decimals,
             duplicate_count=count,
+            fact_index=self._fact_indexes[id(fact)],
         )

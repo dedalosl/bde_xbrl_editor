@@ -873,6 +873,7 @@ def _append_open_rows_to_layout(
                             cell.fact_value = result.fact_value
                             cell.fact_decimals = result.fact_decimals
                             cell.is_duplicate = result.duplicate_count > 1
+                            cell.displayed_fact_index = result.fact_index
                     inserted_dynamic_rows += 1
                 row_cells.append(cell)
 
@@ -1279,6 +1280,7 @@ def _append_open_aspect_rows_to_layout(
                     cell.fact_value = result.fact_value
                     cell.fact_decimals = result.fact_decimals
                     cell.is_duplicate = result.duplicate_count > 1
+                    cell.displayed_fact_index = result.fact_index
             row_cells.append(cell)
         body_rows.append(row_cells)
 
@@ -1428,6 +1430,25 @@ def _collect_filtered_z_members(
                             collected.append(expanded_member)
 
     return filtered_members
+
+
+def materialize_open_rows(
+    layout: ComputedTableLayout, *, table: TableDefinitionPWD | None,
+    taxonomy: TaxonomyStructure | None, instance: XbrlInstance | None,
+    aspect_rows: list[dict[str, str]] | None = None,
+    explicit_rows: dict[tuple[object, ...], list[str]] | None = None,
+) -> tuple[ComputedTableLayout, list[dict[str, object]]]:
+    """Use the same dynamic rows in the grid and the placement audit."""
+    aspect_layout, candidates, used = _append_open_aspect_rows_to_layout(
+        layout, table=table, taxonomy=taxonomy, instance=instance,
+        stored_rows=aspect_rows or [], include_placeholder_rows=True,
+    )
+    if used:
+        return aspect_layout, candidates
+    return _append_open_rows_to_layout(
+        layout, table=table, taxonomy=taxonomy, instance=instance,
+        open_row_members=explicit_rows or {}, include_placeholder_rows=instance is None,
+    )
 
 
 def _collect_layout_z_dimensions(layout: ComputedTableLayout | None) -> list[QName]:
@@ -1949,6 +1970,28 @@ class XbrlTableView(QFrame):
         tooltip = index.data(Qt.ItemDataRole.ToolTipRole) if index.isValid() else None
         self.cell_info_changed.emit(tooltip if isinstance(tooltip, str) else "")
 
+    def select_audit_cell(self, target) -> bool:
+        """Focus a report address only if the coordinate still identifies the same cell."""
+        layout = self._layout
+        if (layout is None or layout.table_id != target.table_id or target.row is None or target.column is None
+                or (target.z_constraints or {}) != layout.active_z_constraints
+                or (not target.z_constraints and target.z_index != layout.active_z_index)):
+            return False
+        row, column = target.row, target.column
+        if row >= len(layout.body) or column >= len(layout.body[row]):
+            return False
+        cell = layout.body[row][column]
+        if cell.coordinate != target.coordinate or cell.cell_code != target.code or cell.cell_kind != "fact":
+            return False
+        index = self._body_view.model().index(row, column)
+        if not index.isValid():
+            return False
+        self._body_view.setCurrentIndex(index)
+        self._body_view.scrollTo(index, QTableView.ScrollHint.PositionAtCenter)
+        self._body_view.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._emit_cell_selection(index)
+        return True
+
     def navigate_to_fact_cell(
         self,
         *,
@@ -2126,10 +2169,13 @@ class XbrlTableView(QFrame):
         table: TableDefinitionPWD,
         taxonomy: TaxonomyStructure,
         instance: XbrlInstance | None = None,
+        *, audit_target=None,
     ) -> None:
         """Queue a table render for the next UI turn so the shell can paint first."""
-        z_index = 0
-        z_constraints = _derive_initial_z_constraints(table, taxonomy, instance)
+        z_index = audit_target.z_index if audit_target else 0
+        z_constraints = audit_target.z_constraints if audit_target else _derive_initial_z_constraints(
+            table, taxonomy, instance,
+        )
         self._pending_table_request = (table, taxonomy, instance, z_index, z_constraints or None)
         self._show_loading_state(
             table,
@@ -2373,29 +2419,11 @@ class XbrlTableView(QFrame):
         self._legacy_z_index_map = {}
 
     def _install_layout(self, layout: ComputedTableLayout) -> None:
-        stored_aspect_rows = self._open_aspect_rows_by_table.get(layout.table_id, [])
-        aspect_layout, aspect_candidates, used_aspect_rows = _append_open_aspect_rows_to_layout(
-            layout,
-            table=self._table,
-            taxonomy=self._taxonomy,
-            instance=self._instance,
-            stored_rows=stored_aspect_rows,
-            include_placeholder_rows=True,
+        layout, self._open_row_candidates = materialize_open_rows(
+            layout, table=self._table, taxonomy=self._taxonomy, instance=self._instance,
+            aspect_rows=self._open_aspect_rows_by_table.get(layout.table_id, []),
+            explicit_rows=self._open_row_members_by_table.get(layout.table_id, {}),
         )
-        if used_aspect_rows:
-            layout = aspect_layout
-            self._open_row_candidates = aspect_candidates
-        else:
-            open_row_members = self._open_row_members_by_table.get(layout.table_id, {})
-            layout, open_row_candidates = _append_open_rows_to_layout(
-                layout,
-                table=self._table,
-                taxonomy=self._taxonomy,
-                instance=self._instance,
-                open_row_members=open_row_members,
-                include_placeholder_rows=self._instance is None,
-            )
-            self._open_row_candidates = open_row_candidates
         layout = _apply_taxonomy_fact_options(layout, taxonomy=self._taxonomy)
         self._layout = layout
         self._active_z_index = layout.active_z_index

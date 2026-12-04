@@ -409,6 +409,33 @@ conservar los ceros iniciales. Los datos silver no son aptos para presentar al B
 - Preservacion de hechos huerfanos cuando la instancia contiene conceptos no presentes en la taxonomia cargada.
 - Guardado y guardado como XML/XBRL.
 
+### Comprobar la ubicación de hechos
+
+Con una instancia abierta, elige **Check fact placement…** desde el botón
+**Validate** o el menú **Validation**. El informe se abre en la pestaña
+**Fact placement** del panel inferior, junto a **Validation**. El botón
+**Validate** de la pestaña también permite ejecutar o repetir la comprobación. El
+panel distingue los hechos que el visor no muestra, los conceptos no
+reconocidos y los hechos visibles solo en una casilla dimensionalmente
+inválida. Incluye los datos del contexto y el XML original si está disponible.
+Puedes ir a la casilla comprobada o, si no hay casilla, al estado candidato.
+Los cortes no revisados se indican en el resumen. No altera la instancia ni
+sustituye a la validación XBRL.
+
+### Comprobar una instancia silver
+
+Solo para instancias de prueba silver, elige **Check silver values…** en el
+botón **Validate** o el menú **Validation**. El informe se abre en la pestaña
+**Silver values** del mismo panel inferior. También puedes ejecutarlo desde
+el botón **Validate** de esa pestaña. El
+informe revisa las casillas rellenables de los estados declarados, excluye
+los estados con ejes abiertos que el generador no rellena y permite ir a la
+casilla señalada. Muestra valores ausentes, distintos o no verificables. Para
+las alternativas y los datos compartidos utiliza el CSV `*_cells.csv`
+de la misma instancia si está disponible. Conserva los ceros en los códigos
+de texto; en campos numéricos compara los números, no su formato. La marca
+solo vale para la sesión y no se guarda en el XBRL.
+
 ### Renderizado de tablas
 
 - Descubrimiento de tablas definidas en la taxonomia.
