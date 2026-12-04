@@ -10,6 +10,7 @@ from bde_xbrl_editor.table_renderer.layout_engine import TableLayoutEngine
 from bde_xbrl_editor.ui.widgets.xbrl_table_view import (
     _build_z_axis_selector_state,
     _derive_initial_z_constraints,
+    _instance_z_assignments_for_table,
     materialize_open_rows,
 )
 
@@ -82,10 +83,17 @@ def _candidate_views(first, instance, choices, defaults, legacy):
                 yield 0, selected
 
 
+def _declared_views(first, selected):
+    for option in first.z_members:
+        if all(dim not in selected or selected[dim] == member
+               for dim, member in option.dimension_constraints.items()):
+            yield option.index, {**option.dimension_constraints, **selected}
+
+
 def scan_layouts(
     instance: XbrlInstance, taxonomy: TaxonomyStructure, tables: list[TableDefinitionPWD],
     incomplete: list[str], cancel: Callable[[], bool], progress: Callable[[str], None],
-    language: list[str] | None = None,
+    language: list[str] | None = None, *, declared_slices: bool = False,
 ) -> Iterator[tuple[TableDefinitionPWD, ComputedTableLayout]]:
     engine = TableLayoutEngine(taxonomy)
     for count, table in enumerate(tables, 1):
@@ -93,36 +101,42 @@ def scan_layouts(
             return
         progress(f"Revisando estado {count}/{len(tables)}: {table.label or table.table_id}")
         try:
-            initial = _derive_initial_z_constraints(table, taxonomy, instance)
+            initial = {} if declared_slices else _derive_initial_z_constraints(table, taxonomy, instance)
             first = engine.compute(table, instance, z_constraints=initial or None, language_preference=language)
-            dimensions, _, legacy = _build_z_axis_selector_state(table, taxonomy, first, instance, language)
-            choices = {
-                dim.dimension_qname: {opt.member_qname for opt in dim.options}
-                for dim in dimensions
-            } if not legacy else {}
-            defaults = {
-                dim: selected for dim in choices
-                if (selected := first.active_z_constraints.get(dim) or next(
-                    (item.selected_member for item in dimensions if item.dimension_qname == dim), None,
-                )) is not None
-            }
+            if declared_slices:
+                views = _declared_views(first, _instance_z_assignments_for_table(table, instance))
+            else:
+                dimensions, _, legacy = _build_z_axis_selector_state(table, taxonomy, first, instance, language)
+                choices = {
+                    dim.dimension_qname: {opt.member_qname for opt in dim.options}
+                    for dim in dimensions
+                } if not legacy else {}
+                defaults = {
+                    dim: selected for dim in choices
+                    if (selected := first.active_z_constraints.get(dim) or next(
+                        (item.selected_member for item in dimensions if item.dimension_qname == dim), None,
+                    )) is not None
+                }
 
+                views = _candidate_views(first, instance, choices, defaults, legacy)
             seen = set()
-            for index, constraints in _candidate_views(first, instance, choices, defaults, legacy):
+            for index, constraints in views:
                 if cancel():
                     return
-                key = frozenset(constraints.items()) if constraints else index
+                key = frozenset((constraints or {}).items()) if constraints or declared_slices else index
                 if key in seen:
                     continue
                 if len(seen) == _MAX_VIEWS:
                     incomplete.append(f"{table.table_id}: más de {_MAX_VIEWS} cortes.")
                     break
                 seen.add(key)
-                grid = first if len(seen) == 1 else engine.compute(
+                grid = first if index == first.active_z_index and (constraints or {}) == first.active_z_constraints else engine.compute(
                     table, instance, z_index=index, z_constraints=constraints, language_preference=language,
                 )
                 grid, _ = materialize_open_rows(grid, table=table, taxonomy=taxonomy, instance=instance)
                 yield table, grid
+            if declared_slices and not seen:
+                incomplete.append(f"{table.table_id}: no hay cortes compatibles con la configuración.")
         except (TableLayoutError, ZIndexOutOfRangeError) as exc:
             incomplete.append(f"{table.table_id}: {exc}")
 

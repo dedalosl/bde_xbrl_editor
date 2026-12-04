@@ -52,6 +52,7 @@ from bde_xbrl_editor.ui.loading import (
     MissingTaxonomyPackagesThread,
 )
 from bde_xbrl_editor.ui.package_monitor import PackageMonitor
+from bde_xbrl_editor.ui.silver_audit import audit_silver_values
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.activity_sidebar import ActivitySidebar
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
@@ -468,6 +469,12 @@ class MainWindow(QMainWindow):
             lambda: self._instance_audit.open(audit_fact_placement)
         )
 
+        self._silver_audit_action = validation_menu.addAction("Check silver values…")
+        self._silver_audit_action.setEnabled(False)
+        self._silver_audit_action.triggered.connect(
+            lambda: self._instance_audit.open(audit_silver_values, silver=True)
+        )
+
         self._show_validation_panel_action = validation_menu.addAction("Show Validation Panel")
         self._show_validation_panel_action.setEnabled(False)
         self._show_validation_panel_action.triggered.connect(self._show_validation_panel)
@@ -484,6 +491,7 @@ class MainWindow(QMainWindow):
         if dock := self._find_validation_dock():
             dock.hide()
         self._placement_action.setEnabled(False)
+        self._silver_audit_action.setEnabled(False)
         if self._validation_panel is not None:
             self._validation_panel.clear()
         self._cleanup_validation_thread(cancel=True)
@@ -998,6 +1006,7 @@ class MainWindow(QMainWindow):
             validation_menu = QMenu(validate_btn)
             validation_menu.addAction(self._validate_action)
             validation_menu.addAction(self._placement_action)
+            validation_menu.addAction(self._silver_audit_action)
             validate_btn.setMenu(validation_menu)
             action_layout.addWidget(validate_btn)
 
@@ -1362,6 +1371,7 @@ class MainWindow(QMainWindow):
 
         self._current_instance = instance
         self._placement_action.setEnabled(True)
+        self._silver_audit_action.setEnabled(True)
         self._editor = InstanceEditorAdapter(instance, parent=self)
         self._connect_document_signal(self._editor.changes_made, self._editor, "_on_changes_made")
         self._connect_document_signal(self._editor.filing_indicators_changed, self._editor, "_on_filing_indicators_changed")
@@ -1854,6 +1864,7 @@ class MainWindow(QMainWindow):
         self._validation_tabs.setObjectName("InstanceValidationTabs")
         self._validation_tabs.addTab(self._validation_panel, "Validation")
         self._instance_audit.add_page(self._validation_tabs, "Fact placement", self._placement_action)
+        self._instance_audit.add_page(self._validation_tabs, "Silver values", self._silver_audit_action, silver=True)
 
         collapse = QToolButton(self._validation_tabs)
         collapse.setText("▾")

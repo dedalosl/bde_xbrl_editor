@@ -422,6 +422,20 @@ Puedes ir a la casilla comprobada o, si no hay casilla, al estado candidato.
 Los cortes no revisados se indican en el resumen. No altera la instancia ni
 sustituye a la validación XBRL.
 
+### Comprobar una instancia silver
+
+Solo para instancias de prueba silver, elige **Check silver values…** en el
+botón **Validate** o el menú **Validation**. El informe se abre en la pestaña
+**Silver values** del mismo panel inferior. También puedes ejecutarlo desde
+el botón **Validate** de esa pestaña. El
+informe revisa las casillas rellenables de los estados declarados, excluye
+los estados con ejes abiertos que el generador no rellena y permite ir a la
+casilla señalada. Muestra valores ausentes, distintos o no verificables. Para
+las alternativas y los datos compartidos utiliza el CSV `*_cells.csv`
+de la misma instancia si está disponible. Conserva los ceros en los códigos
+de texto; en campos numéricos compara los números, no su formato. La marca
+solo vale para la sesión y no se guarda en el XBRL.
+
 ### Renderizado de tablas
 
 - Descubrimiento de tablas definidas en la taxonomia.
