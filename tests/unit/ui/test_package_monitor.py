@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QLabel, QMessageBox
 
 from bde_xbrl_editor.taxonomy import LoaderSettings
 from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult
-from bde_xbrl_editor.ui import loading, main_window, package_monitor
+from bde_xbrl_editor.ui import loading, main_window, package_monitor, theme
 from bde_xbrl_editor.ui.widgets import loader_settings_dialog as settings_ui
 
 LAST_MODIFIED = "Wed, 25 Nov 2026 11:47:41 GMT"
@@ -100,9 +100,20 @@ def test_startup_setting_and_explicit_download_confirmation(qtbot, tmp_path, mon
     qtbot.waitUntil(lambda: bool(started))
     assert started == [True]
     assert not window._loader_widget._catalog_check_running
-    labels = [label.text() for label in window._loader_widget._global_resources_host.findChildren(QLabel)]
-    assert any("Actualizado por el BdE: 25/11/2026" in label and "Actualización disponible" in label for label in labels)
-    assert any("Última comprobación:" in label for label in labels)
+    host = window._loader_widget._global_resources_host
+    qtbot.waitUntil(lambda: any(
+        label.isVisible() and "Actualizado por el BdE: 25/11/2026" in label.text()
+        for label in host.findChildren(QLabel, "GlobalPackageDate")
+    ))
+    names = [label for label in host.findChildren(QLabel, "GlobalPackageName") if label.isVisible()]
+    assert {label.text() for label in names} == {"es-bde.zip", "es-bde-aux.zip", "eu-eurofiling.zip"}
+    assert all(label.font().bold() for label in names)
+    dates = [label for label in host.findChildren(QLabel, "GlobalPackageDate") if label.isVisible()]
+    assert all(theme.TEXT_MUTED in label.styleSheet() for label in dates)
+    assert any("Actualizado por el BdE: 25/11/2026" in label.text() for label in dates)
+    assert any("Última comprobación:" in label.text() for label in dates)
+    status = host.findChildren(QLabel, "GlobalPackageStatus")
+    assert any(label.isVisible() and label.text() == "Actualización disponible" for label in status)
     assert window._package_updates_button.isVisible()
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
     window._package_updates_button.click()

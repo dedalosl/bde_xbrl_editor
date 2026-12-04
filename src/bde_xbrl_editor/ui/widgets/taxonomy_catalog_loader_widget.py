@@ -881,10 +881,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             )
         return tuple(rows)
 
-    def _package_resource_details(self, resource: ModuleFile) -> tuple[str, str]:
-        name = package_name(resource.url)
-        if name is None:
-            return "", ""
+    def _package_resource_details(self, name: str, resource: ModuleFile) -> tuple[str, str]:
         info = self._package_observations.get(name)
         date = remote_date(info.last_modified if info else resource.last_modified)
         if date:
@@ -914,7 +911,8 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             return
 
         for kind, resource, updated in resources:
-            detail, package_badge = self._package_resource_details(resource)
+            name = package_name(resource.url)
+            detail, package_badge = self._package_resource_details(name, resource) if name else ("", "")
             row = QFrame()
             row.setObjectName("GlobalResourceRow")
             row.setStyleSheet(
@@ -924,19 +922,36 @@ class TaxonomyCatalogLoaderWidget(QWidget):
             row_layout.setContentsMargins(8, 6, 8, 6)
             row_layout.setSpacing(8)
 
-            caption = f"{kind} · {resource.label}"
-            if detail:
-                caption += f"\n{detail}"
-            if package_badge:
-                caption += f"\n{package_badge}"
-            label = QLabel(caption)
+            label = QLabel(name or f"{kind} · {resource.label}")
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setWordWrap(True)
-            label.setToolTip(resource.url)
+            label.setToolTip(f"{resource.label}\n{resource.url}" if name else resource.url)
             label.setStyleSheet(
-                f"color: {theme.TEXT_MAIN}; font-size: 11px; background: transparent;"
+                f"color: {theme.TEXT_MAIN}; font-size: {'12px' if name else '11px'}; background: transparent;"
             )
-            row_layout.addWidget(label, stretch=1)
+            if name:
+                label.setObjectName("GlobalPackageName")
+                font = label.font()
+                font.setBold(True)
+                label.setFont(font)
+                captions = QVBoxLayout()
+                captions.setSpacing(2)
+                captions.addWidget(label)
+                date = QLabel(detail)
+                date.setObjectName("GlobalPackageDate")
+                date.setTextFormat(Qt.TextFormat.PlainText)
+                date.setWordWrap(True)
+                date.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;")
+                captions.addWidget(date)
+                if package_badge:
+                    status = QLabel(package_badge)
+                    status.setObjectName("GlobalPackageStatus")
+                    status.setWordWrap(True)
+                    status.setStyleSheet("color: #92400E; font-weight: 600; font-size: 10px;")
+                    captions.addWidget(status)
+                row_layout.addLayout(captions, stretch=1)
+            else:
+                row_layout.addWidget(label, stretch=1)
 
             if updated and not package_badge:
                 badge = QLabel("Actualizado")
