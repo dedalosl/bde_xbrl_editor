@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+from PySide6.QtWidgets import QPushButton
+
 from bde_xbrl_editor.instance.models import Fact, OrphanedFact
 from bde_xbrl_editor.instance.silver import populate_silver
 from bde_xbrl_editor.table_renderer.layout_engine import TableLayoutEngine
@@ -51,9 +53,14 @@ def test_audit_panel_navigates_to_the_exact_invalid_cell(qtbot, monkeypatch, tmp
     window = MainWindow()
     qtbot.addWidget(window)
     window.show()
+    assert not window._placement_action.isEnabled()
     window._current_taxonomy = tax
     window._load_instance(instance)
-    window._placement_action.trigger()
+    check = next(b for b in window.findChildren(QPushButton) if b.text() == "Check fact placement")
+    qtbot.waitUntil(check.isVisible)
+    assert check.isEnabled()
+    assert window._placement_action.isEnabled()
+    check.click()
     qtbot.waitUntil(lambda: window._instance_audit.panel.model.rowCount() == 1, timeout=6000)
     panel = window._instance_audit.panel
     panel.go.click()

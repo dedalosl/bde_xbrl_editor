@@ -1336,6 +1336,17 @@ class MainWindow(QMainWindow):
             f"taxonomy and will be preserved verbatim on save.",
         )
 
+    def _build_instance_audit_bar(self) -> QHBoxLayout:
+        """Keep instance diagnostics visible without crowding the file actions."""
+        layout = QHBoxLayout()
+        layout.setContentsMargins(12, 4, 12, 4)
+        placement = QPushButton("Check fact placement")
+        placement.setToolTip("Find reported facts that do not appear in a valid table cell.")
+        placement.clicked.connect(self._placement_action.trigger)
+        layout.addWidget(placement)
+        layout.addStretch()
+        return layout
+
     def _load_instance(self, instance, *, enable_editing: bool = False) -> None:
         from bde_xbrl_editor.ui.instance_editor_adapter import (
             InstanceEditorAdapter,  # noqa: PLC0415
@@ -1385,6 +1396,7 @@ class MainWindow(QMainWindow):
 
         self._context_bar = self._build_context_bar(instance=instance)
         container_layout.addWidget(self._context_bar)
+        container_layout.addLayout(self._build_instance_audit_bar())
         container_layout.addWidget(splitter, stretch=1)
 
         self.setCentralWidget(container)
