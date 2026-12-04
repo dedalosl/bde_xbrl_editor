@@ -1,0 +1,255 @@
+name: BDE XBRL Editor Lite 0.1.11 packages
+
+on:
+  push:
+    branches:
+      - codex/release-lite-0.1.11
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-lite-0.1.11
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            installer
+            scripts
+            tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+      - name: Install build and test dependencies
+        run: python -m pip install -e ".[build,dev]"
+      - name: Test the catalog and ZIP / 7z cache
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/ui/test_zip_cache_settings.py
+          tests/unit/taxonomy/test_persistent_cache.py
+      - name: Test large-table scrolling and window bounds
+        run: >-
+          python -m pytest
+          tests/unit/ui/test_workspace_table_ui.py
+          tests/unit/ui/test_taxonomy_catalog_loader_widget.py
+      - name: Test background formula loading and validation
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy/test_loader.py
+          tests/unit/ui/test_main_window_loader_flow.py
+          tests/unit/ui/test_validation_freshness.py
+          tests/unit/ui/test_warm_instance_taxonomy.py
+          tests/unit/ui/test_package_monitor.py
+          tests/unit/ui/test_validation_rules_workspace.py
+          tests/unit/validation/test_cell_dimensions.py
+          tests/unit/instance/test_silver.py
+          tests/unit/ui/test_instance_audit.py
+          tests/unit/ui/test_silver_audit.py
+      - name: Build Windows x64 Lite
+        run: python scripts/build_lite_package_windows.py
+      - name: Check archive and executable version
+        shell: pwsh
+        run: |
+          $version = python -c "from bde_xbrl_editor import __version__; print(__version__)"
+          $archive = "dist/lite/bde-xbrl-editor-windows-amd64-lite.zip"
+          python -m zipfile -t $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          if ($exe.VersionInfo.ProductVersion -ne $version) {
+            throw "Unexpected Windows executable version: $($exe.VersionInfo.ProductVersion)"
+          }
+      - name: Give the verified archive its release filename
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist/lite/bde-xbrl-editor-windows-amd64-lite.zip release/BDE-XBRL-Editor-Windows-x64-Lite-v0.1.11.zip
+      - name: Check packaged archive support and startup
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          $contents = pyi-archive_viewer -l -r $exe.FullName | Out-String
+          if ($LASTEXITCODE -ne 0 -or $contents -notmatch "py7zr" -or $contents -notmatch "truststore") {
+            throw "The frozen application is missing the archive or certificate support."
+          }
+          if (-not (Get-ChildItem $exe.DirectoryName -Filter "Qt6Network.dll" -Recurse)) {
+            throw "The frozen application is missing Qt networking for package metadata checks."
+          }
+          if (-not (Get-ChildItem $exe.DirectoryName -Filter "_sqlite3.pyd" -Recurse)) {
+            throw "The frozen application is missing the SQLite extension."
+          }
+          $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            if ($process.WaitForExit(12000)) {
+              throw "The packaged editor exited during startup (code $($process.ExitCode))."
+            }
+            $process.Refresh()
+            if ($process.MainWindowTitle -match "fatal error|unhandled exception") {
+              throw "The packaged editor reported a startup error."
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: release/*.zip
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      BDE_MAC_ARCH: ${{ matrix.arch }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[build,dev]"
+      - name: Verify architecture and release version
+        run: |
+          test "$(uname -m)" = "$BDE_MAC_ARCH"
+          python -c 'from bde_xbrl_editor import __version__; assert __version__ == "0.1.11"'
+      - name: Test catalog, cache and Settings
+        run: >-
+          python -m pytest -q
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/taxonomy/test_persistent_cache.py
+          tests/unit/ui/test_zip_cache_settings.py
+          tests/unit/ui/test_warm_instance_taxonomy.py
+          tests/unit/ui/test_package_monitor.py
+          tests/unit/ui/test_validation_rules_workspace.py
+          tests/unit/validation/test_cell_dimensions.py
+          tests/unit/instance/test_silver.py
+          tests/unit/ui/test_instance_audit.py
+          tests/unit/ui/test_silver_audit.py
+      - name: Build native macOS app
+        run: python -m PyInstaller --clean --noconfirm "installer/pyinstaller/BDE XBRL Editor macOS Lite.spec"
+      - name: Verify packaged ZIP and launch from a fresh extraction
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          filename="BDE-XBRL-Editor-macOS-${BDE_MAC_ARCH}-Lite-v0.1.11.zip"
+          ditto -c -k --sequesterRsrc --keepParent "dist/BDE XBRL Editor.app" "release/$filename"
+          python -m zipfile -t "release/$filename"
+          testdir="$(mktemp -d)"
+          mkdir "$testdir/home"
+          ditto -x -k "release/$filename" "$testdir"
+          app="$testdir/BDE XBRL Editor.app"
+          exe="$app/Contents/MacOS/BDE XBRL Editor"
+          test "$(lipo -archs "$exe")" = "$BDE_MAC_ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.11
+          codesign --verify --deep --strict "$app"
+          test -n "$(find "$app" -name '_sqlite3*.so' -print -quit)"
+          test -n "$(find "$app" -name 'taxonomies.json' -print -quit)"
+          test -n "$(find "$app" -name 'QtNetwork.framework' -print -quit)"
+          test -z "$(find "$app" \( -name 'es-bde.zip' -o -name 'es-bde-aux.zip' -o -name 'eu-eurofiling.zip' -o -name 'taxonomies-v*.sqlite3' -o -name 'taxonomy-zips' \) -print -quit)"
+          HOME="$testdir/home" "$exe" > "$testdir/startup.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 12
+          if ! kill -0 "$pid" || grep -E 'Traceback|Failed to execute|Fatal Python error' "$testdir/startup.log"; then
+            cat "$testdir/startup.log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/*.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+          path: release
+      - name: Upload and verify both releases before publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd release
+          windows=(BDE-XBRL-Editor-Windows-x64-Lite-v0.1.11.zip)
+          macos=(BDE-XBRL-Editor-macOS-arm64-Lite-v0.1.11.zip BDE-XBRL-Editor-macOS-x86_64-Lite-v0.1.11.zip)
+          for asset in "${windows[@]}" "${macos[@]}"; do test -s "$asset"; done
+          for tag in v0.1.11-windows-lite v0.1.11-macos-lite; do
+            if gh release view "$tag" > /dev/null 2>&1; then
+              echo "Release $tag already exists; refusing to overwrite it."
+              exit 1
+            fi
+            code="$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --include 2>&1 || true)"
+            grep -Eq '^HTTP/[0-9.]+ 404' <<< "$code"
+          done
+          cat > common.md <<'NOTES'
+          - **Ubicación de hechos:** identifica los hechos reportados que no aparecen en una casilla válida, distingue las casillas inválidas de los conceptos no reconocidos y permite navegar al estado o la casilla cuando está disponible.
+          - **Instancias silver:** revisa las casillas sin valor o con valores distintos al código esperado. Si está disponible, utiliza el CSV de la instancia para verificar valores alternativos o compartidos.
+          - **Panel de resultados (#39):** Validate reúne las tres comprobaciones. Los informes comparten el panel inferior y cada pestaña permite ejecutar su comprobación sin modificar el XBRL.
+          - La versión Lite incluye el catálogo, pero no los paquetes de taxonomías ni las cachés. No es necesario regenerar las instancias existentes.
+          NOTES
+          cp common.md windows.md
+          cp common.md macos.md
+          cat >> macos.md <<'NOTES'
+
+          Descarga `arm64` para Apple Silicon o `x86_64` para Intel. Verificada en macOS 15 en ambas arquitecturas. Versión preliminar con firma ad hoc, sin Developer ID de Apple ni notarización: Gatekeeper puede impedir su apertura.
+          NOTES
+          mkdir windows macos
+          sha256sum "${windows[@]}" > windows/SHA256SUMS.txt
+          sha256sum "${macos[@]}" > macos/SHA256SUMS.txt
+          gh release create v0.1.11-windows-lite --target "$GITHUB_SHA" --draft --latest=false \
+            --title "BDE XBRL Editor 0.1.11 (Windows x64 Lite)" --notes-file windows.md \
+            "${windows[@]}" windows/SHA256SUMS.txt
+          gh release create v0.1.11-macos-lite --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "BDE XBRL Editor 0.1.11 (macOS Lite, versión preliminar)" --notes-file macos.md \
+            "${macos[@]}" macos/SHA256SUMS.txt
+          verify() {
+            local tag="$1" release_id asset name expected actual
+            shift
+            release_id="$(gh api "repos/$GH_REPO/releases" | jq -r --arg tag "$tag" '.[] | select(.tag_name==$tag and .draft) | .id')"
+            test -n "$release_id"
+            for asset in "$@"; do
+              name="${asset##*/}"
+              expected="sha256:$(sha256sum "$asset" | cut -d ' ' -f1)"
+              actual="$(gh api "repos/$GH_REPO/releases/$release_id/assets" | jq -r --arg name "$name" '.[] | select(.name==$name and .state=="uploaded") | .digest')"
+              test "$actual" = "$expected"
+            done
+          }
+          verify v0.1.11-windows-lite "${windows[@]}" windows/SHA256SUMS.txt
+          verify v0.1.11-macos-lite "${macos[@]}" macos/SHA256SUMS.txt
+          gh release edit v0.1.11-macos-lite --draft=false --prerelease --latest=false
+          gh release edit v0.1.11-windows-lite --draft=false --latest
+          for tag in v0.1.11-windows-lite v0.1.11-macos-lite; do
+            gh release view "$tag" --json isDraft,isPrerelease,tagName,url,assets
+          done
