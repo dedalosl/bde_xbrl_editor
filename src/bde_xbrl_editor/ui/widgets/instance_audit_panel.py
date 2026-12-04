@@ -1,14 +1,15 @@
 """Virtualised instance audit reports for the shared validation dock."""
 
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 
 from PySide6.QtCore import (
     QAbstractTableModel,
     QModelIndex,
     QObject,
-    QRunnable,
     Qt,
-    QThreadPool,
+    QTimer,
     Signal,
     Slot,
 )
@@ -135,32 +136,9 @@ class InstanceAuditPanel(QWidget):
             self.navigate.emit(target)
 
 
-class _AuditSignals(QObject):
-    progress = Signal(int, str)
-    finished = Signal(int, object, str)
-
-
-class _AuditJob(QRunnable):
-    def __init__(self, token, operation, instance, taxonomy, language, cancelled):
-        super().__init__()
-        self.token = token
-        self.operation = operation
-        self.instance = instance
-        self.taxonomy = taxonomy
-        self.language = language
-        self.cancelled = cancelled
-        self.signals = _AuditSignals()
-
-    def run(self):
-        try:
-            result = self.operation(
-                self.instance, self.taxonomy, self.cancelled.is_set,
-                lambda progress: self.signals.progress.emit(self.token, progress), self.language,
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.signals.finished.emit(self.token, None, str(exc))
-            return
-        self.signals.finished.emit(self.token, result, "")
+# Workers never own Qt objects. The GUI thread polls the current job and
+# discards cancelled jobs, so late results cannot re-enter a closing window.
+_AUDIT_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="instance-audit")
 
 
 class InstanceAuditController(QObject):
@@ -170,10 +148,13 @@ class InstanceAuditController(QObject):
         self._pages = {}
         self.panel = None
         self.pending = None
-        self._token = 0
         self._cancelled = Event()
         self._silver = False
-        self._running = False
+        self._future = None
+        self._messages = deque(maxlen=1)
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(40)
+        self._poll_timer.timeout.connect(self._poll)
 
     def add_page(self, tabs, label, action, *, silver=False):
         panel = InstanceAuditPanel(tabs)
@@ -186,12 +167,13 @@ class InstanceAuditController(QObject):
         self._pages[silver] = panel
 
     def _cancel_run(self):
-        self._token += 1
+        self._poll_timer.stop()
         self._cancelled.set()
         self.pending = None
-        if self._running:
+        if self._future is not None:
+            self._future.cancel()
+            self._future = None
             self.panel.reset("Comprobación cancelada.")
-        self._running = False
 
     def stop_run(self):
         self._cancel_run()
@@ -203,7 +185,7 @@ class InstanceAuditController(QObject):
         if window._current_instance is None or window._current_taxonomy is None:
             return
         window._ensure_validation_panel()
-        if self._running and self._silver == silver:
+        if self._future is not None and self._silver == silver:
             window._validation_tabs.setCurrentWidget(self.panel)
             window._show_validation_panel()
             return
@@ -213,28 +195,32 @@ class InstanceAuditController(QObject):
         self.panel.reset("Preparando comprobación…", running=True)
         window._validation_tabs.setCurrentWidget(self.panel)
         window._show_validation_panel()
-        self._running = True
         self._cancelled = Event()
-        job = _AuditJob(self._token, operation, audit_snapshot(window._current_instance),
-                        window._current_taxonomy, window._current_language_preference(), self._cancelled)
-        job.signals.progress.connect(self._progress)
-        job.signals.finished.connect(self._complete)
-        QThreadPool.globalInstance().start(job)
+        self._messages = deque(maxlen=1)
+        self._future = _AUDIT_POOL.submit(
+            operation, audit_snapshot(window._current_instance), window._current_taxonomy,
+            self._cancelled.is_set, self._messages.append, window._current_language_preference(),
+        )
+        self._poll_timer.start()
 
-    @Slot(int, str)
-    def _progress(self, token, message):
-        if token == self._token:
-            self.panel.header.setText(message)
-
-    @Slot(int, object, str)
-    def _complete(self, token, result, error):
-        if token != self._token:
+    @Slot()
+    def _poll(self):
+        if self._messages:
+            self.panel.header.setText(self._messages.pop())
+        future = self._future
+        if future is None or not future.done():
             return
-        self._running = False
-        if error or result is None:
-            self.panel.reset(f"No se pudo completar la comprobación: {error}" if error else "Comprobación cancelada.")
+        self._poll_timer.stop()
+        self._future = None
+        try:
+            result = future.result()
+        except Exception as exc:  # noqa: BLE001
+            self.panel.reset(f"No se pudo completar la comprobación: {exc}")
         else:
-            self.panel.display_report(result, silver=self._silver)
+            if result is None:
+                self.panel.reset("Comprobación cancelada.")
+            else:
+                self.panel.display_report(result, silver=self._silver)
 
     @Slot(object)
     def navigate(self, target):
