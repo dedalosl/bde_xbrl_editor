@@ -5,7 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
 import pytest
-from PySide6.QtWidgets import QLabel, QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QWidget
 
 from bde_xbrl_editor.taxonomy import LoaderSettings
 from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult
@@ -108,6 +108,20 @@ def test_startup_setting_and_explicit_download_confirmation(qtbot, tmp_path, mon
     names = [label for label in host.findChildren(QLabel, "GlobalPackageName") if label.isVisible()]
     assert {label.text() for label in names} == {"es-bde.zip", "es-bde-aux.zip", "eu-eurofiling.zip"}
     assert all(label.font().bold() for label in names)
+    section = window._loader_widget._global_resources_layout.itemAt(0).widget()
+    assert section.objectName() == "GlobalPackagesSection"
+    assert section.findChild(QLabel, "GlobalPackagesHeading").text() == "Paquetes del BdE"
+    assert [row.text() for row in section.findChildren(QLabel, "GlobalPackageName")] == [
+        "es-bde.zip", "es-bde-aux.zip", "eu-eurofiling.zip",
+    ]
+    assert [desc.text() for desc in section.findChildren(QLabel, "GlobalPackageDescription")] == [
+        "Taxonomías del Banco de España", "Archivos auxiliares del Banco de España", "Taxonomías del Eurofiling",
+    ]
+    assert [button.text() for button in section.findChildren(QPushButton)] == ["Abrir"] * 3
+    assert not any(
+        item.isVisible() and item is not section
+        for item in host.findChildren(QWidget, "GlobalPackagesSection")
+    )
     dates = [label for label in host.findChildren(QLabel, "GlobalPackageDate") if label.isVisible()]
     assert all(theme.TEXT_MUTED in label.styleSheet() for label in dates)
     assert any("Actualizado por el BdE: 25/11/2026" in label.text() for label in dates)

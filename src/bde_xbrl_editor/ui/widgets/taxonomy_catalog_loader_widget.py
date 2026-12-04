@@ -90,6 +90,12 @@ _UPDATE_BG = "#FFFBEB"
 _NEW_BORDER = "#10B981"
 _NEW_BG = "#ECFDF5"
 
+_PACKAGE_DESCRIPTIONS = {
+    "es-bde.zip": "Taxonomías del Banco de España",
+    "es-bde-aux.zip": "Archivos auxiliares del Banco de España",
+    "eu-eurofiling.zip": "Taxonomías del Eurofiling",
+}
+
 _CARD_STATE_NONE = ""
 _CARD_STATE_DOCUMENTS = "documents"
 _CARD_STATE_TAXONOMY = "taxonomy"
@@ -876,7 +882,7 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         present = {package_name(item.url) for _, item, _ in rows}
         if self._settings.check_bde_packages_on_startup:
             rows.extend(
-                ("Paquete del BdE", ModuleFile(label=name, url=url), False)
+                ("Paquete del BdE", ModuleFile(label=_PACKAGE_DESCRIPTIONS.get(name, name), url=url), False)
                 for name, url in OFFICIAL_PACKAGE_URLS.items() if name not in present
             )
         return tuple(rows)
@@ -910,67 +916,101 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         if not resources:
             return
 
+        packages = {}
+        other = []
         for kind, resource, updated in resources:
-            name = package_name(resource.url)
-            detail, package_badge = self._package_resource_details(name, resource) if name else ("", "")
-            row = QFrame()
-            row.setObjectName("GlobalResourceRow")
-            row.setStyleSheet(
-                self._global_resource_row_style(updated=updated or bool(package_badge))
-            )
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(8, 6, 8, 6)
-            row_layout.setSpacing(8)
-
-            label = QLabel(name or f"{kind} · {resource.label}")
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setWordWrap(True)
-            label.setToolTip(f"{resource.label}\n{resource.url}" if name else resource.url)
-            label.setStyleSheet(
-                f"color: {theme.TEXT_MAIN}; font-size: {'12px' if name else '11px'}; background: transparent;"
-            )
-            if name:
-                label.setObjectName("GlobalPackageName")
-                font = label.font()
-                font.setBold(True)
-                label.setFont(font)
-                captions = QVBoxLayout()
-                captions.setSpacing(2)
-                captions.addWidget(label)
-                date = QLabel(detail)
-                date.setObjectName("GlobalPackageDate")
-                date.setTextFormat(Qt.TextFormat.PlainText)
-                date.setWordWrap(True)
-                date.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;")
-                captions.addWidget(date)
-                if package_badge:
-                    status = QLabel(package_badge)
-                    status.setObjectName("GlobalPackageStatus")
-                    status.setWordWrap(True)
-                    status.setStyleSheet("color: #92400E; font-weight: 600; font-size: 10px;")
-                    captions.addWidget(status)
-                row_layout.addLayout(captions, stretch=1)
+            if name := package_name(resource.url):
+                packages.setdefault(name, (kind, resource, updated))
             else:
-                row_layout.addWidget(label, stretch=1)
+                other.append((kind, resource, updated))
 
-            if updated and not package_badge:
-                badge = QLabel("Actualizado")
-                badge.setStyleSheet(
-                    f"background: {_UPDATE_BG}; color: #92400E; font-size: 10px;"
-                    f" font-weight: 650; padding: 3px 8px; border-radius: 10px;"
-                )
-                row_layout.addWidget(badge, alignment=Qt.AlignmentFlag.AlignTop)
+        if packages:
+            section = QWidget()
+            section.setObjectName("GlobalPackagesSection")
+            section_layout = QVBoxLayout(section)
+            section_layout.setContentsMargins(0, 0, 0, 8)
+            section_layout.setSpacing(4)
+            heading = QLabel("Paquetes del BdE")
+            heading.setObjectName("GlobalPackagesHeading")
+            heading.setStyleSheet(f"color: {theme.TEXT_MAIN}; font-weight: 700; font-size: 12px;")
+            section_layout.addWidget(heading)
+            for name in OFFICIAL_PACKAGE_URLS:
+                if name in packages:
+                    section_layout.addWidget(self._global_resource_row(*packages[name], name=name))
+            self._global_resources_layout.addWidget(section)
 
-            open_btn = QPushButton("Abrir")
-            open_btn.setFixedHeight(26)
-            open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            open_btn.clicked.connect(
-                lambda _checked=False, url=resource.url: webbrowser.open(url)
-            )
-            open_btn.setStyleSheet(self._link_btn_style())
-            row_layout.addWidget(open_btn)
-            self._global_resources_layout.addWidget(row)
+        for resource in other:
+            self._global_resources_layout.addWidget(self._global_resource_row(*resource))
         self._global_resources_layout.addStretch()
+
+    def _global_resource_row(
+        self, kind: str, resource: ModuleFile, updated: bool, *, name: str | None = None,
+    ) -> QFrame:
+        detail, package_badge = self._package_resource_details(name, resource) if name else ("", "")
+        row = QFrame()
+        row.setObjectName("GlobalResourceRow")
+        row.setStyleSheet(
+            self._global_resource_row_style(updated=updated or bool(package_badge))
+        )
+        row_layout = QHBoxLayout(row)
+        row_layout.setContentsMargins(8, 6, 8, 6)
+        row_layout.setSpacing(8)
+
+        label = QLabel(name or f"{kind} · {resource.label}")
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setWordWrap(True)
+        label.setToolTip(f"{resource.label}\n{resource.url}" if name else resource.url)
+        label.setStyleSheet(
+            f"color: {theme.TEXT_MAIN}; font-size: {'12px' if name else '11px'}; background: transparent;"
+        )
+        if name:
+            label.setObjectName("GlobalPackageName")
+            font = label.font()
+            font.setBold(True)
+            label.setFont(font)
+            captions = QVBoxLayout()
+            captions.setSpacing(2)
+            captions.addWidget(label)
+            if resource.label != name:
+                description = QLabel(resource.label)
+                description.setObjectName("GlobalPackageDescription")
+                description.setTextFormat(Qt.TextFormat.PlainText)
+                description.setWordWrap(True)
+                description.setStyleSheet(f"color: {theme.TEXT_MAIN}; font-size: 11px; background: transparent;")
+                captions.addWidget(description)
+            date = QLabel(detail)
+            date.setObjectName("GlobalPackageDate")
+            date.setTextFormat(Qt.TextFormat.PlainText)
+            date.setWordWrap(True)
+            date.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px; background: transparent;")
+            captions.addWidget(date)
+            if package_badge:
+                status = QLabel(package_badge)
+                status.setObjectName("GlobalPackageStatus")
+                status.setWordWrap(True)
+                status.setStyleSheet("color: #92400E; font-weight: 600; font-size: 10px;")
+                captions.addWidget(status)
+            row_layout.addLayout(captions, stretch=1)
+        else:
+            row_layout.addWidget(label, stretch=1)
+
+        if updated and not package_badge:
+            badge = QLabel("Actualizado")
+            badge.setStyleSheet(
+                f"background: {_UPDATE_BG}; color: #92400E; font-size: 10px;"
+                f" font-weight: 650; padding: 3px 8px; border-radius: 10px;"
+            )
+            row_layout.addWidget(badge, alignment=Qt.AlignmentFlag.AlignTop)
+
+        open_btn = QPushButton("Abrir")
+        open_btn.setFixedHeight(26)
+        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_btn.clicked.connect(
+            lambda _checked=False, url=resource.url: webbrowser.open(url)
+        )
+        open_btn.setStyleSheet(self._link_btn_style())
+        row_layout.addWidget(open_btn, alignment=Qt.AlignmentFlag.AlignTop if name else Qt.AlignmentFlag.AlignVCenter)
+        return row
 
     @staticmethod
     def _global_resource_row_style(*, updated: bool) -> str:
