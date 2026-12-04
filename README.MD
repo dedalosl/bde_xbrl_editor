@@ -6,7 +6,7 @@ El proyecto nace como Trabajo de Fin de Master y tiene como objetivo construir u
 
 ## Estado del proyecto
 
-Version actual: `0.1.1`.
+Version actual: `0.1.9`.
 
 El repositorio contiene:
 
