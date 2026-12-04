@@ -10,8 +10,8 @@ from dataclasses import dataclass, replace
 from enum import Enum, auto
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QThread, QTimer
-from PySide6.QtGui import QGuiApplication, QScreen
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt, QThread, QTimer, Slot
+from PySide6.QtGui import QAction, QGuiApplication, QScreen
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -136,6 +136,21 @@ class _TaxonomyPages(QStackedWidget):
         if page is None:
             return super().minimumSizeHint()
         return page.minimumSizeHint().expandedTo(page.minimumSize())
+
+
+class _ValidationMenuAction(QAction):
+    """A toolbar-owned action that delegates to the main menu command."""
+
+    def __init__(self, source: QAction, menu: QMenu) -> None:
+        super().__init__(source.text(), menu)
+        self._source = source
+        self.triggered.connect(source.trigger)
+        source.changed.connect(self._sync_enabled)
+        self._sync_enabled()
+
+    @Slot()
+    def _sync_enabled(self) -> None:
+        self.setEnabled(self._source.isEnabled())
 
 
 class MainWindow(QMainWindow):
@@ -1004,9 +1019,8 @@ class MainWindow(QMainWindow):
             validate_btn.setFixedHeight(30)
             validate_btn.setToolTip("Choose a validation or instance check")
             validation_menu = QMenu(validate_btn)
-            validation_menu.addAction(self._validate_action)
-            validation_menu.addAction(self._placement_action)
-            validation_menu.addAction(self._silver_audit_action)
+            for command in (self._validate_action, self._placement_action, self._silver_audit_action):
+                validation_menu.addAction(_ValidationMenuAction(command, validation_menu))
             validate_btn.setMenu(validation_menu)
             action_layout.addWidget(validate_btn)
 

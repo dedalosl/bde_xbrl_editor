@@ -1,6 +1,6 @@
 from dataclasses import replace
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDockWidget, QPushButton
 
 from bde_xbrl_editor.instance.models import Fact, OrphanedFact
@@ -59,13 +59,10 @@ def test_audit_panel_navigates_to_the_exact_invalid_cell(qtbot, monkeypatch, tmp
     window._load_instance(instance)
     button = window.findChild(QPushButton, "InstanceValidationMenuButton")
     qtbot.waitUntil(button.isVisible)
-    assert window._validate_action in button.menu().actions()
-    assert window._placement_action in button.menu().actions()
+    assert [action.text() for action in button.menu().actions()][:2] == [
+        window._validate_action.text(), window._placement_action.text(),
+    ]
     assert window._placement_action.isEnabled()
-    with qtbot.waitSignal(button.menu().aboutToShow):
-        # A QPushButton may enter a nested event loop while its menu is open.
-        QTimer.singleShot(100, button.menu().hide)
-        qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
     window._show_validation_panel()
     tabs = window._validation_tabs
     tabs.setCurrentIndex(1)

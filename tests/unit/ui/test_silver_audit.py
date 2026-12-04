@@ -70,8 +70,8 @@ def test_silver_viewer_uses_shared_panel_and_links_to_a_missing_cell(qtbot, monk
     window._load_instance(instance)
     button = window.findChild(QPushButton, "InstanceValidationMenuButton")
     qtbot.waitUntil(button.isVisible)
-    assert button.menu().actions() == [
-        window._validate_action, window._placement_action, window._silver_audit_action,
+    assert [action.text() for action in button.menu().actions()] == [
+        window._validate_action.text(), window._placement_action.text(), window._silver_audit_action.text(),
     ]
     assert window._instance_audit.panel is None  # not run automatically
     button.menu().actions()[1].trigger()
