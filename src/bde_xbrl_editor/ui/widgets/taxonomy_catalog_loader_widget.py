@@ -908,8 +908,9 @@ class TaxonomyCatalogLoaderWidget(QWidget):
     def _refresh_global_resources(self) -> None:
         while self._global_resources_layout.count():
             item = self._global_resources_layout.takeAt(0)
-            if item.widget():
-                item.widget().deleteLater()
+            if widget := item.widget():
+                widget.hide()
+                widget.deleteLater()
 
         resources = self._global_resources()
         self._global_resources_panel.setVisible(bool(resources))
