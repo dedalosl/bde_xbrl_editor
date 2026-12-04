@@ -4,13 +4,31 @@ from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QPushButton, QTabBar
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTabBar,
+    QToolButton,
+    QWidget,
+)
 from test_workspace_table_ui import _table, _taxonomy_with_tables
 
+from bde_xbrl_editor.taxonomy.constants import LABEL_ROLE
+from bde_xbrl_editor.taxonomy.label_resolver import LabelResolver
 from bde_xbrl_editor.taxonomy.models import (
+    BooleanFilterDefinition,
     DeferredFormulaPlan,
+    DimensionFilter,
+    FactVariableDefinition,
     FormulaAssertionSet,
+    GeneralVariableDefinition,
+    Label,
+    ParameterDefinition,
+    QName,
     ValueAssertionDefinition,
+    XPathFilterDefinition,
 )
 from bde_xbrl_editor.ui.main_window import MainWindow
 from bde_xbrl_editor.ui.widgets import loader_settings_dialog
@@ -178,3 +196,67 @@ def test_only_the_visible_workspace_sets_the_stack_minimum(qtbot):
     assert pages.minimumSizeHint() == QSize(600, 400)
     pages.setCurrentWidget(tables)
     assert pages.minimumSizeHint() == QSize(120, 100)
+
+
+def test_operand_disclosures_show_labels_and_keep_exact_formula(qtbot):
+    concept = QName("urn:test:concepts", "Assets", "bde")
+    dim = QName("urn:test:dimensions", "Currency", "dim")
+    member = QName("urn:test:members", "EUR", "mem")
+    labels = LabelResolver({
+        concept: [Label("Activo total", "es", LABEL_ROLE)],
+        dim: [Label("Moneda", "es", LABEL_ROLE)],
+        member: [Label("Euro", "es", LABEL_ROLE)],
+    })
+    rule = replace(
+        _rule("R-01", "Límite", "T_A"),
+        test_xpath="$a > $threshold and $input != 0",
+        variables=(FactVariableDefinition(
+            "a", concept_filter=concept, period_filter="instant", fallback_value="0",
+            dimension_filters=(DimensionFilter(dim, (member,)),),
+            boolean_filters=(BooleanFilterDefinition("or", (
+                DimensionFilter(dim, (member,), exclude=True),
+                XPathFilterDefinition("string(.) = '<sin valor>'", complement=True),
+            ), complement=True),),
+        ),),
+        general_variables=(GeneralVariableDefinition("threshold", "sum($a)"),),
+        parameters=(ParameterDefinition("input", required=True),),
+    )
+    tax = replace(
+        _taxonomy_with_tables(_table("T_A", "Primera")), labels=labels,
+        formula_assertion_set=FormulaAssertionSet(assertions=(rule,)),
+    )
+    view = ValidationRulesWorkspace(tax)
+    qtbot.addWidget(view)
+    view.resize(860, 560)
+    view.show()
+    buttons = view._operands.findChildren(QToolButton, "OperandToggle")
+    assert [b.text() for b in buttons] == ["$a", "$threshold", "$input"]
+    labels = view._operands.findChildren(QLabel)
+    assert any(label.isVisible() and label.text() == "Activo total" for label in labels)
+    details = view._operands.findChildren(QWidget, "OperandDetail")
+    assert all(detail.isHidden() for detail in details)
+
+    buttons[0].setFocus()
+    qtbot.keyClick(buttons[0], Qt.Key.Key_Space)
+    assert details[0].isVisible() and details[1].isHidden()
+    visible = "\n".join(label.text() for label in labels if label.isVisible())
+    assert "Moneda = Euro" in visible and "Si no hay coincidencias · 0" in visible
+    assert "No (alguna condición)" in visible and "Moneda ≠ Euro" in visible
+    assert "No se cumple: string(.) = '<sin valor>'" in visible
+    technical = view._operands.findChild(QLabel, "OperandTechnicalDetails")
+    assert technical.isHidden()
+    details[0].findChild(QToolButton).click()
+    assert technical.isVisible() and "{urn:test:concepts}Assets" in technical.text()
+
+    # Progressive rule loading should not collapse the displayed operand.
+    view.set_taxonomy(replace(tax, formula_assertion_set=FormulaAssertionSet(
+        assertions=(rule, _rule("R-02", "Otra regla")),
+    )))
+    assert buttons[0].isChecked() and technical.isVisible()
+    view._copy.click()
+    assert QApplication.clipboard().text() == rule.test_xpath
+    with qtbot.waitSignal(view.table_requested, timeout=1000) as signal:
+        view._go.click()
+    assert signal.args == ["T_A"]
+    view._query.setText("R-02")
+    assert not view._operands.findChildren(QToolButton, "OperandToggle")
