@@ -413,7 +413,8 @@ conservar los ceros iniciales. Los datos silver no son aptos para presentar al B
 
 Con una instancia abierta, elige **Check fact placement…** desde el botón
 **Validate** o el menú **Validation**. El informe se abre en la pestaña
-**Fact placement** del panel inferior, junto a **Validation**. El
+**Fact placement** del panel inferior, junto a **Validation**. El botón
+**Validate** de la pestaña también permite ejecutar o repetir la comprobación. El
 panel distingue los hechos que el visor no muestra, los conceptos no
 reconocidos y los hechos visibles solo en una casilla dimensionalmente
 inválida. Incluye los datos del contexto y el XML original si está disponible.

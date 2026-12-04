@@ -66,9 +66,15 @@ def test_audit_panel_navigates_to_the_exact_invalid_cell(qtbot, monkeypatch, tmp
         # A QPushButton may enter a nested event loop while its menu is open.
         QTimer.singleShot(100, button.menu().hide)
         qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
-    # Use the same QAction exposed by both menus.
-    button.menu().actions()[1].trigger()
+    window._show_validation_panel()
+    tabs = window._validation_tabs
+    tabs.setCurrentIndex(1)
+    placement = tabs.currentWidget()
+    assert placement.validate_button.isVisible() and placement.validate_button.isEnabled()
+    qtbot.mouseClick(placement.validate_button, Qt.MouseButton.LeftButton)
+    assert not placement.validate_button.isEnabled()
     qtbot.waitUntil(lambda: window._instance_audit.panel.model.rowCount() == 1, timeout=6000)
+    assert placement.validate_button.isEnabled()
     dock = window.findChild(QDockWidget, "ValidationDock")
     assert len(window.findChildren(QDockWidget)) == 1
     assert window._validation_tabs.currentWidget() is window._instance_audit.panel

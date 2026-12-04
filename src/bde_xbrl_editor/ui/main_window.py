@@ -1853,7 +1853,7 @@ class MainWindow(QMainWindow):
         self._validation_tabs = QTabWidget(self._validation_stack)
         self._validation_tabs.setObjectName("InstanceValidationTabs")
         self._validation_tabs.addTab(self._validation_panel, "Validation")
-        self._instance_audit.add_page(self._validation_tabs, "Fact placement")
+        self._instance_audit.add_page(self._validation_tabs, "Fact placement", self._placement_action)
 
         collapse = QToolButton(self._validation_tabs)
         collapse.setText("▾")

@@ -14,6 +14,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QHBoxLayout,
     QLabel,
     QPlainTextEdit,
     QPushButton,
@@ -70,7 +71,11 @@ class InstanceAuditPanel(QWidget):
         self.header = QLabel()
         self.header.setTextFormat(Qt.TextFormat.PlainText)
         self.header.setWordWrap(True)
-        layout.addWidget(self.header)
+        toolbar = QHBoxLayout()
+        self.validate_button = QPushButton("Validate")
+        toolbar.addWidget(self.validate_button)
+        toolbar.addWidget(self.header, stretch=1)
+        layout.addLayout(toolbar)
         self.table = QTableView()
         self.model = _AuditModel(self.table)
         self.table.setModel(self.model)
@@ -100,6 +105,7 @@ class InstanceAuditPanel(QWidget):
         self.model.set_rows(())
         self.details.clear()
         self.go.setEnabled(False)
+        self.validate_button.setEnabled(not running)
         self.stop.setVisible(running)
 
     def display_report(self, report, *, silver=False):
@@ -169,9 +175,11 @@ class InstanceAuditController(QObject):
         self._silver = False
         self._running = False
 
-    def add_page(self, tabs, label, *, silver=False):
+    def add_page(self, tabs, label, action, *, silver=False):
         panel = InstanceAuditPanel(tabs)
-        panel.reset("Ejecuta la comprobación desde el menú Validate.")
+        panel.reset("Pulsa Validate para ejecutar esta comprobación.")
+        panel.validate_button.setToolTip(action.text().rstrip('…'))
+        panel.validate_button.clicked.connect(action.trigger)
         panel.cancel.connect(self._cancel_run)
         panel.navigate.connect(self.navigate)
         tabs.addTab(panel, label)
@@ -188,13 +196,17 @@ class InstanceAuditController(QObject):
     def stop_run(self):
         self._cancel_run()
         for page in self._pages.values():
-            page.reset("Ejecuta la comprobación desde el menú Validate.")
+            page.reset("Pulsa Validate para ejecutar esta comprobación.")
 
     def open(self, operation, *, silver=False):
         window = self.window
         if window._current_instance is None or window._current_taxonomy is None:
             return
         window._ensure_validation_panel()
+        if self._running and self._silver == silver:
+            window._validation_tabs.setCurrentWidget(self.panel)
+            window._show_validation_panel()
+            return
         self._cancel_run()
         self._silver = silver
         self.panel = self._pages[silver]
