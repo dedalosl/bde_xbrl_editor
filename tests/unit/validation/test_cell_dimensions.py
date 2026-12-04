@@ -5,8 +5,9 @@ from datetime import date
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLineEdit
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QLineEdit, QStyleOptionViewItem
 
 from bde_xbrl_editor.instance.factory import InstanceFactory
 from bde_xbrl_editor.instance.models import Fact, ReportingEntity, ReportingPeriod
@@ -24,7 +25,7 @@ from bde_xbrl_editor.taxonomy.models import (
 from bde_xbrl_editor.ui import loading
 from bde_xbrl_editor.ui.instance_editor_adapter import InstanceEditorAdapter
 from bde_xbrl_editor.ui.widgets.cell_edit_delegate import CellEditDelegate, _ensure_context_ref
-from bde_xbrl_editor.ui.widgets.table_body_model import TableBodyModel
+from bde_xbrl_editor.ui.widgets.table_body_model import CELL_CODE_ROLE, TableBodyModel
 from bde_xbrl_editor.validation.cell_dimensions import (
     CellDimensionChecker,
     count_dimensional_issues,
@@ -125,7 +126,8 @@ def test_silver_omits_invalid_coordinate_and_explains_it():
     assert list(instance.contexts[instance.facts[0].context_ref].dimensions.items()) == [(CURRENCY, EUR)]
     total, valid = report.rows
     assert total.result == "omitido" and not total.context_ref and "por defecto" in total.reason
-    assert valid.result == "codigo"
+    assert total.cell_id == "0001" and not total.value
+    assert valid.result == "codigo" and valid.cell_id == "0011"
     assert count_dimensional_issues(instance, tax) == 0
 
 
@@ -151,6 +153,35 @@ def test_new_manual_instance_only_accepts_valid_cell(qtbot):
     assert fact.value == "42"
     assert instance.contexts[fact.context_ref].dim_containers[CURRENCY] == "segment"
     assert not count_dimensional_issues(instance, tax)
+
+
+def test_cell_code_badge_is_only_painted_for_reportable_cells(qtbot):
+    tax = taxonomy()
+    instance = instance_for(tax)
+    layout = TableLayoutEngine(tax).compute(tax.tables[0], instance)
+    model = TableBodyModel(layout)
+    delegate = CellEditDelegate(tax, InstanceEditorAdapter(instance), layout)
+    option = QStyleOptionViewItem()
+    option.rect = QRect(0, 0, 80, 24)
+
+    def paint(index):
+        image = QImage(option.rect.size(), QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            delegate.paint(painter, option, index)
+        finally:
+            painter.end()
+        return image
+
+    invalid, valid = layout.body[0]
+    bad, good = model.index(0, 0), model.index(0, 1)
+    assert invalid.cell_code == "0001" and bad.data(CELL_CODE_ROLE) is None
+    assert good.data(CELL_CODE_ROLE) == valid.cell_code == "0011"
+    bad_with_code, good_with_code = paint(bad), paint(good)
+    invalid.cell_code = valid.cell_code = None
+    assert paint(bad) == bad_with_code
+    assert paint(good) != good_with_code
 
 
 def test_opening_legacy_instance_warns_without_altering_facts(qtbot, monkeypatch, tmp_path):
@@ -196,5 +227,10 @@ def test_opening_legacy_instance_warns_without_altering_facts(qtbot, monkeypatch
     warn.assert_called_once_with(1)
     assert opened.facts[0].value == "99"
     assert not opened.has_unsaved_changes and dest.read_bytes() == original
-    display = engine.compute(table, opened).body[0][0]
+    layout = engine.compute(table, opened)
+    display = layout.body[0][0]
     assert display.is_excluded and display.fact_value == "99"
+    model = TableBodyModel(layout)
+    index = model.index(0, 0)
+    assert index.data() == "99" and index.data(CELL_CODE_ROLE) is None
+    assert "Not reportable" in index.data(Qt.ItemDataRole.ToolTipRole)
