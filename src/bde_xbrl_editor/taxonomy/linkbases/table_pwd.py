@@ -596,7 +596,9 @@ def parse_table_linkbase(
     linkbase_path: Path,
     label_lookup: dict[QName, list] | None = None,  # QName → list[Label]
     language_preference: tuple[str, ...] = ("es", "en"),
-    *, settings: LoaderSettings | None = None,
+    *,
+    settings: LoaderSettings | None = None,
+    label_settings: LoaderSettings | None = None,
 ) -> list[TableDefinitionPWD]:
     """Parse a PWD Table Linkbase file and return all table definitions.
 
@@ -634,7 +636,7 @@ def parse_table_linkbase(
     for candidate in _candidate_label_files_for_rend_path(
         linkbase_path,
         language_preference=language_preference,
-        settings=settings,
+        settings=label_settings if label_settings is not None else settings,
     ):
         _parse_node_label_file(
             candidate,

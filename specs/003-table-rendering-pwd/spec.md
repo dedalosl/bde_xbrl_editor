@@ -114,7 +114,7 @@ At the deepest (leaf) level of the row headers (Y-axis) and column headers (X-ax
 - **FR-004**: The system MUST support Z-axis navigation when a table has a filter axis with multiple members, presenting a selector that allows the user to switch between Z-axis slices without reloading the whole table.
 - **FR-005**: The system MUST display a concept label (from the taxonomy label linkbase) for each data cell, accessible without leaving the table view.
 - **FR-006**: The system MUST display the data type of the concept associated with each data cell.
-- **FR-007**: The system MUST support multi-language label display, defaulting to Spanish, falling back to English, and then to the concept QName.
+- **FR-007**: The system MUST support multi-language label display, defaulting to Spanish, falling back to English, and then to the concept QName. For Table Linkbase 1.0, use the same local URL catalog in folder and archive cache modes so label linkbases in another package are found without changing the table structure.
 - **FR-008**: When an XBRL instance is open, the system MUST display instance fact values in their corresponding table cells, matched by the full XBRL context (entity, period, dimension members).
 - **FR-009**: The system MUST visually distinguish between cells that have an explicit fact value in the instance, cells that are empty (no fact), and cells that are not applicable for the current Z-axis slice or dimensional context.
 - **FR-010**: The system MUST format displayed fact values according to their concept data type (monetary precision, date locale formatting, percentage indicator).

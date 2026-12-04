@@ -60,6 +60,7 @@ def parse_table_linkbase(
             linkbase_path,
             label_lookup=label_lookup,
             language_preference=language_preference,
+            settings=settings,
         )
     return parse_table_linkbase_pwd(
         linkbase_path,
