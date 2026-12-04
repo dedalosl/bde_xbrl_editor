@@ -599,3 +599,43 @@ class TestBreakdownNodeAttributes:
                 "complement": False,
             }
         ]
+
+
+def test_table_10_resolves_bde_and_eba_labels_across_archives(tmp_path, monkeypatch):
+    from zipfile import ZipFile
+
+    from bde_xbrl_editor.taxonomy.linkbases.table import parse_table_linkbase as dispatch
+    from bde_xbrl_editor.taxonomy.settings import LoaderSettings
+    from bde_xbrl_editor.taxonomy.zip_cache import resolve_mapped_url
+
+    eba = "www.eba.europa.eu"
+    bde = "www.bde.es"
+    render = "eu/fr/xbrl/crr/fws/corep/4.2/tab/c_40.00.a/c_40.00.a-rend.xml"
+    spanish = "es/fr/xbrl/fws/ebacrr_corep/4.2/tab/c_40.00.a/c_40.00.a-lab-es.xml"
+    eba_zip = tmp_path / "eba.zip"
+    bde_zip = tmp_path / "bde.zip"
+    with ZipFile(eba_zip, "w") as archive:
+        archive.writestr(
+            f"{eba}/{render}", MINIMAL_TABLE_LB.replace(NS_TABLE, NS_TABLE_2014)
+        )
+        archive.writestr(
+            f"{eba}/{render.replace('-rend.xml', '-lab-en.xml')}",
+            TABLE_LABEL_ES.replace('xml:lang="es">Tabla en espanol', 'xml:lang="en">English table'),
+        )
+    with ZipFile(bde_zip, "w") as archive:
+        archive.writestr(f"{bde}/{spanish}", TABLE_LABEL_ES)
+
+    monkeypatch.setenv("BDE_XBRL_CACHE_DIR", str(tmp_path / "empty-mirror"))
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path / "unused"))
+    maps = {f"http://{eba}": eba_zip, f"http://{bde}": bde_zip}
+    path = resolve_mapped_url(f"http://{eba}/{render}", maps, use_zip=True)
+    assert path is not None
+    settings = LoaderSettings(cache_mode="zip", local_catalog=maps)
+    table, = dispatch(path, settings=settings)
+    assert table.table_id == "t1"
+    assert table.label == "Tabla en espanol"
+    assert dict(table.label_variants) == {"en": "English table", "es": "Tabla en espanol"}
+    assert dispatch(path, language_preference=("en", "es"), settings=settings)[0].label == "English table"
+
+    english_only = LoaderSettings(cache_mode="zip", local_catalog={f"http://{eba}": eba_zip})
+    assert dispatch(path, settings=english_only)[0].label == "English table"
