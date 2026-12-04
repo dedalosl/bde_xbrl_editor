@@ -11,7 +11,7 @@ import math
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, Slot
 from PySide6.QtGui import QTextDocument, QTextOption
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -457,9 +457,7 @@ class LoaderSettingsDialog(QDialog):
         self._catalog_path_edit = QLineEdit()
         self._catalog_path_edit.setPlaceholderText("Default catalog")
         self._catalog_path_edit.setToolTip(str(default_generated_catalog_path()))
-        self._catalog_path_edit.textChanged.connect(
-            lambda path: self._catalog_path_edit.setToolTip(path or str(default_generated_catalog_path())),
-        )
+        self._catalog_path_edit.textChanged.connect(self._update_catalog_path_tooltip)
         saved_catalog = load_taxonomy_catalog_path()
         if saved_catalog:
             self._catalog_path_edit.setText(saved_catalog)
@@ -621,11 +619,13 @@ class LoaderSettingsDialog(QDialog):
         field.setAccessibleName(title)
         field.setPlaceholderText(hint)
         field.setToolTip(field.text() or hint)
-        field.textChanged.connect(lambda value: field.setToolTip(value or hint))
+        field.textChanged.connect(self._update_cache_path_tooltip)
         self._cache_path_edits[key] = field
         browse = QPushButton("Browse…")
         browse.setAccessibleName(f"Browse for {title.lower()}")
-        browse.clicked.connect(lambda: self._browse_cache_directory(field, title, active))
+        browse.setProperty("cache_directory_key", key)
+        browse.setProperty("cache_directory_active", active)
+        browse.clicked.connect(self._browse_cache_directory_for_button)
         controls.addWidget(field, 1)
         controls.addWidget(browse)
         caption = QLabel(f"{title}:")
@@ -640,6 +640,25 @@ class LoaderSettingsDialog(QDialog):
         active_label.setObjectName(f"{key}ActivePath")
         active_label.setToolTip(f"{active}{suffix}")
         form.addRow(active_label)
+
+    @Slot(str)
+    def _update_catalog_path_tooltip(self, path: str) -> None:
+        self._catalog_path_edit.setToolTip(path or str(default_generated_catalog_path()))
+
+    @Slot(str)
+    def _update_cache_path_tooltip(self, path: str) -> None:
+        field = self.sender()
+        if isinstance(field, QLineEdit):
+            field.setToolTip(path or field.placeholderText())
+
+    @Slot()
+    def _browse_cache_directory_for_button(self) -> None:
+        browse = self.sender()
+        if isinstance(browse, QPushButton):
+            field = self._cache_path_edits[browse.property("cache_directory_key")]
+            self._browse_cache_directory(
+                field, field.accessibleName(), browse.property("cache_directory_active"),
+            )
 
     def _browse_cache_directory(self, field: QLineEdit, title: str, active: str) -> None:
         try:
