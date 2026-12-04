@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,12 +16,16 @@ pytest.importorskip("PySide6", reason="PySide6 not available - UI tests skipped"
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea
 
+from bde_xbrl_editor.taxonomy_catalog.loader import load_catalog
 from bde_xbrl_editor.taxonomy_catalog.models import (
     CatalogChangeReport,
     CatalogFileRef,
 )
+from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
 from bde_xbrl_editor.ui.widgets.taxonomy_catalog_loader_widget import (
     TaxonomyCatalogLoaderWidget,
+    _TaxonomyCard,
 )
 
 
@@ -99,6 +104,59 @@ def _write_catalog_with_taxonomies(path: Path) -> None:
         }),
         encoding="utf-8",
     )
+
+
+@pytest.fixture
+def bsi_taxonomy():
+    catalog = load_catalog(bundled_catalog_path())
+    return next(
+        item for item in catalog.taxonomies
+        if any(ep.url.endswith("/2026-03-01/mod/ind_umem.xsd") for ep in item.entry_points)
+    )
+
+
+@pytest.mark.qt
+def test_taxonomy_links_open_the_bde_fact_sheet_and_associated_documents(
+    qtbot, monkeypatch, bsi_taxonomy,
+) -> None:
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    card = _TaxonomyCard(bsi_taxonomy)
+    qtbot.addWidget(card)
+    buttons = {button.text(): button for button in card.findChildren(QPushButton)}
+
+    buttons["Abrir página BDE"].click()
+    buttons["Documentación de reporting"].click()
+
+    assert opened == [
+        bsi_taxonomy.source_url,
+        "https://www.bde.es/wbe/es/punto-informacion/contenidos/"
+        "informacion-financiera-a-remitir-entidades-supervisadas/"
+        "entidades-credito/informacion-para-bce/informacion-balance-ifm/"
+        "impresos-y-documentos/",
+    ]
+    assert len(bsi_taxonomy.reporting_files) > 0
+
+
+@pytest.mark.qt
+@pytest.mark.parametrize("module_url", [
+    None,
+    "same-source",
+    "https://www.bde.es/",
+    "https://example.test/impresos/",
+    "javascript:alert(0)",
+])
+def test_taxonomy_does_not_invent_or_duplicate_documentation_link(
+    qtbot, bsi_taxonomy, module_url,
+) -> None:
+    if module_url == "same-source":
+        module_url = bsi_taxonomy.source_url.rstrip("/") + "/#documentos"
+    card = _TaxonomyCard(replace(bsi_taxonomy, reporting_module_url=module_url))
+    qtbot.addWidget(card)
+    buttons = {button.text() for button in card.findChildren(QPushButton)}
+
+    assert "Abrir página BDE" in buttons
+    assert "Documentación de reporting" not in buttons
 
 
 def test_change_report_counts_general_document_without_taxonomy() -> None:

@@ -7,6 +7,7 @@ import time
 import webbrowser
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QMouseEvent
@@ -100,6 +101,28 @@ _CARD_STATE_NONE = ""
 _CARD_STATE_DOCUMENTS = "documents"
 _CARD_STATE_TAXONOMY = "taxonomy"
 _CARD_STATE_NEW = "new"
+
+
+def _reporting_documentation_url(taxonomy: Taxonomy) -> str | None:
+    """Return a distinct official reporting page from the catalog association."""
+    url = (taxonomy.reporting_module_url or "").strip()
+    if not url:
+        return None
+    try:
+        reporting = urlsplit(url)
+        source = urlsplit(taxonomy.source_url)
+    except ValueError:
+        return None
+    if reporting.scheme not in {"https", "http"} or reporting.username or reporting.password:
+        return None
+    host = reporting.hostname or ""
+    if (host != "bde.es" and not host.endswith(".bde.es")) or not reporting.path.strip("/"):
+        return None
+    if (host, reporting.path.rstrip("/"), reporting.query) == (
+        source.hostname, source.path.rstrip("/"), source.query
+    ):
+        return None
+    return url
 
 
 class _CardHeader(QFrame):
@@ -306,10 +329,16 @@ class _TaxonomyCard(QFrame):
             for doc in self._taxonomy.reporting_files:
                 details_layout.addWidget(self._resource_row(doc.label, doc.url, doc.is_updated_since_last_check))
 
-        if self._taxonomy.source_url:
-            link_btn = QPushButton("Abrir página BDE")
+        for label, url in (
+            ("Abrir página BDE", self._taxonomy.source_url),
+            ("Documentación de reporting", _reporting_documentation_url(self._taxonomy)),
+        ):
+            if not url:
+                continue
+            link_btn = QPushButton(label)
             link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            link_btn.clicked.connect(lambda: webbrowser.open(self._taxonomy.source_url))
+            link_btn.setToolTip(url)
+            link_btn.clicked.connect(lambda _checked=False, target=url: webbrowser.open(target))
             link_btn.setStyleSheet(self._link_btn_style())
             details_layout.addWidget(link_btn, alignment=Qt.AlignmentFlag.AlignLeft)
 
