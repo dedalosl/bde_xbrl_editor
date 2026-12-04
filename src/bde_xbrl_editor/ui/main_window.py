@@ -1169,6 +1169,10 @@ class MainWindow(QMainWindow):
             self._on_instance_orphaned,
             Qt.ConnectionType.QueuedConnection,
         )
+        if hasattr(self._instance_open_worker, "dimensional_issues"):
+            self._instance_open_worker.dimensional_issues.connect(
+                self._on_open_dimensional_issues, Qt.ConnectionType.QueuedConnection,
+            )
         self._instance_open_thread.start()
 
     def _show_loading_dialog(self, title: str, message: str) -> TaxonomyProgressDialog:
@@ -1195,6 +1199,7 @@ class MainWindow(QMainWindow):
                 ("taxonomy_resolved", self._on_open_instance_taxonomy_resolved),
                 ("error", self._on_open_instance_error),
                 ("orphaned", self._on_instance_orphaned),
+                ("dimensional_issues", self._on_open_dimensional_issues),
             )
             for signal_name, callback in callbacks:
                 signal = getattr(worker, signal_name, None)
@@ -1252,6 +1257,14 @@ class MainWindow(QMainWindow):
         self._status.showMessage("Instance load failed")
         QMessageBox.critical(self, "Instance Load Error", message)
         self._start_formula_hydration_if_needed()
+
+    def _on_open_dimensional_issues(self, count: int) -> None:
+        QMessageBox.warning(
+            self,
+            "Dimensional errors",
+            f"{count} fact(s) have a dimensional context that cannot be reported. "
+            "The original data has been preserved.",
+        )
 
     def _on_instance_orphaned(self, count: int) -> None:
         QMessageBox.information(

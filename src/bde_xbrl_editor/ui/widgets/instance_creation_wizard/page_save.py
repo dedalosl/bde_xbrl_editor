@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from bde_xbrl_editor.instance.models import InstanceSaveError
 from bde_xbrl_editor.instance.serializer import InstanceSerializer
+from bde_xbrl_editor.instance.silver import SilverReport, save_silver_pair, silver_csv_path
 
 
 class SavePage(QWizardPage):
@@ -38,6 +39,14 @@ class SavePage(QWizardPage):
         path_layout.addWidget(self._browse_btn)
         layout.addLayout(path_layout)
 
+        self._silver_pending = False
+        self._instance_ready = False
+        self._silver_report: SilverReport | None = None
+        self._silver_label = QLabel()
+        self._silver_label.setWordWrap(True)
+        self._silver_label.hide()
+        layout.addWidget(self._silver_label)
+
         self._error_label = QLabel()
         self._error_label.setStyleSheet("color: red;")
         self._error_label.setWordWrap(True)
@@ -50,12 +59,26 @@ class SavePage(QWizardPage):
         path, _ = QFileDialog.getSaveFileName(
             self,
             "Save XBRL Instance",
-            "",
+            self._path_edit.text() or ("instance_silver.xbrl" if self._silver_report is not None else ""),
             "XBRL files (*.xbrl *.xml);;All files (*)",
         )
         if path:
             self._path_edit.setText(path)
             self._error_label.setText("")
+
+    def update_generation(
+        self, *, ready: bool, pending: bool = False, message: str = "", report: SilverReport | None = None,
+    ) -> None:
+        self._instance_ready = ready
+        self._silver_pending = pending
+        self._silver_report = report
+        self._silver_label.setText(message)
+        self._silver_label.setVisible(bool(message))
+        self._error_label.clear()
+        self.completeChanged.emit()
+
+    def isComplete(self) -> bool:
+        return self._instance_ready and not self._silver_pending and super().isComplete()
 
     def validatePage(self) -> bool:
         self._error_label.setText("")
@@ -65,11 +88,16 @@ class SavePage(QWizardPage):
             return False
 
         dest = Path(path)
-        if dest.exists():
+        outputs = (dest, silver_csv_path(dest)) if self._silver_report is not None else (dest,)
+        if any(output.is_dir() for output in outputs):
+            self._error_label.setText("The output must be a file, not a folder.")
+            return False
+        existing = ", ".join(output.name for output in outputs if output.exists())
+        if existing:
             reply = QMessageBox.question(
                 self,
-                "File Exists",
-                f"'{dest.name}' already exists. Overwrite?",
+                "Overwrite existing files?",
+                f"The following files already exist: {existing}. Overwrite?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if reply != QMessageBox.StandardButton.Yes:
@@ -83,8 +111,11 @@ class SavePage(QWizardPage):
             return False
 
         try:
-            InstanceSerializer().save(instance, dest)
-        except InstanceSaveError as exc:
+            if self._silver_report is None:
+                InstanceSerializer().save(instance, dest)
+            else:
+                save_silver_pair(instance, self._silver_report, dest)
+        except (InstanceSaveError, OSError, ValueError) as exc:
             self._error_label.setText(str(exc))
             return False
 

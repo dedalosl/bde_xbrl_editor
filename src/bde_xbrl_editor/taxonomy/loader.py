@@ -1988,6 +1988,12 @@ class TaxonomyLoader:
             return taxonomy
 
         plan = getattr(taxonomy, "deferred_formula_plan", None)
+        if plan is not None:
+            missing = next((path for path in plan.formula_paths if not path.is_file()), None)
+            if missing is not None:
+                raise FileNotFoundError(
+                    f"Validation linkbase unavailable: {missing.name}. Reopen the taxonomy or instance."
+                )
         if plan is not None and len(plan.formula_paths) <= _SKIP_EAGER_FORMULA_PARSE_THRESHOLD:
             if cancel_callback is not None and cancel_callback():
                 return taxonomy

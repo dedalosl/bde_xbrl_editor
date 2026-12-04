@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import multiprocessing
 import queue
 import threading
@@ -17,9 +18,25 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoadError,
 )
 from bde_xbrl_editor.taxonomy.models import FormulaAssertionSet, TaxonomyStructure
-from bde_xbrl_editor.taxonomy.zip_cache import archive_preparation_progress, prepare_local_archives
+from bde_xbrl_editor.taxonomy.zip_cache import (
+    archive_preparation_progress,
+    current_stage_directory,
+    prepare_local_archives,
+    use_parent_archive_stage,
+)
 from bde_xbrl_editor.taxonomy_catalog.package_sync import PackageSyncResult, sync_missing_packages
 from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
+
+
+def _instance_open_dimensional_issues(instance, taxonomy, **kwargs) -> int:
+    """A warning must not turn a successfully parsed file into a failed open."""
+    from bde_xbrl_editor.validation.cell_dimensions import count_dimensional_issues
+
+    try:
+        return count_dimensional_issues(instance, taxonomy, **kwargs)
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).exception("Could not check dimensions on instance open")
+        return 0
 
 
 class MissingTaxonomyPackagesThread(QThread):
@@ -51,6 +68,7 @@ def _instance_load_process_entry(
     settings: LoaderSettings,
     preloaded_taxonomy: object | None,
     result_queue,
+    archive_stage: Path | None = None,
 ) -> None:
     """Run instance parsing in a dedicated process to avoid UI-thread starvation."""
     from bde_xbrl_editor.instance.models import (  # noqa: PLC0415
@@ -59,6 +77,8 @@ def _instance_load_process_entry(
     )
     from bde_xbrl_editor.instance.parser import InstanceParser  # noqa: PLC0415
 
+    if archive_stage is not None:
+        use_parent_archive_stage(archive_stage)
     loader = TaxonomyLoader(cache=TaxonomyCache(), settings=settings)
     parser = InstanceParser(taxonomy_loader=loader)
     resolved_taxonomy = None
@@ -86,6 +106,8 @@ def _instance_load_process_entry(
                 progress_callback=on_progress,
                 instance_linkbase_seeds=instance.instance_linkbase_refs,
             )
+        if issues := _instance_open_dimensional_issues(instance, taxonomy):
+            result_queue.put(("dimensional_issues", issues))
         result_queue.put(("finished", instance, taxonomy, len(orphaned_facts)))
     except TaxonomyResolutionError as exc:
         result_queue.put(("error", str(exc)))
@@ -288,6 +310,7 @@ class InstanceLoadWorker(QObject):
     finished = Signal(object, object)  # (XbrlInstance, TaxonomyStructure)
     error = Signal(str)
     orphaned = Signal(int)
+    dimensional_issues = Signal(int)
     progress = Signal(str, int, int)
     taxonomy_resolved = Signal(object)
 
@@ -318,10 +341,20 @@ class InstanceLoadWorker(QObject):
             return
 
         ctx = multiprocessing.get_context("spawn")
+        # Formula hydration runs after the child exits, so its ZIP members
+        # must live in the editor's stage, not in the child's temporary tree.
+        try:
+            archive_stage = (
+                current_stage_directory(create=True) if self._settings.cache_mode == "zip" else None
+            )
+        except OSError as exc:
+            self.error.emit(f"Could not prepare temporary archive storage: {exc}")
+            return
+
         result_queue = ctx.Queue()
         process = ctx.Process(
             target=_instance_load_process_entry,
-            args=(self._path, self._settings, self._preloaded_taxonomy, result_queue),
+            args=(self._path, self._settings, self._preloaded_taxonomy, result_queue, archive_stage),
             daemon=True,
         )
         self._process = process
@@ -357,6 +390,8 @@ class InstanceLoadWorker(QObject):
                 elif kind == "taxonomy_resolved":
                     _, taxonomy = message
                     self.taxonomy_resolved.emit(taxonomy)
+                elif kind == "dimensional_issues":
+                    self.dimensional_issues.emit(message[1])
                 elif kind == "finished":
                     _, instance, taxonomy, orphaned_count = message
                     if orphaned_count:
@@ -401,6 +436,13 @@ class InstanceLoadWorker(QObject):
                 )
             if self._cancel_event.is_set():
                 return
+            issues = _instance_open_dimensional_issues(
+                instance, taxonomy, cancelled=self._cancel_event.is_set,
+            )
+            if self._cancel_event.is_set():
+                return
+            if issues:
+                self.dimensional_issues.emit(issues)
             if orphaned_count:
                 self.orphaned.emit(orphaned_count)
             self.progress.emit(

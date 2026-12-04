@@ -17,7 +17,7 @@ _COLOR_DUPLICATE = QColor(theme.CELL_BG_DUPLICATE)
 _COLOR_NOT_APPLICABLE = QColor(theme.CELL_BG_MUTED)
 _COLOR_EXCLUDED = QColor(theme.CELL_BG_DISABLED)  # dark grey for dimensionally-excluded cells
 
-# Custom role for the cell code (row_fin_code + col_fin_code)
+# Cell-code badge; the underlying code remains available for diagnostics and CSV.
 CELL_CODE_ROLE = Qt.ItemDataRole.UserRole + 2
 OPEN_KEY_ROLE = Qt.ItemDataRole.UserRole + 3
 FACT_OPTIONS_ROLE = Qt.ItemDataRole.UserRole + 4
@@ -277,7 +277,9 @@ class TableBodyModel(QAbstractTableModel):
             return cell.fact_value
 
         if role == CELL_CODE_ROLE:
-            return cell.cell_code
+            if cell.cell_kind == "fact" and cell.is_applicable and not cell.is_excluded:
+                return cell.cell_code
+            return None
 
         if role == OPEN_KEY_ROLE and cell.cell_kind == "open-key":
             return {
@@ -457,6 +459,8 @@ class TableBodyModel(QAbstractTableModel):
                 allowed_rows.append(_html_row("Values", "".join(option_items)))
 
             context_rows = []
+            if cell.dimensional_issue:
+                context_rows.append(_html_row("Not reportable", escape(cell.dimensional_issue)))
             if coord.period_override is not None:
                 context_rows.append(_html_row("Period", escape(str(coord.period_override))))
 

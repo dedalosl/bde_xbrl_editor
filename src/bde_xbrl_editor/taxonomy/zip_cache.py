@@ -36,6 +36,7 @@ MAX_MEMBER_BYTES = 1024**3
 _STAGE_LOCK = RLock()
 _WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
 _stage: TemporaryDirectory[str] | None = None
+_borrowed_stage: Path | None = None
 _original_urls: dict[Path, str] = {}
 _open_archives: OrderedDict[tuple[Path, int, int], ZipFile] = OrderedDict()
 _preparation_callbacks: ContextVar[tuple[Callable[[str], None], Callable[[], bool]] | None] = (
@@ -247,23 +248,32 @@ def _index(path: Path, size: int, modified: int) -> tuple[dict[str, ZipInfo], st
         return members, next(iter(roots)) if len(roots) == 1 else None
 
 
+def use_parent_archive_stage(directory: Path) -> None:
+    """Let a spawned worker materialise members without owning their cleanup."""
+    global _borrowed_stage
+    _borrowed_stage = directory.resolve()
+
+
 def _stage_root() -> Path:
     global _stage
     with _STAGE_LOCK:
+        if _borrowed_stage is not None:
+            return _borrowed_stage
         if _stage is None:
             _stage = TemporaryDirectory(prefix="bde-xbrl-zip-")
         return Path(_stage.name).resolve()
 
 
 def is_staged(path: Path) -> bool:
-    return _stage is not None and path.is_relative_to(Path(_stage.name).resolve())
+    root = current_stage_directory()
+    return root is not None and path.is_relative_to(root)
 
 
 def staged_url(path: Path) -> str | None:
-    if not is_staged(path):
+    root = current_stage_directory()
+    if root is None or not path.is_relative_to(root):
         return None
-    assert _stage is not None
-    parts = path.relative_to(Path(_stage.name).resolve()).parts
+    parts = path.relative_to(root).parts
     if len(parts) < 4:
         return None
     return "https://" + quote("/".join(parts[2:]), safe="/")
@@ -345,7 +355,14 @@ def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, officia
             ) as out:
                 temporary = Path(out.name)
                 shutil.copyfileobj(src, out, length=1024**2)
-            temporary.replace(target)
+            # The editor and another loader process may materialise the same
+            # immutable member. Either completed copy is safe to reuse.
+            if not target.is_file():
+                try:
+                    temporary.replace(target)
+                except PermissionError:
+                    if not target.is_file():
+                        raise
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)
@@ -390,6 +407,8 @@ def observe_catalog_resolution(observer):
 def current_stage_directory(*, create: bool = False) -> Path | None:
     if create:
         return _stage_root()
+    if _borrowed_stage is not None:
+        return _borrowed_stage
     return Path(_stage.name).resolve() if _stage is not None else None
 
 

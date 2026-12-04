@@ -356,6 +356,27 @@ python -m pytest tests/integration/conformance/ -v -m "not slow"
 
 ### Creacion y edicion de instancias
 
+En la primera pantalla de **New Instance…**, indica la entidad presentada,
+es decir, la entidad cuyos datos se declaran. En taxonomías del BdE puedes
+indicar también **Presenter Entity**, un código separado de cuatro dígitos
+como `0001`. Se guarda como `EntidadPresentadora` en el preámbulo, con un
+contexto de tipo instante a la fecha de cierre de la declaración.
+
+Al crear o editar una instancia, las casillas con un contexto dimensional no
+admitido se muestran en gris, sin recuadro azul con el ID, y no son editables.
+Si abres una instancia antigua con hechos dimensionalmente inválidos, el editor
+avisa y conserva los datos originales, sin corregirlos ni eliminarlos automáticamente.
+
+Para una instancia de prueba, marca **Fill with silver test values**.
+El editor recorre los estados seleccionados y sus cortes dimensionales
+compatibles, sin inventar claves de ejes abiertos. Usa el ID de casilla
+cuando es compatible con el tipo, y anota los valores alternativos,
+los hechos compartidos y las omisiones. Se guarda un CSV `*_cells.csv`
+junto al XBRL, con estado, fila, columna, ID de casilla y valor asignado.
+Las casillas omitidas conservan su ID en el CSV para poder localizar el motivo,
+pero no generan ningún hecho. Si usas Excel, importa `cell_id` como texto para
+conservar los ceros iniciales. Los datos silver no son aptos para presentar al BdE.
+
 - Wizard para crear nuevas instancias XBRL.
 - Definicion de entidad, periodo, dimensiones y ubicacion de guardado.
 - Apertura de instancias existentes.

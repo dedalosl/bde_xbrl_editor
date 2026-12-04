@@ -32,6 +32,7 @@ from bde_xbrl_editor.table_renderer.errors import TableLayoutError, ZIndexOutOfR
 from bde_xbrl_editor.table_renderer.layout_engine import (
     TableLayoutEngine,
     _build_coordinate,
+    assess_cell_dimensions,
 )
 from bde_xbrl_editor.table_renderer.models import (
     BodyCell,
@@ -54,6 +55,7 @@ from bde_xbrl_editor.ui.widgets.z_axis_selector import (
     ZAxisOption,
     ZAxisSelector,
 )
+from bde_xbrl_editor.validation.cell_dimensions import CellDimensionChecker, report_dimensions
 
 if TYPE_CHECKING:
     from bde_xbrl_editor.instance.models import XbrlContext, XbrlInstance
@@ -786,6 +788,8 @@ def _append_open_rows_to_layout(
     inserted_candidates: list[dict[str, object]] = list(candidates)
     offset = 0
     inserted_dynamic_rows = 0
+    checker = CellDimensionChecker(taxonomy)
+    report = report_dimensions(instance)
     fact_mapper = None
     if instance is not None:
         from bde_xbrl_editor.table_renderer.fact_mapper import FactMapper  # noqa: PLC0415
@@ -862,6 +866,7 @@ def _append_open_rows_to_layout(
                         coordinate=coord,
                         cell_code=None,
                     )
+                    assess_cell_dimensions(cell, checker, layout_elr, report)
                     if fact_mapper is not None:
                         result = fact_mapper.match(cell.coordinate, instance, table_elr=layout_elr)
                         if result.matched or result.duplicate_count > 0:
@@ -1151,6 +1156,8 @@ def _append_open_aspect_rows_to_layout(
 
     body_rows: list[list[BodyCell]] = []
     row_levels: list[list[HeaderCell]] = []
+    checker = CellDimensionChecker(taxonomy)
+    report = report_dimensions(instance)
     fact_mapper = None
     if instance is not None:
         from bde_xbrl_editor.table_renderer.fact_mapper import FactMapper  # noqa: PLC0415
@@ -1265,6 +1272,7 @@ def _append_open_aspect_rows_to_layout(
                 open_dimension_info=open_dimension_info,
                 fact_options=_enumeration_fact_options(taxonomy, coord.concept),
             )
+            assess_cell_dimensions(cell, checker, layout_elr, report)
             if fact_mapper is not None:
                 result = fact_mapper.match(coord, instance, table_elr=layout_elr)
                 if result.matched or result.duplicate_count > 0:
@@ -2182,7 +2190,11 @@ class XbrlTableView(QFrame):
         self._table_request_timer.start(0)
 
     def refresh_instance(self, instance: XbrlInstance | None) -> None:
-        """Re-match fact values without recomputing structure."""
+        """Re-match fact values, rebuilding if the report's dimensions change."""
+        report_changed = (
+            self._instance is not instance
+            and report_dimensions(self._instance) != report_dimensions(instance)
+        )
         self._instance = instance
         if self._pending_table_request is not None:
             table, taxonomy, _, z_index, z_constraints = self._pending_table_request
@@ -2191,7 +2203,8 @@ class XbrlTableView(QFrame):
             return
         engine = TableLayoutEngine(self._taxonomy)
         if (
-            self._layout is not None
+            not report_changed
+            and self._layout is not None
             and self._layout.table_id == self._table.table_id
             and not self._active_z_constraints
             and not _collect_z_dimension_candidates(self._table, self._taxonomy, self._layout)

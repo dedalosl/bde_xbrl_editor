@@ -22,6 +22,7 @@ from bde_xbrl_editor.taxonomy.constants import (
     RC_CODE_ROLE,
 )
 from bde_xbrl_editor.taxonomy.models import QName
+from bde_xbrl_editor.validation.cell_dimensions import CellDimensionChecker, report_dimensions
 
 if TYPE_CHECKING:
     from bde_xbrl_editor.instance.models import XbrlInstance
@@ -619,12 +620,33 @@ def _compute_cell_code(row_fin: str | None, col_fin: str | None) -> str | None:
         return None
 
 
+def assess_cell_dimensions(
+    cell: BodyCell,
+    checker: CellDimensionChecker,
+    table_role: str,
+    report: dict[QName, QName],
+) -> str | None:
+    """Set editability independently of the fact-to-cell mapping."""
+    coord = cell.coordinate
+    if coord.concept is None or not cell.is_applicable or cell.cell_kind != "fact":
+        return ""
+    decision = checker.check_cell(
+        coord.concept, coord.explicit_dimensions, coord.typed_dimensions, table_role, report,
+    )
+    cell.dimensional_issue = decision or ""
+    cell.is_excluded = bool(decision)
+    return decision
+
+
 def _build_body(
     row_grid: HeaderGrid,
     col_grid: HeaderGrid,
     z_constraints: dict[QName, QName],
     taxonomy: TaxonomyStructure,
     table_elr: str = "",
+    *,
+    checker: CellDimensionChecker | None = None,
+    report: dict[QName, QName] | None = None,
 ) -> list[list[BodyCell]]:
     """Build the body cell grid from row/col constraints + Z member constraints.
 
@@ -653,15 +675,19 @@ def _build_body(
                     z_constraints,
                     taxonomy,
                 )
-                excluded = _is_cell_excluded(coord, taxonomy, table_elr)
                 cell_code = _compute_cell_code(row_cell.fin_code, col_cell.fin_code)
                 cell = BodyCell(
                     row_index=row_idx,
                     col_index=col_idx,
                     coordinate=coord,
                     cell_code=cell_code,
-                    is_excluded=excluded,
                 )
+                decision = (
+                    assess_cell_dimensions(cell, checker, table_elr, report or {})
+                    if checker is not None else ""
+                )
+                if decision == "":
+                    cell.is_excluded = _is_cell_excluded(coord, taxonomy, table_elr)
             row_cells.append(cell)
         body.append(row_cells)
 
@@ -671,9 +697,13 @@ def _build_body(
 class TableLayoutEngine:
     """Converts a TableDefinitionPWD into a ComputedTableLayout. Pure Python, no Qt."""
 
-    def __init__(self, taxonomy: TaxonomyStructure) -> None:
+    def __init__(
+        self, taxonomy: TaxonomyStructure, *, instance_for_dimensions: XbrlInstance | None = None,
+    ) -> None:
         self._taxonomy = taxonomy
         self._fact_mapper = None
+        self.dimension_checker = CellDimensionChecker(taxonomy)
+        self._report_dimensions = report_dimensions(instance_for_dimensions)
 
     def compute(
         self,
@@ -725,6 +755,8 @@ class TableLayoutEngine:
             body = _build_body(
                 row_header, col_header, active_constraints, self._taxonomy,
                 table_elr=table.extended_link_role,
+                checker=self.dimension_checker,
+                report=report_dimensions(instance) if instance is not None else self._report_dimensions,
             )
 
             # Optionally wire fact values
