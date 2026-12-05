@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Page } from 'playwright';
 import { reportingModuleOverrides } from './attachReportingFiles';
 import {
@@ -15,6 +16,9 @@ import {
 } from './scrapeConfig';
 import { scrapeProgress } from './scrapeProgress';
 import { ModuleFile, ReportingModule } from './types';
+
+type ReportingGroup = { id: string; name: string; category: string; children: string[] };
+const reportingGroups: Record<string, ReportingGroup> = require('../data/reportingModuleGroups.json');
 
 const BDE_BASE_URL = 'https://www.bde.es';
 
@@ -269,12 +273,75 @@ export async function scrapeModuleDetail(
   }
 }
 
+/**
+ * ECM publishes a reporting index outside the credit-institution subtree.
+ * The index links to the three state pages rather than to downloads.
+ */
+export async function scrapeReportingModule(
+  page: Page,
+  moduleUrl: string,
+  title: string,
+  category: string
+): Promise<ReportingModule | null> {
+  const canonical = normalizeUrl(moduleUrl, BDE_BASE_URL);
+  const group = reportingGroups[canonical];
+  if (group) {
+    // Stay within the reviewed state pages; no inherited or fuzzy modules.
+    const files = new Map<string, ModuleFile>();
+    for (const childUrl of group.children) {
+      const state = await scrapeModuleDetail(page, childUrl, childUrl, group.category);
+      if (!state || normalizeUrl(state.sourceUrl, BDE_BASE_URL) !== childUrl) return null;
+      for (const file of state.files) {
+        if (!files.has(file.url)) files.set(file.url, { ...file, label: `${state.name}: ${file.label}` });
+      }
+    }
+    const { children: _children, ...identity } = group;
+    return files.size ? { ...identity, sourceUrl: canonical + '/', files: [...files.values()],
+      scrapedAt: new Date().toISOString() } : null;
+  }
+
+  const ecmUrl = reportingModuleOverrides.get('es-be-ecm');
+  if (!ecmUrl || canonical !== ecmUrl) {
+    const module = await scrapeModuleDetail(page, moduleUrl, title, category);
+    if (module && canonical === reportingModuleOverrides.get('ctp')) {
+      // The portal also lists the consumer commission leaflet (norm 9), not part of CTP.
+      module.files = module.files.filter(file => !/FormularioRemisionComisiones/i.test(file.url));
+    }
+    return module;
+  }
+
+  const children = await discoverModulePageUrls(page, ecmUrl);
+  const files = new Map<string, ModuleFile>();
+  for (const child of children) {
+    // Limit this aggregate to direct state sheets on the official index.
+    const path = new URL(child.url).pathname;
+    const prefix = new URL(ecmUrl).pathname + '/';
+    if (!path.startsWith(prefix) || !/^estado[-_][^/]+\.html$/i.test(path.slice(prefix.length))) continue;
+    const state = await scrapeModuleDetail(page, child.url, child.text, category);
+    if (!state || normalizeUrl(state.sourceUrl, BDE_BASE_URL) !== child.url) continue;
+    for (const file of state.files) {
+      if (!files.has(file.url)) files.set(file.url, { ...file, label: `${state.name}: ${file.label}` });
+    }
+  }
+  if (!files.size) return null;
+  return {
+    id: 'es_be_ecm_informacion_financiera_contable',
+    name: 'Información financiera y contable de establecimientos de cambio de moneda',
+    category: 'Establecimientos de cambio de moneda',
+    files: [...files.values()],
+    sourceUrl: ecmUrl + '/',
+    scrapedAt: new Date().toISOString(),
+  };
+}
+
 export async function scrapeReportingModules(
   page: Page,
   history: FileMetadataHistory
 ): Promise<ReportingModule[]> {
   const modules: ReportingModule[] = [];
+  const seenUrls = new Set<string>();
   const seenIds = new Set<string>();
+  const overrideUrls = new Set(reportingModuleOverrides.values());
   let modulesProcessed = 0;
   let modulesTotalEstimate = 0;
 
@@ -293,8 +360,15 @@ export async function scrapeReportingModules(
     scrapeProgress.setPhaseProgress(0.4, `${discovered.length} module pages found`);
 
     for (const link of discovered) {
-      const module = await scrapeModuleDetail(page, link.url, link.text, category);
-      if (!module || seenIds.has(module.id)) continue;
+      const module = await scrapeReportingModule(page, link.url, link.text, category);
+      if (!module) continue;
+      const moduleUrl = normalizeUrl(module.sourceUrl, BDE_BASE_URL);
+      if (seenUrls.has(moduleUrl)) continue;
+      if (seenIds.has(module.id)) {
+        if (!overrideUrls.has(moduleUrl)) continue;
+        const suffix = createHash('sha256').update(moduleUrl).digest('hex').slice(0, 12);
+        module.id += '_' + suffix;
+      }
 
       modulesProcessed += 1;
       const fraction =
@@ -315,6 +389,7 @@ export async function scrapeReportingModules(
         },
       });
       module.hasUpdates = module.files.some((f) => f.isUpdatedSinceLastCheck);
+      seenUrls.add(moduleUrl);
       seenIds.add(module.id);
       modules.push(module);
       console.log(`    - ${module.name}${module.hasUpdates ? ' (updated files)' : ''}`);

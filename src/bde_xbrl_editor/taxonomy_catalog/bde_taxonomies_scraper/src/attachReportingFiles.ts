@@ -223,7 +223,11 @@ function findReportingModule(
   taxonomy: Taxonomy,
   modules: ReportingModule[]
 ): ReportingModule | undefined {
-  for (const [, code] of taxonomy.name.toLowerCase().matchAll(/\(([a-z0-9_.-]+)\)/g)) {
+  const overrideKeys = [
+    `id:${taxonomy.id}`,
+    ...Array.from(taxonomy.name.toLowerCase().matchAll(/\(([a-z0-9_.-]+)\)/g), match => match[1]),
+  ];
+  for (const code of overrideKeys) {
     const overrideUrl = reportingModuleOverrides.get(code);
     if (overrideUrl !== undefined) {
       return modules.find((module) => module.sourceUrl.replace(/\/+$/, '') === overrideUrl);

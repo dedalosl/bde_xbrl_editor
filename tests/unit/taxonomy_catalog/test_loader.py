@@ -93,3 +93,51 @@ def test_load_catalog_missing_file(tmp_path: Path) -> None:
 
     with pytest.raises(TaxonomyCatalogError):
         load_catalog(tmp_path / "missing.json")
+
+
+def test_repairs_ecm_finrep_documents_in_older_catalog() -> None:
+    raw = {
+        "taxonomies": [
+            {
+                "name": "Información financiera de establecimientos de cambio de moneda (es-be-ecm)",
+                "reportingModuleUrl": "https://www.bde.es/old-finrep",
+                "reportingFiles": [{"label": "FINREP", "url": "https://www.bde.es/finrep.pdf"}],
+            }
+        ]
+    }
+    taxonomy, = parse_catalog_document(raw).taxonomies
+    assert taxonomy.reporting_module_url.endswith(
+        "/establecimientos-cambio-moneda/informacion-financiera-contable/"
+    )
+    files = [file.url for file in taxonomy.reporting_files]
+    assert len(files) == 8
+    for name in ("Estado_I_Balance_reservado", "Estado_II_Cuenta", "Estados_EP_7"):
+        assert any(name in url for url in files)
+    assert not any("finrep" in url.casefold() for url in files)
+
+
+def test_audited_reporting_overrides_repair_an_old_web_or_desktop_snapshot() -> None:
+    raw = {"taxonomies": [
+        {
+            "name": "Pagos instantáneos (eba_PAY-4.2)",
+            "reportingModuleUrl": "https://www.bde.es/estado-mir",
+            "reportingFiles": [{"label": "MIR", "url": "https://www.bde.es/estado-mir.pdf"}],
+        },
+        {
+            "name": "Planes de financiación (FP_4.2)",
+            "reportingModuleUrl": "https://www.bde.es/remuneracion",
+            "reportingFiles": [{"label": "Remuneración", "url": "https://www.bde.es/remuneracion.pdf"}],
+        },
+        {
+            "id": "remuneraci_n_circular_3_2008_actualizada_a_circular_4_2011",
+            "name": "Remuneración (Circular 3/2008 actualizada a Circular 4/2011)",
+            "reportingModuleUrl": "https://www.bde.es/remuneracion-moderna",
+            "reportingFiles": [{"label": "RMHE", "url": "https://www.bde.es/rmhe.pdf"}],
+        },
+    ]}
+    pay, fp, rem = parse_catalog_document(raw).taxonomies
+    assert "/proveedores-servicios-pago/" in pay.reporting_module_url
+    assert len(pay.reporting_files) == 2
+    assert all("SEPA_IPR" in file.url for file in pay.reporting_files)
+    assert not fp.reporting_files and fp.reporting_module_url is None
+    assert not rem.reporting_files and rem.reporting_module_url is None

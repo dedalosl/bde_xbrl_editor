@@ -149,7 +149,8 @@ def _apply_reporting_module_override(
     taxonomy: Taxonomy, modules_by_url: dict[str, ReportingModule]
 ) -> Taxonomy:
     overrides = _reporting_module_overrides()
-    for code in re.findall(r"\(([a-z0-9_.-]+)\)", taxonomy.name.lower()):
+    codes = re.findall(r"\(([a-z0-9_.-]+)\)", taxonomy.name.lower())
+    for code in (f"id:{taxonomy.id}", *codes):
         if code not in overrides:
             continue
         url = overrides[code]
