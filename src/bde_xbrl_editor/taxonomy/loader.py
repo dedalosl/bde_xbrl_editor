@@ -2174,10 +2174,16 @@ class TaxonomyLoader:
         # schema_path_to_ns: local abs path → targetNamespace (used to build the
         # namespace-qualified concept map for unambiguous locator resolution).
         schema_path_to_ns: dict[str, str] = {}
+        # A concept can declare balance on a type derived in an imported schema.
+        # Index the discovered DTS before applying the per-schema XBRL checks.
+        type_enum_registry = build_global_named_type_registry(schema_paths, include_ns_map)
+        type_bases = build_named_type_base_map(type_enum_registry)
         schema_workers = _schema_parse_workers(len(schema_paths))
         parsed_schemas = _run_path_jobs(
             schema_paths,
-            lambda schema_path: parse_schema_raw(schema_path, include_ns_map.get(schema_path)),
+            lambda schema_path: parse_schema_raw(
+                schema_path, include_ns_map.get(schema_path), dts_type_bases=type_bases
+            ),
             workers=schema_workers,
         )
 
@@ -2261,8 +2267,6 @@ class TaxonomyLoader:
         for _path, mt_set in parsed_monetary_types:
             monetary_derived_types.update(mt_set)
 
-        type_enum_registry = build_global_named_type_registry(schema_paths, include_ns_map)
-        type_bases = build_named_type_base_map(type_enum_registry)
         enum_workers = _schema_parse_workers(len(schema_paths))
         parsed_concept_enums = _run_path_jobs(
             schema_paths,
@@ -2280,7 +2284,9 @@ class TaxonomyLoader:
         def _concept_is_monetary_item(c: Concept) -> bool:
             if c.data_type.namespace == NS_XBRLI and c.data_type.local_name == "monetaryItemType":
                 return True
-            return c.data_type in monetary_derived_types
+            return c.data_type in monetary_derived_types or (
+                QName(NS_XBRLI, "monetaryItemType") in _data_type_ancestry(c.data_type)
+            )
 
         def _data_type_ancestry(data_type: QName) -> tuple[QName, ...]:
             ancestry: list[QName] = []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import ChainMap
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -248,7 +249,7 @@ def _direct_type_base(
             return _resolve_qname(child.get("base"), ns_map, schema_path_str)
         if child.tag == _SIMPLE_CONTENT:
             for sc_child in child:
-                if sc_child.tag == _RESTRICTION:
+                if sc_child.tag in (_RESTRICTION, _EXTENSION):
                     return _resolve_qname(sc_child.get("base"), ns_map, schema_path_str)
         if child.tag == _EXTENSION:
             return _resolve_qname(child.get("base"), ns_map, schema_path_str)
@@ -319,9 +320,11 @@ def _validate_xbrl_item_and_tuple_constraints(
     ns_map: dict[str, str],
     schema_path_str: str,
     target_ns: str,
+    dts_type_bases: Mapping[QName, QName] | None = None,
 ) -> None:
     """Validate XBRL 2.1 schema constraints for directly declared items/tuples."""
-    type_bases = _collect_local_type_bases(root, target_ns, ns_map, schema_path_str)
+    local_type_bases = _collect_local_type_bases(root, target_ns, ns_map, schema_path_str)
+    type_bases = ChainMap(local_type_bases, dts_type_bases or {})
     complex_types_by_qname = {
         QName(target_ns, type_el.get("name")): type_el
         for type_el in root.iter(_COMPLEX_TYPE)
@@ -510,6 +513,8 @@ def collect_schema_element_defaults(
 def parse_schema_raw(
     schema_path: Path,
     namespace_override: str | None = None,
+    *,
+    dts_type_bases: Mapping[QName, QName] | None = None,
 ) -> tuple[dict[QName, tuple[Concept, QName]], str]:
     """Parse a single XSD and return ALL xs:element declarations that have a
     substitutionGroup, regardless of whether that SG is a known XBRL root.
@@ -543,7 +548,9 @@ def parse_schema_raw(
         namespace_override if namespace_override is not None else root.get("targetNamespace", "")
     )
     ns_map: dict[str, str] = {k or "": v for k, v in root.nsmap.items()}
-    _validate_xbrl_item_and_tuple_constraints(root, ns_map, str(schema_path), target_ns)
+    _validate_xbrl_item_and_tuple_constraints(
+        root, ns_map, str(schema_path), target_ns, dts_type_bases
+    )
     _validate_unique_particle_attribution(root, str(schema_path))
     _validate_pattern_facets(root, str(schema_path))
     type_accuracy_defaults = _collect_accuracy_defaults(root, target_ns, ns_map, str(schema_path))
@@ -882,7 +889,7 @@ def build_global_named_type_registry(
             sc = next((c for c in el if c.tag == _SIMPLE_CONTENT), None)
             if sc is None:
                 continue
-            if next((c for c in sc if c.tag == _RESTRICTION), None) is None:
+            if not any(c.tag in (_RESTRICTION, _EXTENSION) for c in sc):
                 continue
             qn = QName(namespace=target_ns, local_name=name)
             registry[qn] = _NamedXsdType(target_ns, ns_map, path_str, "complex_simple", el)
