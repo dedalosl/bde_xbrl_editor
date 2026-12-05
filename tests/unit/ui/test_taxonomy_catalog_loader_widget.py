@@ -22,7 +22,6 @@ from bde_xbrl_editor.taxonomy_catalog.models import (
     CatalogFileRef,
 )
 from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
-
 from bde_xbrl_editor.ui.widgets.taxonomy_catalog_loader_widget import (
     TaxonomyCatalogLoaderWidget,
     _TaxonomyCard,
