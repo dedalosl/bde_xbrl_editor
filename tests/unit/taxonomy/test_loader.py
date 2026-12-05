@@ -1129,3 +1129,45 @@ def test_variable_arc_preserves_parameter_under_its_global_name(tmp_path: Path) 
     by_id = {a.assertion_id: a for a in bundle.assertions}
     assert [p.parameter_name for p in by_id["uses-alias"].parameters] == ["local", "shared"]
     assert [p.parameter_name for p in by_id["uses-name"].parameters] == ["shared"]
+
+
+@pytest.mark.parametrize(
+    ("base_type", "accepted"),
+    [("monetaryItemType", True), ("decimalItemType", False), ("missingType", False)],
+)
+def test_balance_requires_monetary_ancestry_across_imports(tmp_path, base_type, accepted):
+    xsd = "http://www.w3.org/2001/XMLSchema"
+    xbrli = "http://www.xbrl.org/2003/instance"
+    (tmp_path / "base.xsd").write_text(f'''
+      <xs:schema xmlns:xs="{xsd}" xmlns:xbrli="{xbrli}" targetNamespace="urn:base">
+        <xs:complexType name="Amount">
+          <xs:simpleContent><xs:restriction base="xbrli:{base_type}"/></xs:simpleContent>
+        </xs:complexType>
+      </xs:schema>''')
+    (tmp_path / "custom.xsd").write_text(f'''
+      <xs:schema xmlns:xs="{xsd}" xmlns:base="urn:base" targetNamespace="urn:custom">
+        <xs:import namespace="urn:base" schemaLocation="base.xsd"/>
+        <xs:complexType name="PositiveAmount">
+          <xs:simpleContent><xs:extension base="base:Amount"/></xs:simpleContent>
+        </xs:complexType>
+      </xs:schema>''')
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(f'''
+      <xs:schema xmlns:xs="{xsd}" xmlns:xbrli="{xbrli}" xmlns:c="urn:custom"
+                 targetNamespace="urn:test">
+        <xs:import namespace="urn:custom" schemaLocation="custom.xsd"/>
+        <xs:element name="Assets" type="c:PositiveAmount" substitutionGroup="xbrli:item"
+                    xbrli:balance="debit" xbrli:periodType="instant"/>
+      </xs:schema>''')
+    loader = TaxonomyLoader(TaxonomyCache(), LoaderSettings(allow_network=False))
+    if not accepted:
+        with pytest.raises(TaxonomyParseError, match="not monetaryItemType-derived"):
+            loader.load(entry)
+        return
+    concept = loader.load(entry).concepts[QName("urn:test", "Assets")]
+    assert concept.balance == "debit"
+    assert concept.monetary_item_type
+    assert concept.data_type_ancestry == (
+        QName("urn:base", "Amount"),
+        QName(xbrli, "monetaryItemType"),
+    )
