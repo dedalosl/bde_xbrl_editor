@@ -269,6 +269,45 @@ export async function scrapeModuleDetail(
   }
 }
 
+/**
+ * ECM publishes a reporting index outside the credit-institution subtree.
+ * The index links to the three state pages rather than to downloads.
+ */
+export async function scrapeReportingModule(
+  page: Page,
+  moduleUrl: string,
+  title: string,
+  category: string
+): Promise<ReportingModule | null> {
+  const ecmUrl = reportingModuleOverrides.get('es-be-ecm');
+  if (!ecmUrl || normalizeUrl(moduleUrl, BDE_BASE_URL) !== ecmUrl) {
+    return scrapeModuleDetail(page, moduleUrl, title, category);
+  }
+
+  const children = await discoverModulePageUrls(page, ecmUrl);
+  const files = new Map<string, ModuleFile>();
+  for (const child of children) {
+    // Limit this aggregate to direct state sheets on the official index.
+    const path = new URL(child.url).pathname;
+    const prefix = new URL(ecmUrl).pathname + '/';
+    if (!path.startsWith(prefix) || !/^estado[-_][^/]+\.html$/i.test(path.slice(prefix.length))) continue;
+    const state = await scrapeModuleDetail(page, child.url, child.text, category);
+    if (!state || normalizeUrl(state.sourceUrl, BDE_BASE_URL) !== child.url) continue;
+    for (const file of state.files) {
+      if (!files.has(file.url)) files.set(file.url, { ...file, label: `${state.name}: ${file.label}` });
+    }
+  }
+  if (!files.size) return null;
+  return {
+    id: 'es_be_ecm_informacion_financiera_contable',
+    name: 'Información financiera y contable de establecimientos de cambio de moneda',
+    category: 'Establecimientos de cambio de moneda',
+    files: [...files.values()],
+    sourceUrl: ecmUrl + '/',
+    scrapedAt: new Date().toISOString(),
+  };
+}
+
 export async function scrapeReportingModules(
   page: Page,
   history: FileMetadataHistory
@@ -293,7 +332,7 @@ export async function scrapeReportingModules(
     scrapeProgress.setPhaseProgress(0.4, `${discovered.length} module pages found`);
 
     for (const link of discovered) {
-      const module = await scrapeModuleDetail(page, link.url, link.text, category);
+      const module = await scrapeReportingModule(page, link.url, link.text, category);
       if (!module || seenIds.has(module.id)) continue;
 
       modulesProcessed += 1;

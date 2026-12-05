@@ -451,3 +451,23 @@ def test_catalog_entry_resolution_leaves_gui_available(qtbot, monkeypatch, tmp_p
         release.set()
         qtbot.waitUntil(lambda: not widget._loading)
     assert messages == ["missing"]
+
+
+@pytest.mark.qt
+def test_ecm_desktop_card_links_to_distinct_official_taxonomy_and_reporting_pages(
+    qtbot, monkeypatch,
+) -> None:
+    taxonomy = next(
+        item for item in load_catalog(bundled_catalog_path()).taxonomies
+        if "(es-be-ecm)" in item.name
+    )
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    card = _TaxonomyCard(taxonomy)
+    qtbot.addWidget(card)
+    buttons = {button.text(): button for button in card.findChildren(QPushButton)}
+    buttons["Abrir página BDE"].click()
+    buttons["Documentación de reporting"].click()
+    assert opened[0].endswith("/informacion_fin_61789daaff71281.html")
+    assert opened[1].endswith("/establecimientos-cambio-moneda/informacion-financiera-contable/")
+    assert len(taxonomy.reporting_files) == 8

@@ -2,7 +2,7 @@
   "metadata": {
     "lastRun": "2026-10-23T14:48:02.374Z",
     "totalCount": 73,
-    "reportingModuleCount": 76,
+    "reportingModuleCount": 77,
     "taxonomiesWithUpdates": 0,
     "entryPointsWithUpdates": 0,
     "filesWithUpdates": 0
@@ -2347,34 +2347,79 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (274 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_suministro_FINREP/ficheros/FINREP_relacion_y_frecuencia_estados_a_reportar.pdf",
+          "label": "Estado I Balance reservado: Impreso versión PDF (85 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado.pdf",
           "fileType": "pdf",
-          "lastModified": "Mon, 08 Mar 2021 15:28:49 GMT",
-          "contentLength": 280646,
-          "etag": "\"44846-5bd081728915d\"",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 87771,
+          "etag": "\"156db-5c4f82751135c\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Información a remitir (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/FINREP_Consolidado_Informacion_a_remitir.xlsx",
+          "label": "Estado I Balance reservado: Impreso versión Excel (214 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado.xls",
           "fileType": "excel",
-          "lastModified": "Mon, 23 Mar 2026 09:13:02 GMT",
-          "contentLength": 1430759,
-          "etag": "\"15d4e7-64dad7119f281\"",
+          "lastModified": "Thu, 17 Jun 2021 15:49:33 GMT",
+          "contentLength": 219648,
+          "etag": "\"35a00-5c4f8274a8b67\"",
           "isUpdatedSinceLastCheck": false
         },
         {
-          "label": "Correlaciones y cuadres (9 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_suministro_FINREP/ficheros/FINREP_Consolidado_Cuadres.pdf",
+          "label": "Estado I Balance reservado: Correlaciones (88 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado_Cuadre.pdf",
           "fileType": "pdf",
-          "lastModified": "Mon, 06 Jul 2026 12:56:12 GMT",
-          "contentLength": 9783133,
-          "etag": "\"95475d-655f0cc8d794d\"",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 90851,
+          "etag": "\"162e3-5c4f82751bb56\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Impreso versión PDF (76 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_Perdidas_y_Ganancias_reservada.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:33 GMT",
+          "contentLength": 78819,
+          "etag": "\"133e3-5c4f8274f1045\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Impreso versión Excel (200 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_Perdidas_y_Ganancias.xls",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 205312,
+          "etag": "\"32200-5c4f82750f4ac\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Correlaciones (85 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_perdidas_y_ganacias_reservada_Cuadre.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 87626,
+          "etag": "\"1564a-5c4f8275040f9\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado EP 7 Compraventa de moneda extranjera: nformación a remitir (27 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Estados_EP_7_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:35 GMT",
+          "contentLength": 28234,
+          "etag": "\"6e4a-5c4f8276704d2\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado EP 7 Compraventa de moneda extranjera: Plantillas (29 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Estados_EP_7_Plantilla.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:35 GMT",
+          "contentLength": 30662,
+          "etag": "\"77c6-5c4f82766c26a\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-financiera-base-consolidada-finrep/",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/establecimientos-cambio-moneda/informacion-financiera-contable/",
       "hasReportingFileUpdates": false
     },
     {
@@ -12207,6 +12252,88 @@
       ],
       "sourceUrl": "https://www.bde.es/wbe/es/informacion-del-codigo-de-buenas-practicas-del-rd-l-6-2012-para-la-reestructuracion-viable-de-las-de-15dda322ca97781.html",
       "scrapedAt": "",
+      "hasUpdates": false
+    },
+    {
+      "id": "es_be_ecm_informacion_financiera_contable",
+      "name": "Información financiera y contable de establecimientos de cambio de moneda",
+      "category": "Establecimientos de cambio de moneda",
+      "files": [
+        {
+          "label": "Estado I Balance reservado: Impreso versión PDF (85 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 87771,
+          "etag": "\"156db-5c4f82751135c\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado I Balance reservado: Impreso versión Excel (214 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado.xls",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:33 GMT",
+          "contentLength": 219648,
+          "etag": "\"35a00-5c4f8274a8b67\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado I Balance reservado: Correlaciones (88 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_Estado_I_Balance_reservado_Cuadre.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 90851,
+          "etag": "\"162e3-5c4f82751bb56\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Impreso versión PDF (76 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_Perdidas_y_Ganancias_reservada.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:33 GMT",
+          "contentLength": 78819,
+          "etag": "\"133e3-5c4f8274f1045\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Impreso versión Excel (200 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_Perdidas_y_Ganancias.xls",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 205312,
+          "etag": "\"32200-5c4f82750f4ac\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado II Cuenta de pérdidas y ganancias reservada: Correlaciones (85 KB)",
+          "url": "https://www.bde.es/f/webbde/CIR/supervision/informacion/ficheros/es/Anejo_5_cont_Estado_II_Cuenta_de_perdidas_y_ganacias_reservada_Cuadre.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:34 GMT",
+          "contentLength": 87626,
+          "etag": "\"1564a-5c4f8275040f9\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado EP 7 Compraventa de moneda extranjera: nformación a remitir (27 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Estados_EP_7_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:35 GMT",
+          "contentLength": 28234,
+          "etag": "\"6e4a-5c4f8276704d2\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Estado EP 7 Compraventa de moneda extranjera: Plantillas (29 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Estados_EP_7_Plantilla.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 17 Jun 2021 15:49:35 GMT",
+          "contentLength": 30662,
+          "etag": "\"77c6-5c4f82766c26a\"",
+          "isUpdatedSinceLastCheck": false
+        }
+      ],
+      "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/establecimientos-cambio-moneda/informacion-financiera-contable/",
+      "scrapedAt": "2026-12-05T10:32:06.236Z",
       "hasUpdates": false
     }
   ],
