@@ -180,11 +180,10 @@ def _resolve_href(
     return resolved
 
 
-def _element_base_dir(el: etree._Element, fallback: Path) -> Path:
-    """Return the XML Base-aware directory for resolving attributes on *el*."""
-    if not el.base:
+def _xml_base_dir(raw_base: str | None, fallback: Path) -> Path:
+    """Return the directory corresponding to an element's XML base."""
+    if not raw_base:
         return fallback
-    raw_base = el.base
     parsed = urlparse(raw_base)
     # lxml exposes local paths as file URIs on Windows (e.g.
     # ``file:/C:/...``). ``parsed.path`` is ``/C:/...``, which pathlib does
@@ -286,6 +285,25 @@ def discover_dts(
     include_ns_map: dict[Path, str] = {}
     declared_roles: set[str] = set()
 
+    base_dirs: dict[tuple[str | None, Path], Path] = {}
+    resolved_paths: dict[tuple[str, Path], Path] = {}
+
+    def resolve_reference(href: str, element: etree._Element, fallback: Path) -> Path | None:
+        raw_base = element.base
+        base_key = (raw_base, fallback)
+        base_dir = base_dirs.get(base_key)
+        if base_dir is None:
+            base_dir = base_dirs[base_key] = _xml_base_dir(raw_base, fallback)
+
+        key = (href, base_dir)
+        resolved = resolved_paths.get(key)
+        if resolved is None:
+            resolved = _resolve_href(href, base_dir, settings, cache_root=cache_root)
+            # A missing path can become available when another ZIP reference stages it.
+            if resolved is not None and resolved.is_file():
+                resolved_paths[key] = resolved
+        return resolved
+
     # Queue: (file_path, is_linkbase)
     queue: deque[tuple[Path, bool]] = deque()
     pending_schemas: set[Path] = set()
@@ -377,7 +395,7 @@ def discover_dts(
                 href = href.split("#")[0]
                 if not href:
                     continue
-                resolved = _resolve_href(href, _element_base_dir(ref_el, base_dir), settings, cache_root=cache_root)
+                resolved = resolve_reference(href, ref_el, base_dir)
                 if resolved is None:
                     if _is_remote(href):
                         skipped_remote.append(href)
@@ -399,7 +417,7 @@ def discover_dts(
                 href = href.split("#")[0]
                 if not href:
                     continue
-                resolved = _resolve_href(href, _element_base_dir(lb_ref, base_dir), settings, cache_root=cache_root)
+                resolved = resolve_reference(href, lb_ref, base_dir)
                 if resolved is None:
                     if _is_remote(href):
                         skipped_remote.append(href)
@@ -428,12 +446,7 @@ def discover_dts(
                     file_part = href.split("#")[0]
                     if not file_part:
                         continue
-                    resolved = _resolve_href(
-                        file_part,
-                        _element_base_dir(loc_el, base_dir),
-                        settings,
-                        cache_root=cache_root,
-                    )
+                    resolved = resolve_reference(file_part, loc_el, base_dir)
                     if resolved is None:
                         if _is_remote(file_part):
                             skipped_remote.append(file_part)
@@ -469,7 +482,7 @@ def discover_dts(
             schema_loc = el.get("schemaLocation")
             if not schema_loc:
                 continue
-            resolved = _resolve_href(schema_loc, _element_base_dir(el, base_dir), settings, cache_root=cache_root)
+            resolved = resolve_reference(schema_loc, el, base_dir)
             if resolved is None:
                 if _is_remote(schema_loc):
                     skipped_remote.append(schema_loc)
@@ -489,7 +502,7 @@ def discover_dts(
             schema_loc = el.get("schemaLocation")
             if not schema_loc:
                 continue
-            resolved = _resolve_href(schema_loc, _element_base_dir(el, base_dir), settings, cache_root=cache_root)
+            resolved = resolve_reference(schema_loc, el, base_dir)
             if resolved is None:
                 if _is_remote(schema_loc):
                     skipped_remote.append(schema_loc)
@@ -517,7 +530,7 @@ def discover_dts(
                 href = href.split("#")[0]
                 if not href:
                     continue
-                resolved = _resolve_href(href, _element_base_dir(lb_ref, base_dir), settings, cache_root=cache_root)
+                resolved = resolve_reference(href, lb_ref, base_dir)
                 if resolved is None:
                     if _is_remote(href):
                         skipped_remote.append(href)
@@ -543,7 +556,7 @@ def discover_dts(
             href = href.split("#")[0]
             if not href:
                 continue
-            resolved = _resolve_href(href, _element_base_dir(lb_ref, base_dir), settings, cache_root=cache_root)
+            resolved = resolve_reference(href, lb_ref, base_dir)
             if resolved is None:
                 if _is_remote(href):
                     skipped_remote.append(href)

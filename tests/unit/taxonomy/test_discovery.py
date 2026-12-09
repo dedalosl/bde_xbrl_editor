@@ -5,9 +5,11 @@ from __future__ import annotations
 import textwrap
 from collections import deque
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
+from bde_xbrl_editor.taxonomy import discovery
 from bde_xbrl_editor.taxonomy.discovery import (
     _enqueue_if_new,
     _should_follow_locators,
@@ -105,6 +107,30 @@ class TestDiscoveryBasic:
         schemas, linkbases, _, _, _ = discover_dts(xsd, LoaderSettings())
         assert xsd.resolve() in schemas
         assert len(linkbases) == 0
+
+    def test_reuses_linkbase_references_with_the_same_xml_base_per_discovery(
+        self, tmp_path, monkeypatch,
+    ):
+        entry = write_xsd(tmp_path, "entry.xsd", XSD_WITH_LINKBASE)
+        for directory in ("first", "second"):
+            (tmp_path / directory).mkdir()
+            write_xsd(tmp_path / directory, "dim.xsd", MINIMAL_XSD)
+        locators = """
+          <link:loc xml:base="first/" xlink:href="dim.xsd#dimension"/>
+          <link:loc xml:base="first/" xlink:href="dim.xsd#member"/>
+          <link:loc xml:base="second/" xlink:href="dim.xsd#dimension"/>
+        """
+        write_xsd(tmp_path, "labels.xml", LABEL_XML.replace("</link:linkbase>", locators + "</link:linkbase>"))
+        resolve = Mock(wraps=discovery._resolve_href)
+        monkeypatch.setattr(discovery, "_resolve_href", resolve)
+
+        for _ in range(2):
+            resolve.reset_mock()
+            schemas, _, _, _, _ = discover_dts(entry, LoaderSettings())
+            assert set(schemas) == {entry, tmp_path / "first/dim.xsd", tmp_path / "second/dim.xsd"}
+            assert [call.args[1] for call in resolve.call_args_list if call.args[0] == "dim.xsd"] == [
+                tmp_path / "first", tmp_path / "second",
+            ]
 
     def test_discovers_imported_schema(self, tmp_path):
         write_xsd(tmp_path, "other.xsd", MINIMAL_XSD)
