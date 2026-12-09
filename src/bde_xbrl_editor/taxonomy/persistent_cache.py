@@ -13,6 +13,7 @@ import time
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from queue import Empty, Full, Queue
@@ -68,6 +69,16 @@ def _portable_path(path: Path) -> str:
         assert root is not None
         return "<archive>/" + path.relative_to(root).as_posix()
     return str(path)
+
+
+@dataclass(frozen=True)
+class PreparedTaxonomySnapshot:
+    """A cache write prepared where the taxonomy's dependencies were resolved."""
+
+    directory: Path
+    key: str
+    roots: tuple[Path, ...]
+    manifest: dict
 
 
 class ResolutionTrace:
@@ -282,7 +293,7 @@ class PersistentTaxonomyCache:
                 "stage": str(stage) if stage is not None else None,
                 "local": [(str(path), _stamp(path)) for path in sorted(local)],
                 "archive": archived,
-                "decisions": trace.decisions.items(),
+                "decisions": list(trace.decisions.items()),
                 "skipped": tuple(skipped),
             }
         except _ERRORS:
@@ -293,7 +304,7 @@ class PersistentTaxonomyCache:
         self, key: str, taxonomy: TaxonomyStructure, prepared: dict,
     ) -> None:
         try:
-            manifest = json.dumps({**prepared, "decisions": list(prepared["decisions"])}, separators=(",", ":"))
+            manifest = json.dumps(prepared, separators=(",", ":"))
             payload = snapshot_codec.encode(taxonomy)
             if len(payload) > _MAX_ENTRY_BYTES or len(manifest.encode()) > _MAX_MANIFEST_BYTES:
                 return

@@ -95,6 +95,7 @@ from bde_xbrl_editor.taxonomy.models import (
 )
 from bde_xbrl_editor.taxonomy.persistent_cache import (
     PersistentTaxonomyCache,
+    PreparedTaxonomySnapshot,
     ResolutionTrace,
     snapshot_writer,
 )
@@ -1776,6 +1777,24 @@ def _load_formula_bundle(
     )
 
 
+def publish_taxonomy_snapshot(
+    taxonomy: TaxonomyStructure, snapshot: PreparedTaxonomySnapshot, settings: LoaderSettings,
+) -> None:
+    """Write the model here, or queue it alongside deferred rules in this process."""
+    store = PersistentTaxonomyCache(snapshot.directory)
+
+    def write() -> None:
+        if store.key(taxonomy.metadata.entry_point_path, settings, snapshot.roots) == snapshot.key:
+            store.write_structure(snapshot.key, taxonomy, snapshot.manifest)
+
+    if not settings.background_snapshot_writes:
+        write()
+    elif taxonomy.deferred_formula_plan is not None:
+        snapshot_writer.hold((store.directory, snapshot.key, taxonomy.metadata.loaded_at.isoformat()), write)
+    else:
+        snapshot_writer.submit(write)
+
+
 class TaxonomyLoader:
     """Orchestrates taxonomy loading from a local filesystem path.
 
@@ -1783,9 +1802,13 @@ class TaxonomyLoader:
     The TaxonomyCache is the shared state; the loader is stateless between calls.
     """
 
-    def __init__(self, cache: TaxonomyCache, settings: LoaderSettings | None = None) -> None:
+    def __init__(
+        self, cache: TaxonomyCache, settings: LoaderSettings | None = None, *,
+        snapshot_prepared: Callable[[TaxonomyStructure, PreparedTaxonomySnapshot], None] | None = None,
+    ) -> None:
         self._cache = cache
         self._settings = settings or LoaderSettings()
+        self._snapshot_prepared = snapshot_prepared
         self._last_skipped_urls: list[str] = []
 
     @property
@@ -1900,18 +1923,13 @@ class TaxonomyLoader:
         # Do not publish a model under a revision that changed while loading.
         current = self._persistent_context(entry_point, seed_paths)
         if current is not None and current[1] == key:
-            prepared = store.prepare_structure(structure, self._last_skipped_urls, trace)
-            if prepared is not None:
-                def write() -> None:
-                    if store.key(entry_point, self._settings, roots) == key:
-                        store.write_structure(key, structure, prepared)
-
-                if not self._settings.background_snapshot_writes:
-                    write()
-                elif structure.deferred_formula_plan is not None:
-                    snapshot_writer.hold((store.directory, key, structure.metadata.loaded_at.isoformat()), write)
+            manifest = store.prepare_structure(structure, self._last_skipped_urls, trace)
+            if manifest is not None:
+                snapshot = PreparedTaxonomySnapshot(store.directory, key, roots, manifest)
+                if self._snapshot_prepared is None:
+                    publish_taxonomy_snapshot(structure, snapshot, self._settings)
                 else:
-                    snapshot_writer.submit(write)
+                    self._snapshot_prepared(structure, snapshot)
         return structure
 
     def _cache_key(self, entry_point: Path, seed_paths: tuple[Path, ...]) -> str:
