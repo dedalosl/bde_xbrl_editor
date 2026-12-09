@@ -10,7 +10,9 @@ import pytest
 
 from bde_xbrl_editor.instance.parser import InstanceParser
 from bde_xbrl_editor.taxonomy import LoaderSettings, TaxonomyCache, TaxonomyLoader, zip_cache
+from bde_xbrl_editor.taxonomy import loader as loader_module
 from bde_xbrl_editor.taxonomy.models import Concept, QName, TaxonomyMetadata, TaxonomyStructure
+from bde_xbrl_editor.taxonomy.persistent_cache import SnapshotWriter
 from bde_xbrl_editor.ui import loading
 from tests.unit.taxonomy.test_persistent_cache import ENTRY, RULES
 
@@ -146,6 +148,63 @@ def test_warm_and_cold_linkbase_handoff_match_without_duplicate_load(monkeypatch
     assert finished[3] == 0
     assert finished[1].facts == instance.facts
     assert loader._do_load.call_count == 1
+
+
+@pytest.mark.parametrize("cache_mode", ["folders", "zip"])
+def test_cold_instance_persists_structure_and_rules_in_parent(tmp_path, monkeypatch, cache_mode):
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(tmp_path / "snapshots"))
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path / "archives"))
+    writer = SnapshotWriter()
+    monkeypatch.setattr(loader_module, "snapshot_writer", writer)
+
+    source = tmp_path / "source"
+    source.mkdir()
+    path = instance_file(source)
+    entry = ENTRY.format(formula="rules.xml")
+    catalog = None
+    if cache_mode == "zip":
+        archive = source / "taxonomy.zip"
+        with ZipFile(archive, "w") as package:
+            package.writestr("b.xsd", entry)
+            package.writestr("rules.xml", RULES)
+        catalog = {"https://taxonomy.example.test": archive}
+        path.write_text(path.read_text().replace('"b.xsd"', '"https://taxonomy.example.test/b.xsd"'))
+        monkeypatch.setattr(zip_cache, "_borrowed_stage", tmp_path / "stage")
+    else:
+        (source / "b.xsd").write_text(entry)
+        (source / "rules.xml").write_text(RULES)
+
+    settings = LoaderSettings(
+        cache_mode=cache_mode, local_catalog=catalog,
+        defer_formula_assertions=True, background_snapshot_writes=True,
+    )
+    worker = loading.InstanceLoadWorker(TaxonomyCache(), settings, path)
+    completed = Mock()
+    errors = Mock()
+    worker.finished.connect(completed)
+    worker.error.connect(errors)
+    worker.run()
+    errors.assert_not_called()
+    completed.assert_called_once()
+    _, cold = completed.call_args.args
+    assert cold.deferred_formula_plan is not None
+
+    loader = TaxonomyLoader(TaxonomyCache(), settings)
+    hydrated = loader.hydrate_deferred_formula_assertions(cold)
+    writer._queue.join()
+    assert len(hydrated.formula_assertion_set.assertions) == 2
+
+    messages = []
+
+    def progress(message, *_):
+        messages.append(message)
+
+    warm = loader.load(cold.metadata.entry_point_path, progress_callback=progress)
+    reused = loader.hydrate_deferred_formula_assertions(warm, progress_callback=progress)
+    assert "Loaded from saved taxonomy" in messages
+    assert "Loaded saved validation rules" in messages
+    assert warm.metadata == cold.metadata
+    assert reused.formula_assertion_set == hydrated.formula_assertion_set
 
 
 def test_next_document_does_not_inherit_previous_instance_extensions(monkeypatch, tmp_path):

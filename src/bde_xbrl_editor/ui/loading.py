@@ -17,7 +17,9 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoader,
     TaxonomyLoadError,
 )
+from bde_xbrl_editor.taxonomy.loader import publish_taxonomy_snapshot
 from bde_xbrl_editor.taxonomy.models import FormulaAssertionSet, TaxonomyStructure
+from bde_xbrl_editor.taxonomy.persistent_cache import PreparedTaxonomySnapshot
 from bde_xbrl_editor.taxonomy.zip_cache import (
     archive_preparation_progress,
     current_stage_directory,
@@ -93,9 +95,17 @@ def _instance_load_process_entry(
 
     if archive_stage is not None:
         use_parent_archive_stage(archive_stage)
-    loader = TaxonomyLoader(cache=TaxonomyCache(), settings=settings)
-    parser = InstanceParser(taxonomy_loader=loader)
     resolved_taxonomy = None
+    prepared_snapshot: tuple[TaxonomyStructure, PreparedTaxonomySnapshot] | None = None
+
+    def on_snapshot_prepared(taxonomy: TaxonomyStructure, snapshot: PreparedTaxonomySnapshot) -> None:
+        nonlocal prepared_snapshot
+        prepared_snapshot = (taxonomy, snapshot)
+
+    loader = TaxonomyLoader(
+        cache=TaxonomyCache(), settings=settings, snapshot_prepared=on_snapshot_prepared,
+    )
+    parser = InstanceParser(taxonomy_loader=loader)
 
     def on_progress(message: str, current: int, total: int) -> None:
         result_queue.put(("progress", message, current, total))
@@ -122,7 +132,9 @@ def _instance_load_process_entry(
             )
         if issues := _instance_open_dimensional_issues(instance, taxonomy):
             result_queue.put(("dimensional_issues", issues))
-        result_queue.put(("finished", instance, taxonomy, len(orphaned_facts)))
+        # A structure prepared for a base DTS cannot be used for a merged instance DTS.
+        snapshot = prepared_snapshot[1] if prepared_snapshot and prepared_snapshot[0] is taxonomy else None
+        result_queue.put(("finished", instance, taxonomy, len(orphaned_facts), snapshot))
     except TaxonomyResolutionError as exc:
         result_queue.put(("error", str(exc)))
     except InstanceParseError as exc:
@@ -407,7 +419,10 @@ class InstanceLoadWorker(QObject):
                 elif kind == "dimensional_issues":
                     self.dimensional_issues.emit(message[1])
                 elif kind == "finished":
-                    _, instance, taxonomy, orphaned_count = message
+                    _, instance, taxonomy, orphaned_count, snapshot = message
+                    # Hand off the manifest before the UI starts hydrating rules in this process.
+                    if snapshot is not None:
+                        publish_taxonomy_snapshot(taxonomy, snapshot, self._settings)
                     if orphaned_count:
                         self.orphaned.emit(orphaned_count)
                     self.progress.emit(
