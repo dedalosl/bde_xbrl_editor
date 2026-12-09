@@ -114,7 +114,6 @@ from bde_xbrl_editor.taxonomy.zip_cache import (
     observe_catalog_resolution,
     relative_archive_url,
     staged_entry_url,
-    staged_url,
     zip_cache_revision,
 )
 
@@ -2326,17 +2325,22 @@ class TaxonomyLoader:
             if concept.xml_id and qname.namespace:
                 ns_qualified_map[f"{qname.namespace}#{concept.xml_id}"] = qname
 
-        # Build a merged URL+path → namespace map for locator href resolution.
-        # Keys are both the absolute local path string and, when the local_catalog
-        # is configured, the corresponding HTTP URL string.
+        # Match local paths as well as URLs of schemas discovered in archives
+        # and host mirrors, including a configured mirror not named "cache".
         schema_ns_map: dict[str, str] = dict(schema_path_to_ns)
-        if effective_settings.cache_mode == "zip":
-            for path_str, ns in schema_path_to_ns.items():
-                path = Path(path_str)
-                for remote in (staged_url(path), staged_entry_url(path)):
-                    if remote is not None and ":" in remote:
-                        for scheme in ("http", "https"):
-                            schema_ns_map[scheme + ":" + remote.split(":", 1)[1]] = ns
+        cache_roots = tuple(iter_existing_cache_roots())
+        for path_str, ns in schema_path_to_ns.items():
+            path = Path(path_str)
+            staged = staged_entry_url(path)
+            root = None
+            if staged is None:
+                root = next((candidate for candidate in cache_roots if path.is_relative_to(candidate)), None)
+                if root is None:
+                    root = _find_cache_root(path)
+            for remote in (relative_archive_url(path, root), staged):
+                if remote is not None and remote.startswith(("http://", "https://")):
+                    for scheme in ("http", "https"):
+                        schema_ns_map.setdefault(scheme + ":" + remote.split(":", 1)[1], ns)
         if effective_settings.local_catalog:
             for url_prefix, local_root in effective_settings.local_catalog.items():
                 url_prefix_stripped = url_prefix.rstrip("/")
