@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
+from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -28,6 +29,7 @@ from bde_xbrl_editor.taxonomy.models import (
     TaxonomyParseError,
 )
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
+from bde_xbrl_editor.taxonomy.zip_cache import staged_entry_url, staged_url
 
 _DEF_LINK = f"{{{NS_LINK}}}definitionLink"
 _LOC = f"{{{NS_LINK}}}loc"
@@ -116,8 +118,16 @@ def _resolve_locator_href(
         try:
             resolved = str((linkbase_path.parent / schema_url).resolve())
             ns = schema_ns_map.get(resolved)
-        except Exception:  # noqa: BLE001
+        except (OSError, RuntimeError, ValueError):
             pass
+        if ns is None:
+            # Archive revisions have separate staging trees even if the
+            # logical URL is adjacent to a schema from a different archive.
+            for base in (staged_entry_url(linkbase_path), staged_url(linkbase_path)):
+                if base is not None:
+                    ns = schema_ns_map.get(urljoin(base, schema_url))
+                    if ns is not None:
+                        break
 
     if ns:
         qname = ns_qualified_map.get(f"{ns}#{fragment}")
