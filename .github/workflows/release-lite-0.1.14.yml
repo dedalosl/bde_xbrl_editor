@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: release-lite-0.1.14
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   windows:
@@ -254,11 +254,11 @@ jobs:
               cd "$(dirname "$archive")"
               filename=$(basename "$archive")
               expected=$(sha256sum "$filename")
-              test "$(cat "$filename.sha256")" = "$expected"
+              test "$(tr -d '\r' < "$filename.sha256")" = "$expected"
             )
           done
           mkdir -p release/windows release/macos
-          cat "artifacts/windows-x64/$win.sha256" > release/windows/SHA256SUMS.txt
+          tr -d '\r' < "artifacts/windows-x64/$win.sha256" > release/windows/SHA256SUMS.txt
           cat "artifacts/macos-arm64/$arm.sha256" "artifacts/macos-x86_64/$intel.sha256" > release/macos/SHA256SUMS.txt
 
           cat > release/common.md <<'NOTES'
