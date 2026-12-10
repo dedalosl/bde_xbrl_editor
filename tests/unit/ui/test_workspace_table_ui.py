@@ -66,15 +66,18 @@ class _LabelResolverStub:
 def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qtbot, monkeypatch):
     from threading import Event
 
-    from PySide6.QtCore import QThread
+    from PySide6.QtCore import QThread, Signal
 
     workers = []
 
     class ControlledWorker(QThread):
+        outcome_ready = Signal()
+
         def __init__(self, *, table, parent, **kwargs):
             super().__init__(parent)
             self.table_id = table.table_id
             self.release = Event()
+            self.release_cleanup = Event()
             self.entered = Event()
             self.cancelled = False
             self.outcome = None
@@ -87,6 +90,8 @@ def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qt
             self.entered.set()
             assert self.release.wait(5)
             self.outcome = ("finished", self.table_id, "")
+            self.outcome_ready.emit()
+            assert self.release_cleanup.wait(5)
 
     module = "bde_xbrl_editor.ui.widgets.xbrl_table_view"
     monkeypatch.setattr(f"{module}.TableLayoutLoadWorker", ControlledWorker)
@@ -108,21 +113,26 @@ def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qt
         assert workers[0].cancelled and workers[0].isRunning()
         assert len(workers) == 1
         workers[0].release.set()
+        workers[0].release_cleanup.set()
         qtbot.waitUntil(lambda: len(workers) == 2 and workers[1].entered.is_set())
         assert workers[1].table_id == "C"
         assert not installed
         workers[1].release.set()
         qtbot.waitUntil(lambda: installed == ["C"])
+        assert workers[1].isRunning()
+        workers[1].release_cleanup.set()
 
         view.request_table(table_b, taxonomy)
         qtbot.waitUntil(lambda: len(workers) == 3 and workers[2].entered.is_set())
         view.clear()
         workers[2].release.set()
+        workers[2].release_cleanup.set()
         qtbot.waitUntil(lambda: view._table_load_worker is None)
         assert installed == ["C"]
     finally:
         for worker in workers:
             worker.release.set()
+            worker.release_cleanup.set()
         view.shutdown_background_tasks()
 
 
@@ -929,7 +939,10 @@ def test_xbrl_table_view_uses_editing_switch_instead_of_passive_mode_pills(qtbot
 
 
 @pytest.mark.qt
-def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_view_table(qtbot) -> None:
+@pytest.mark.parametrize("background", [False, True])
+def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_view_table(
+    qtbot, background,
+) -> None:
     table = TableDefinitionPWD(
         table_id="es_tF1_20",
         label="Configured Z table",
@@ -967,7 +980,11 @@ def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_vie
     qtbot.addWidget(view)
     view.resize(960, 640)
     view.show()
-    view.set_table(table, taxonomy, None)
+    if background:
+        with qtbot.waitSignal(view.layout_ready, timeout=10000):
+            view.request_table(table, taxonomy)
+    else:
+        view.set_table(table, taxonomy)
 
     dim_qname = QName(namespace="http://example.com/dim", local_name="DimZ", prefix="dim")
     assert view._z_selector is not None

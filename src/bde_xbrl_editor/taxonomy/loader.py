@@ -2428,7 +2428,6 @@ class TaxonomyLoader:
         presentation: dict[str, Any] = {}
         calculation: dict[str, Any] = {}
         definition_arcs: dict[str, Any] = {}
-        hypercubes: list[Any] = []
 
         parsed_presentation_linkbases = _run_path_jobs(
             presentation_linkbases,
@@ -2462,13 +2461,13 @@ class TaxonomyLoader:
                 concept_id_map,
                 ns_qualified_map=ns_qualified_map,
                 schema_ns_map=schema_ns_map,
+                build_models=False,
             ),
             workers=linkbase_workers,
         )
-        for _lb_path, (arcs_by_elr, hcs, _dims) in parsed_definition_linkbases:
+        for _lb_path, (arcs_by_elr, _, _) in parsed_definition_linkbases:
             for elr, arc_list in arcs_by_elr.items():
                 definition_arcs.setdefault(elr, []).extend(arc_list)
-            hypercubes.extend(hcs)
 
         dimension_qnames, _hypercube_qnames = _dimension_and_hypercube_qnames(concepts)
         concepts = _apply_and_check_typed_domain_refs(

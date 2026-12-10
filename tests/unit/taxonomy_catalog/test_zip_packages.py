@@ -11,6 +11,7 @@ from py7zr import SevenZipFile
 from bde_xbrl_editor.taxonomy.discovery import discover_dts
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 from bde_xbrl_editor.taxonomy.zip_cache import (
+    _safe_relative,
     is_staged,
     managed_zip_dir,
     prepare_local_archives,
@@ -181,6 +182,15 @@ def test_reject_unsafe_paths_and_non_official_packages(tmp_path: Path, monkeypat
         assert sync_changed_packages(_data("a"), _data("b")).failed
         assert not (tmp_path / "es-bde.zip").exists()
     assert resolve_mapped_url("https://www.bde.es/es/%2E%2E/escape.xsd") is None
+
+
+def test_archive_path_filter_preserves_filename_and_component_checks() -> None:
+    for character in '\\:<>"?|*' + "".join(map(chr, range(32))):
+        assert not _safe_relative(f"es/tax{character}onomy/entry.xsd")
+    for path in ("/es/tax.xsd", "es//tax.xsd", "es/../tax.xsd", "es/./tax.xsd",
+                 "es/ver. /tax.xsd", "es/ver./tax.xsd", "es/LPT1.xml"):
+        assert not _safe_relative(path)
+    assert _safe_relative("es/taxonomía 2026/entrada.xsd")
 
 
 @pytest.mark.parametrize("suffix", [".zip", ".7z"])

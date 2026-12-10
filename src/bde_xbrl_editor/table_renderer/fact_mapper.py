@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import chain
 from typing import TYPE_CHECKING
 
 from bde_xbrl_editor.instance.constants import BDE_DIM_NS
@@ -17,6 +18,7 @@ if TYPE_CHECKING:
 # to declare the consolidation scope.  It is absent from all table definition linkbases
 # so it must be stripped from fact contexts before dimension matching.
 _AGRUPACION_DIM = QName(namespace=BDE_DIM_NS, local_name="Agrupacion")
+_FactWithDimensions = tuple["Fact", dict[QName, QName], dict[QName, str]]
 
 
 class FactMapper:
@@ -27,7 +29,9 @@ class FactMapper:
         self._indexed_instance_id: int | None = None
         self._fact_indexes: dict[int, int] = {}
         # Per concept: facts with precomputed normalised explicit/typed dims (no Agrupacion).
-        self._facts_by_concept: dict[QName, list[tuple[Fact, dict[QName, QName], dict[QName, str]]]] = {}
+        self._facts_by_concept: dict[QName, list[_FactWithDimensions]] = {}
+        self._rows_by_binding: dict[QName, dict[tuple[QName, QName | str], list[_FactWithDimensions]]] = {}
+        self._closed_scopes: dict[tuple[QName, str], bool] = {}
 
     def _hypercubes_for_taxonomy(self) -> tuple[object, ...]:
         """Return hypercube definitions; empty when absent or not a real sequence (e.g. MagicMock)."""
@@ -40,15 +44,17 @@ class FactMapper:
 
     def _concept_in_closed_all_hypercube_for_table(self, concept: QName, table_elr: str) -> bool:
         """True when XBRL Dimensions closed ``all`` applies like ``_is_cell_excluded`` ELR filtering."""
-        hcs = self._hypercubes_for_taxonomy()
-        elr_prefix = (table_elr + "/") if table_elr else ""
-        return any(
-            getattr(hc, "arcrole", None) == "all"
-            and getattr(hc, "closed", False)
-            and concept in getattr(hc, "primary_items", ())
-            and (not elr_prefix or str(getattr(hc, "extended_link_role", "")).startswith(elr_prefix))
-            for hc in hcs
-        )
+        key = (concept, table_elr)
+        if key not in self._closed_scopes:
+            elr_prefix = (table_elr + "/") if table_elr else ""
+            self._closed_scopes[key] = any(
+                getattr(hc, "arcrole", None) == "all"
+                and getattr(hc, "closed", False)
+                and concept in getattr(hc, "primary_items", ())
+                and (not elr_prefix or str(getattr(hc, "extended_link_role", "")).startswith(elr_prefix))
+                for hc in self._hypercubes_for_taxonomy()
+            )
+        return self._closed_scopes[key]
 
     def _normalize_dimensions(self, dims: dict[QName, QName]) -> dict[QName, QName]:
         """Treat default-member dimensions as equivalent to being absent."""
@@ -108,7 +114,7 @@ class FactMapper:
     def _disambiguate_subset_matches(
         coord_explicit: dict[QName, QName],
         coord_typed: dict[QName, str],
-        candidates: list[tuple[Fact, dict[QName, QName], dict[QName, str]]],
+        candidates: list[_FactWithDimensions],
     ) -> list[Fact]:
         """Choose among FINREP supersets matching a partial cell coordinate.
 
@@ -136,6 +142,26 @@ class FactMapper:
             if len(fact_ex) + len(fact_ty) == narrowest
         ]
 
+    def _candidate_rows(
+        self, concept: QName, explicit: dict[QName, QName], typed: dict[QName, str],
+    ) -> Sequence[_FactWithDimensions]:
+        rows = self._facts_by_concept.get(concept, [])
+        if len(rows) < 2:
+            return rows
+        by_binding = self._rows_by_binding.get(concept)
+        if by_binding is None:
+            by_binding = {}
+            for row in rows:
+                for binding in chain(row[1].items(), row[2].items()):
+                    by_binding.setdefault(binding, []).append(row)
+            self._rows_by_binding[concept] = by_binding
+        # All matches must occur in every requested binding's list. The
+        # shortest list limits comparisons and retains the instance fact order.
+        return min(
+            (by_binding.get(binding, ()) for binding in chain(explicit.items(), typed.items())),
+            key=len,
+        )
+
     def resolve_matching_facts(
         self,
         coordinate: CellCoordinate,
@@ -152,16 +178,15 @@ class FactMapper:
             self._strip_agrupacion(coordinate.explicit_dimensions or {})
         )
         coord_typed = self._normalise_typed_dims(coordinate.typed_dimensions or {})
-        rows = self._facts_by_concept.get(coordinate.concept, [])
-
         if coord_explicit or coord_typed:
-            closed_exact = self._concept_in_closed_all_hypercube_for_table(coordinate.concept, table_elr)
             candidates = [
                 (fact, fact_ex, fact_ty)
-                for fact, fact_ex, fact_ty in rows
+                for fact, fact_ex, fact_ty in self._candidate_rows(coordinate.concept, coord_explicit, coord_typed)
                 if self._coordinate_satisfied_by_fact(coord_explicit, coord_typed, fact_ex, fact_ty)
             ]
-            if closed_exact:
+            if not candidates:
+                return []
+            if self._concept_in_closed_all_hypercube_for_table(coordinate.concept, table_elr):
                 ce_k = set(coord_explicit.keys())
                 ct_k = set(coord_typed.keys())
                 candidates = [
@@ -172,6 +197,7 @@ class FactMapper:
                 return [fact for fact, _ex, _ty in candidates]
             return self._disambiguate_subset_matches(coord_explicit, coord_typed, candidates)
 
+        rows = self._facts_by_concept.get(coordinate.concept, [])
         return [fact for fact, fact_ex, fact_ty in rows if not fact_ex and not fact_ty]
 
     def _ensure_index(self, instance: XbrlInstance) -> None:
@@ -180,7 +206,7 @@ class FactMapper:
         if self._indexed_instance_id == current_instance_id:
             return
 
-        by_concept: dict[QName, list[tuple[Fact, dict[QName, QName], dict[QName, str]]]] = {}
+        by_concept: dict[QName, list[_FactWithDimensions]] = {}
         self._fact_indexes = {id(fact): index for index, fact in enumerate(instance.facts)}
         for fact in instance.facts:
             bindings = self._fact_context_bindings(instance, fact)
@@ -190,6 +216,7 @@ class FactMapper:
             by_concept.setdefault(fact.concept, []).append((fact, explicit, typed))
 
         self._facts_by_concept = by_concept
+        self._rows_by_binding.clear()
         self._indexed_instance_id = current_instance_id
 
     def match(

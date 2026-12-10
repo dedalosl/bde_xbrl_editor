@@ -6,7 +6,6 @@ import logging
 import multiprocessing
 import queue
 import threading
-from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
@@ -18,7 +17,7 @@ from bde_xbrl_editor.taxonomy import (
     TaxonomyLoadError,
 )
 from bde_xbrl_editor.taxonomy.loader import publish_taxonomy_snapshot
-from bde_xbrl_editor.taxonomy.models import FormulaAssertionSet, TaxonomyStructure
+from bde_xbrl_editor.taxonomy.models import TaxonomyStructure
 from bde_xbrl_editor.taxonomy.persistent_cache import PreparedTaxonomySnapshot
 from bde_xbrl_editor.taxonomy.zip_cache import (
     archive_preparation_progress,
@@ -486,7 +485,9 @@ class InstanceLoadWorker(QObject):
 
 
 class TableLayoutLoadWorker(QThread):
-    """Supervise a layout process; read the outcome only after the thread finishes."""
+    """Send the layout to the view while the child process is being retired."""
+
+    outcome_ready = Signal()
 
     def __init__(
         self,
@@ -516,13 +517,18 @@ class TableLayoutLoadWorker(QThread):
         if self._cancel_event.is_set():
             return
 
-        # Formula hydration can attach a very large graph. The renderer does not
-        # use it and should not serialize it on every table jump.
-        taxonomy = replace(
-            self._taxonomy,
-            formula_assertion_set=FormulaAssertionSet(),
-            custom_functions=(),
-            deferred_formula_plan=None,
+        # Send only the inputs the layout engine uses. The main process still
+        # holds the full taxonomy for validation, formatting and editing.
+        taxonomy = TaxonomyStructure(
+            metadata=self._taxonomy.metadata,
+            concepts={},
+            labels=self._taxonomy.labels,
+            presentation={},
+            calculation={},
+            definition=self._taxonomy.definition,
+            hypercubes=self._taxonomy.hypercubes,
+            dimensions=self._taxonomy.dimensions,
+            tables=(),
         )
         ctx = multiprocessing.get_context("spawn")
         result_queue = ctx.Queue()
@@ -557,6 +563,8 @@ class TableLayoutLoadWorker(QThread):
         except Exception as exc:  # noqa: BLE001
             self.outcome = ("error", f"Could not load table layout: {exc}")
         finally:
+            if self.outcome is not None and not self._cancel_event.is_set():
+                self.outcome_ready.emit()
             if process.pid is not None:
                 if not self._cancel_event.is_set():
                     process.join(timeout=0.2)

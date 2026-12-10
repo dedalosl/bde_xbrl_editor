@@ -128,6 +128,36 @@ class TestFactMapper:
         assert result.fact_value == "42"
         assert result.duplicate_count == 1
 
+    def test_explicit_and_typed_binding_index_preserves_fact_order(self):
+        concept = _qn("Assets")
+        axis, key, extra = _qn("Axis"), _qn("Key"), _qn("Extra")
+        member = _qn("Member")
+        contexts = {
+            "other_axis": _make_context({axis: _qn("Other")}),
+            "other_key": _make_context({axis: member}),
+            "wide": _make_context({axis: member, extra: _qn("Breakdown")}),
+            "exact": _make_context({axis: member}),
+        }
+        for context_ref, context in contexts.items():
+            context.typed_dimensions = {key: " other " if context_ref == "other_key" else " wanted "}
+        facts = [
+            _make_fact(concept, value=str(index), context_ref=ref)
+            for index, ref in enumerate((*contexts, "exact"))
+        ]
+        mapper = FactMapper(MagicMock(dimensions={}))
+        coord = CellCoordinate(
+            concept=concept, explicit_dimensions={axis: member}, typed_dimensions={key: "wanted"},
+        )
+        instance = _make_instance(facts, contexts)
+        next_instance = _make_instance(facts[:2], contexts)
+
+        result = mapper.match(coord, instance)
+
+        assert result.fact_value == "3"
+        assert result.fact_index == 3
+        assert result.duplicate_count == 2
+        assert not mapper.match(coord, next_instance).matched
+
     def test_ambiguous_same_axis_prefers_fact_with_exact_dimension_keyset(self):
         """FINREP totals often use only the column axis while lines add further dimensions."""
         concept = _qn("Metric")

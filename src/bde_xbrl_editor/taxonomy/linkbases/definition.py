@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import deque
 from pathlib import Path
-from urllib.parse import urljoin
 
 from lxml import etree
 
@@ -20,6 +19,7 @@ from bde_xbrl_editor.taxonomy.constants import (
     NS_XBRLDT,
     NS_XLINK,
 )
+from bde_xbrl_editor.taxonomy.linkbases.locators import make_locator_resolver
 from bde_xbrl_editor.taxonomy.models import (
     DefinitionArc,
     DimensionModel,
@@ -29,7 +29,6 @@ from bde_xbrl_editor.taxonomy.models import (
     TaxonomyParseError,
 )
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
-from bde_xbrl_editor.taxonomy.zip_cache import staged_entry_url, staged_url
 
 _DEF_LINK = f"{{{NS_LINK}}}definitionLink"
 _LOC = f"{{{NS_LINK}}}loc"
@@ -81,72 +80,13 @@ def _is_invalid_target_role_uri(raw: str) -> bool:
     return not value or value.startswith("#") or "\\" in value
 
 
-def _resolve_locator_href(
-    href: str,
-    linkbase_path: Path,
-    concept_map: dict[str, QName],
-    ns_qualified_map: dict[str, QName],
-    schema_ns_map: dict[str, str],
-) -> QName | None:
-    """Resolve a locator href to a QName using the most precise method available.
-
-    Priority:
-    1. Namespace-qualified lookup: derive targetNamespace from the href schema URL
-       (either via schema_ns_map for absolute URLs, or by resolving relative paths
-       against the linkbase directory), then look up "{namespace}#{fragment}".
-    2. For fragment-only hrefs like "#concept", fall back to bare fragment lookup
-       in concept_map.
-
-    IMPORTANT: when the locator explicitly names a schema document
-    ("other.xsd#concept"), do not fall back to concept_map if that schema cannot
-    be resolved to a namespace. Bare-fragment lookup is ambiguous when two
-    schemas declare the same xml:id (for example met.xsd#eba_GXI vs dim.xsd#eba_GXI)
-    and can create false xbrldte:* validation errors.
-    """
-    if "#" not in href:
-        return None
-    schema_url, fragment = href.rsplit("#", 1)
-    if not fragment:
-        return None
-
-    # Attempt 1: resolve schema URL to its targetNamespace and do a full lookup
-    ns: str | None = None
-    if schema_url.startswith("http://") or schema_url.startswith("https://"):
-        ns = schema_ns_map.get(schema_url)
-    else:
-        # Relative href — resolve against linkbase directory
-        try:
-            resolved = str((linkbase_path.parent / schema_url).resolve())
-            ns = schema_ns_map.get(resolved)
-        except (OSError, RuntimeError, ValueError):
-            pass
-        if ns is None:
-            # Archive revisions have separate staging trees even if the
-            # logical URL is adjacent to a schema from a different archive.
-            for base in (staged_entry_url(linkbase_path), staged_url(linkbase_path)):
-                if base is not None:
-                    ns = schema_ns_map.get(urljoin(base, schema_url))
-                    if ns is not None:
-                        break
-
-    if ns:
-        qname = ns_qualified_map.get(f"{ns}#{fragment}")
-        if qname:
-            return qname
-
-    if schema_url:
-        return None
-
-    # Attempt 2: bare fragment fallback for fragment-only locators.
-    return concept_map.get(fragment)
-
-
 def parse_definition_linkbase(
     linkbase_path: Path,
     concept_map: dict[str, QName],
     *,
     ns_qualified_map: dict[str, QName] | None = None,
     schema_ns_map: dict[str, str] | None = None,
+    build_models: bool = True,
 ) -> tuple[
     dict[str, list[DefinitionArc]],
     list[HypercubeModel],
@@ -154,8 +94,8 @@ def parse_definition_linkbase(
 ]:
     """Parse a definition linkbase.
 
-    Returns:
-        (arcs_by_elr, hypercubes, dimensions)
+    Return (arcs_by_elr, hypercubes, dimensions). With build_models=False,
+    leave the models empty for a caller assembling them from the complete DTS.
 
     Raises:
         TaxonomyParseError: If the file is not well-formed XML.
@@ -174,9 +114,9 @@ def parse_definition_linkbase(
 
     arcs_by_elr: dict[str, list[DefinitionArc]] = {}
 
-    # Normalise optional maps so inner code can always call dict.get()
-    _ns_qmap: dict[str, QName] = ns_qualified_map or {}
-    _schema_ns: dict[str, str] = schema_ns_map or {}
+    resolve_locator = make_locator_resolver(
+        linkbase_path, concept_map, ns_qualified_map, schema_ns_map, archive_aliases=True,
+    )
     role_refs = {
         role_uri
         for role_ref in root.iter(_ROLE_REF)
@@ -205,9 +145,7 @@ def parse_definition_linkbase(
         for loc in link_el.iter(_LOC):
             href = loc.get(_XLINK_HREF, "")
             xlink_label = loc.get(_XLINK_LABEL, "")
-            qname = _resolve_locator_href(
-                href, linkbase_path, concept_map, _ns_qmap, _schema_ns,
-            )
+            qname = resolve_locator(href)
             if qname:
                 loc_map.setdefault(xlink_label, []).append(qname)
 
@@ -300,6 +238,9 @@ def parse_definition_linkbase(
                     )
                     arcs_by_elr.setdefault(elr, []).append(def_arc)
 
+                    if not build_models:
+                        continue
+
                     # Collect dimensional structure
                     if arcrole in (ARCROLE_ALL, ARCROLE_NOT_ALL):
                         hc_primary.setdefault(elr, []).append((
@@ -324,6 +265,9 @@ def parse_definition_linkbase(
                         pass
                     elif arcrole == ARCROLE_DIMENSION_DEFAULT:
                         dim_defaults[source] = target
+
+    if not build_models:
+        return arcs_by_elr, [], {}
 
     # Resolve dimension members using each dimension-domain root and ELR scope.
     # This avoids the previous over-broad heuristic that attached every

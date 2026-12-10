@@ -1,40 +1,54 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
-from bde_xbrl_editor.taxonomy.linkbases.definition import (
-    _resolve_locator_href,
-    parse_definition_linkbase,
-)
+from bde_xbrl_editor.taxonomy.linkbases.definition import parse_definition_linkbase
+from bde_xbrl_editor.taxonomy.linkbases.locators import make_locator_resolver
 from bde_xbrl_editor.taxonomy.models import QName
 
 
 def test_resolve_locator_href_keeps_fragment_only_fallback() -> None:
     qname = QName("http://example.com/tax", "Concept")
 
-    resolved = _resolve_locator_href(
-        "#example_Concept",
+    resolve = make_locator_resolver(
         Path("/tmp/example-def.xml"),
         {"example_Concept": qname},
         {},
         {},
+        archive_aliases=True,
     )
 
-    assert resolved == qname
+    assert resolve("#example_Concept") == qname
 
 
 def test_resolve_locator_href_skips_ambiguous_explicit_schema_fallback() -> None:
     dim_qname = QName("http://www.eba.europa.eu/xbrl/crr/dict/dim", "GXI")
 
-    resolved = _resolve_locator_href(
-        "../../../../../dict/met/4.2/met.xsd#eba_GXI",
+    resolve = make_locator_resolver(
         Path("/tmp/z_15.00-def.xml"),
         {"eba_GXI": dim_qname},
         {},
         {},
+        archive_aliases=True,
     )
 
-    assert resolved is None
+    assert resolve("../../../../../dict/met/4.2/met.xsd#eba_GXI") is None
+
+
+def test_locators_resolve_shared_schema_once_per_linkbase(tmp_path: Path) -> None:
+    namespace = "http://example.com/tax"
+    first, second = QName(namespace, "First"), QName(namespace, "Second")
+    schema = tmp_path / "concepts.xsd"
+    resolve = make_locator_resolver(
+        tmp_path / "labels.xml", {},
+        {f"{namespace}#first": first, f"{namespace}#second": second},
+        {str(schema.resolve()): namespace},
+    )
+    with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve_path:
+        assert resolve("concepts.xsd#first") == first
+        assert resolve("concepts.xsd#second") == second
+        resolve_path.assert_called_once_with(schema)
 
 
 def test_parse_definition_linkbase_expands_primary_items_across_has_hypercube_target_role(
@@ -94,11 +108,12 @@ def test_parse_definition_linkbase_expands_primary_items_across_has_hypercube_ta
         encoding="utf-8",
     )
 
-    _, hypercubes, _ = parse_definition_linkbase(linkbase, concept_map)
+    arcs, hypercubes, _ = parse_definition_linkbase(linkbase, concept_map)
 
     assert len(hypercubes) == 1
     assert set(hypercubes[0].primary_items) == {primary_root, primary_leaf}
     assert hypercubes[0].dimensions == (dimension,)
+    assert parse_definition_linkbase(linkbase, concept_map, build_models=False) == (arcs, [], {})
 
 
 def test_parse_definition_linkbase_expands_primary_items_in_source_elr_with_target_role(

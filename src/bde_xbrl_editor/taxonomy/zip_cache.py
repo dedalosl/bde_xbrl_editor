@@ -35,6 +35,7 @@ PACKAGE_HOSTS = {
 MAX_MEMBER_BYTES = 1024**3
 _STAGE_LOCK = RLock()
 _WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
+_FORBIDDEN_PATH_CHAR = re.compile(r'[\\:\x00-\x1f<>"?|*]')
 _stage: TemporaryDirectory[str] | None = None
 _borrowed_stage: Path | None = None
 _original_urls: dict[Path, str] = {}
@@ -213,12 +214,11 @@ def url_suffixes(relative: str) -> tuple[str, ...]:
 
 def _safe_relative(name: str) -> bool:
     return (
-        not any(ch in name for ch in ("\\", ":", "\0"))
+        _FORBIDDEN_PATH_CHAR.search(name) is None
         and all(
             part not in ("", ".", "..")
             and not part.endswith((".", " "))
             and not _WINDOWS_DEVICE.match(part)
-            and not any(ord(ch) < 32 or ch in '<>"?|*' for ch in part)
             for part in name.split("/")
         )
     )
@@ -324,8 +324,9 @@ def _official_variants(archive: Path, rel: str, members: dict[str, ZipInfo], wra
 
 def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, official: bool) -> Path | None:
     try:
-        version = archive.resolve().stat()
-        members, wrapper = _index(archive.resolve(), version.st_size, version.st_mtime_ns)
+        archive_path = archive.resolve()
+        version = archive_path.stat()
+        members, wrapper = _index(archive_path, version.st_size, version.st_mtime_ns)
     except (OSError, BadZipFile):
         return None
     names = _official_variants(archive, relative, members, wrapper) if official else [relative, f"{host}/{full_rel}"]
@@ -334,9 +335,9 @@ def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, officia
     member = next((members[n] for n in names if n in members), None)
     if member is None:
         return None
-    token = hashlib.sha256(f"{archive.resolve()}:{version.st_size}:{version.st_mtime_ns}:{member.filename}:{full_rel}".encode()).hexdigest()[:16]
+    revision = f"{archive_path}:{version.st_size}:{version.st_mtime_ns}"
     # One tree per archive revision, with the original host/path hierarchy.
-    generation = hashlib.sha256(f"{archive.resolve()}:{version.st_size}:{version.st_mtime_ns}".encode()).hexdigest()[:20]
+    generation = hashlib.sha256(revision.encode()).hexdigest()[:20]
     target = _stage_root() / generation / "cache" / host / full_rel
     if target.is_file():
         return target
@@ -349,7 +350,8 @@ def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, officia
             actual = archive.stat()
             if (actual.st_size, actual.st_mtime_ns) != (version.st_size, version.st_mtime_ns):
                 raise OSError("La versión del ZIP cambió durante la lectura; vuelve a abrir la taxonomía.")
-            source = _archive_reader(archive.resolve(), version.st_size, version.st_mtime_ns)
+            source = _archive_reader(archive_path, version.st_size, version.st_mtime_ns)
+            token = hashlib.sha256(f"{revision}:{member.filename}:{full_rel}".encode()).hexdigest()[:16]
             with source.open(member) as src, NamedTemporaryFile(
                 dir=target.parent, prefix=f".{token}-", delete=False
             ) as out:
