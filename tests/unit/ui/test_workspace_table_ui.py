@@ -929,7 +929,10 @@ def test_xbrl_table_view_uses_editing_switch_instead_of_passive_mode_pills(qtbot
 
 
 @pytest.mark.qt
-def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_view_table(qtbot) -> None:
+@pytest.mark.parametrize("background", [False, True])
+def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_view_table(
+    qtbot, background,
+) -> None:
     table = TableDefinitionPWD(
         table_id="es_tF1_20",
         label="Configured Z table",
@@ -967,7 +970,11 @@ def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_vie
     qtbot.addWidget(view)
     view.resize(960, 640)
     view.show()
-    view.set_table(table, taxonomy, None)
+    if background:
+        with qtbot.waitSignal(view.layout_ready, timeout=10000):
+            view.request_table(table, taxonomy)
+    else:
+        view.set_table(table, taxonomy)
 
     dim_qname = QName(namespace="http://example.com/dim", local_name="DimZ", prefix="dim")
     assert view._z_selector is not None
