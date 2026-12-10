@@ -485,7 +485,9 @@ class InstanceLoadWorker(QObject):
 
 
 class TableLayoutLoadWorker(QThread):
-    """Supervise a layout process; read the outcome only after the thread finishes."""
+    """Send the layout to the view while the child process is being retired."""
+
+    outcome_ready = Signal()
 
     def __init__(
         self,
@@ -561,6 +563,8 @@ class TableLayoutLoadWorker(QThread):
         except Exception as exc:  # noqa: BLE001
             self.outcome = ("error", f"Could not load table layout: {exc}")
         finally:
+            if self.outcome is not None and not self._cancel_event.is_set():
+                self.outcome_ready.emit()
             if process.pid is not None:
                 if not self._cancel_event.is_set():
                     process.join(timeout=0.2)

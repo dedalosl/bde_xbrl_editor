@@ -2317,9 +2317,14 @@ class XbrlTableView(QFrame):
             z_index=z_index,
             z_constraints=z_constraints,
             language_preference=self._language_preference,
-            parent=self,
+            # The view can close after consuming a result while the worker is
+            # still retiring its child process.
+            parent=QApplication.instance(),
         )
+        self.destroyed.connect(worker.cancel)
+        worker.outcome_ready.connect(self._on_table_worker_outcome_ready, Qt.ConnectionType.QueuedConnection)
         worker.finished.connect(self._on_table_worker_finished, Qt.ConnectionType.QueuedConnection)
+        worker.finished.connect(worker.deleteLater)
         self._table_load_worker = worker
         self._table_load_cancelled = False
         worker.start()
@@ -2345,11 +2350,18 @@ class XbrlTableView(QFrame):
         if worker is None:
             return
         self._table_load_worker = None
-        outcome = None if self._table_load_cancelled else worker.outcome
-        worker.deleteLater()
         if self._pending_table_request is not None:
             self._table_request_timer.start(0)
+
+    @Slot()
+    def _on_table_worker_outcome_ready(self) -> None:
+        worker = self._table_load_worker
+        if (
+            worker is None or self.sender() is not worker
+            or self._table_load_cancelled or self._pending_table_request is not None
+        ):
             return
+        outcome = worker.outcome
         if outcome is None:
             return
         kind, *args = outcome

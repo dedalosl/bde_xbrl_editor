@@ -66,15 +66,18 @@ class _LabelResolverStub:
 def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qtbot, monkeypatch):
     from threading import Event
 
-    from PySide6.QtCore import QThread
+    from PySide6.QtCore import QThread, Signal
 
     workers = []
 
     class ControlledWorker(QThread):
+        outcome_ready = Signal()
+
         def __init__(self, *, table, parent, **kwargs):
             super().__init__(parent)
             self.table_id = table.table_id
             self.release = Event()
+            self.release_cleanup = Event()
             self.entered = Event()
             self.cancelled = False
             self.outcome = None
@@ -87,6 +90,8 @@ def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qt
             self.entered.set()
             assert self.release.wait(5)
             self.outcome = ("finished", self.table_id, "")
+            self.outcome_ready.emit()
+            assert self.release_cleanup.wait(5)
 
     module = "bde_xbrl_editor.ui.widgets.xbrl_table_view"
     monkeypatch.setattr(f"{module}.TableLayoutLoadWorker", ControlledWorker)
@@ -108,21 +113,26 @@ def test_table_navigation_waits_asynchronously_and_discards_superseded_layout(qt
         assert workers[0].cancelled and workers[0].isRunning()
         assert len(workers) == 1
         workers[0].release.set()
+        workers[0].release_cleanup.set()
         qtbot.waitUntil(lambda: len(workers) == 2 and workers[1].entered.is_set())
         assert workers[1].table_id == "C"
         assert not installed
         workers[1].release.set()
         qtbot.waitUntil(lambda: installed == ["C"])
+        assert workers[1].isRunning()
+        workers[1].release_cleanup.set()
 
         view.request_table(table_b, taxonomy)
         qtbot.waitUntil(lambda: len(workers) == 3 and workers[2].entered.is_set())
         view.clear()
         workers[2].release.set()
+        workers[2].release_cleanup.set()
         qtbot.waitUntil(lambda: view._table_load_worker is None)
         assert installed == ["C"]
     finally:
         for worker in workers:
             worker.release.set()
+            worker.release_cleanup.set()
         view.shutdown_background_tasks()
 
 
