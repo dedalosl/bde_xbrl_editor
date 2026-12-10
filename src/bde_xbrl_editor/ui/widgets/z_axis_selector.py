@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import QComboBox, QFormLayout, QSizePolicy, QWidget
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
 
-if False:  # pragma: no cover
+if TYPE_CHECKING:
     from bde_xbrl_editor.taxonomy.models import QName
 
 
@@ -38,8 +39,13 @@ _MUTED_OPTION_COLOR = QColor(theme.TEXT_SUBTLE)
 _USED_OPTION_COLOR = QColor(theme.TEXT_MAIN)
 
 
+def _qname_tooltip(qname: QName) -> str:
+    expanded = f"{{{qname.namespace}}}{qname.local_name}" if qname.namespace else qname.local_name
+    return f"{qname}\n{expanded}" if qname.prefix else expanded
+
+
 class ZAxisSelector(QWidget):
-    """One dropdown per Z-axis dimension, with optional valid-combination filtering."""
+    """Cascading dropdowns in axis order; earlier dimensions constrain later ones."""
 
     z_selection_changed = Signal(object)
 
@@ -53,6 +59,7 @@ class ZAxisSelector(QWidget):
         self._dimensions = dimensions
         self._valid_combinations = valid_combinations or []
         self._combo_by_dimension: dict[QName, QComboBox] = {}
+        self._label_by_dimension: dict[QName, CompactLabel] = {}
         self._selected: dict[QName, QName] = {}
         self._syncing = False
 
@@ -68,11 +75,11 @@ class ZAxisSelector(QWidget):
         layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         for dimension in dimensions:
             label = CompactLabel(dimension.label, self)
-            label.setStyleSheet(
-                f"color: {theme.TEXT_MUTED}; font-size: 11px; font-weight: 600;"
-            )
+            label.setStyleSheet(f"color: {theme.TEXT_MUTED}; font-size: 11px; font-weight: 600;")
             combo = QComboBox(self)
-            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
             combo.setMinimumContentsLength(16)
             combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             combo.setStyleSheet(
@@ -90,6 +97,7 @@ class ZAxisSelector(QWidget):
             combo.currentIndexChanged.connect(
                 lambda _idx, dim=dimension.dimension_qname: self._on_combo_changed(dim)
             )
+            self._label_by_dimension[dimension.dimension_qname] = label
             self._combo_by_dimension[dimension.dimension_qname] = combo
             layout.addRow(label, combo)
 
@@ -120,52 +128,72 @@ class ZAxisSelector(QWidget):
             elif dimension.options:
                 self._selected[dimension.dimension_qname] = dimension.options[0].member_qname
 
-    def _allowed_options(self, dimension: ZAxisDimension) -> list[ZAxisOption]:
-        if not self._valid_combinations:
-            return list(dimension.options)
-
-        other_selected = {
-            dim_qname: member_qname
-            for dim_qname, member_qname in self._selected.items()
-            if dim_qname != dimension.dimension_qname
-        }
-        allowed_members = {
-            combo[dimension.dimension_qname]
-            for combo in self._valid_combinations
-            if dimension.dimension_qname in combo
-            and all(combo.get(dim_qname) == member_qname for dim_qname, member_qname in other_selected.items())
-        }
-        if not allowed_members:
-            return list(dimension.options)
-        return [opt for opt in dimension.options if opt.member_qname in allowed_members]
-
     def _refresh_combos(self) -> None:
+        # Narrow the available slices in order. A dependent choice can never
+        # disable its parent: switching the parent repairs the suffix first.
+        compatible = self._valid_combinations
+        constrained = {key for combination in compatible for key in combination}
         self._syncing = True
         try:
             for dimension in self._dimensions:
-                combo = self._combo_by_dimension[dimension.dimension_qname]
-                allowed_options = self._allowed_options(dimension)
-                combo.blockSignals(True)
-                combo.clear()
-                for option in allowed_options:
-                    combo.addItem(option.label, option.member_qname)
-                    combo.setItemData(combo.count() - 1, option.label, Qt.ItemDataRole.ToolTipRole)
-                    combo.setItemData(
-                        combo.count() - 1,
-                        _USED_OPTION_COLOR if option.is_used else _MUTED_OPTION_COLOR,
-                        Qt.ItemDataRole.ForegroundRole,
-                    )
-                selected_member = self._selected.get(dimension.dimension_qname)
-                if selected_member not in {opt.member_qname for opt in allowed_options} and allowed_options:
-                    selected_member = allowed_options[0].member_qname
-                    self._selected[dimension.dimension_qname] = selected_member
-                if selected_member is not None:
-                    idx = combo.findData(selected_member)
-                    if idx >= 0:
-                        combo.setCurrentIndex(idx)
-                combo.setToolTip(combo.currentText())
-                combo.setEnabled(combo.count() > 1)
-                combo.blockSignals(False)
+                qname = dimension.dimension_qname
+                options = dimension.options
+                if qname in constrained:
+                    allowed = {
+                        combination[qname] for combination in compatible if qname in combination
+                    }
+                    options = tuple(option for option in options if option.member_qname in allowed)
+
+                selection = self._selected.get(qname)
+                if selection not in {option.member_qname for option in options}:
+                    selection = options[0].member_qname if options else None
+                if selection is None:
+                    self._selected.pop(qname, None)
+                    if qname in constrained:
+                        compatible = [
+                            combination for combination in compatible if qname not in combination
+                        ]
+                else:
+                    self._selected[qname] = selection
+                    if qname in constrained:
+                        compatible = [
+                            combination
+                            for combination in compatible
+                            if combination.get(qname) == selection
+                        ]
+
+                combo = self._combo_by_dimension[qname]
+                previous_block = combo.blockSignals(True)
+                try:
+                    combo.clear()
+                    for option in options:
+                        combo.addItem(option.label, option.member_qname)
+                        index = combo.count() - 1
+                        combo.setItemData(
+                            index,
+                            _USED_OPTION_COLOR if option.is_used else _MUTED_OPTION_COLOR,
+                            Qt.ItemDataRole.ForegroundRole,
+                        )
+                        if qname.namespace:
+                            combo.setItemData(
+                                index,
+                                _qname_tooltip(option.member_qname),
+                                Qt.ItemDataRole.ToolTipRole,
+                            )
+                    if selection is not None:
+                        combo.setCurrentIndex(combo.findData(selection))
+                    tooltip = dimension.label
+                    if qname.namespace:
+                        tooltip += "\n" + _qname_tooltip(qname)
+                    if selection is not None:
+                        tooltip += "\n→ " + combo.currentText()
+                        if qname.namespace:
+                            tooltip += "\n" + _qname_tooltip(selection)
+                    combo.setToolTip(tooltip)
+                    self._label_by_dimension[qname].setToolTip(tooltip)
+                    combo.setEnabled(combo.count() > 1)
+                finally:
+                    combo.blockSignals(previous_block)
         finally:
             self._syncing = False
 

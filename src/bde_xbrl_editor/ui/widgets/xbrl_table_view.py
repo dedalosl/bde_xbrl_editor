@@ -1466,16 +1466,17 @@ def _collect_z_dimension_candidates(
     taxonomy: TaxonomyStructure,
     layout: ComputedTableLayout | None = None,
 ) -> list[QName]:
-    dimensions = _collect_filtered_z_dimensions(table)
+    # Explicit slices establish dependency order. Supplemental filter and
+    # hypercube dimensions may be present but must not take precedence.
+    dimensions = _collect_layout_z_dimensions(layout)
+    for dim_qname in _collect_filtered_z_dimensions(table):
+        _append_unique_qname(dimensions, dim_qname)
 
     for hc in taxonomy.hypercubes:
         if hc.extended_link_role != table.extended_link_role:
             continue
         for dim_qname in hc.dimensions:
             _append_unique_qname(dimensions, dim_qname)
-
-    for dim_qname in _collect_layout_z_dimensions(layout):
-        _append_unique_qname(dimensions, dim_qname)
 
     return dimensions
 

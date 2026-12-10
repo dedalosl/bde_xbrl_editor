@@ -129,3 +129,76 @@ class TestZAxisSelector:
         unused_color = combo.itemData(1, Qt.ItemDataRole.ForegroundRole)
 
         assert used_color != unused_color
+
+    def test_all_fi_130_2_z_slices_are_reachable_in_both_directions(self, qtbot) -> None:
+        sector, size = _qname("CPS"), _qname("CPZ")
+        total, business, individual = map(_qname, ("x10", "x20", "x3"))
+        not_applicable, micro, small, medium, large = map(_qname, ("x0", "x15", "x14", "x13", "x4"))
+        widget = ZAxisSelector(
+            [
+                ZAxisDimension(
+                    sector,
+                    "Sector",
+                    tuple(ZAxisOption(m, str(m)) for m in (total, business, individual)),
+                    total,
+                ),
+                ZAxisDimension(
+                    size,
+                    "Tamaño",
+                    tuple(
+                        ZAxisOption(m, str(m))
+                        for m in (not_applicable, micro, small, medium, large)
+                    ),
+                    not_applicable,
+                ),
+            ],
+            [
+                {sector: total, size: not_applicable},
+                *({sector: business, size: m} for m in (micro, small, medium, large)),
+                {sector: individual, size: not_applicable},
+            ],
+        )
+        qtbot.addWidget(widget)
+        sector_combo = widget._combo_by_dimension[sector]
+        size_combo = widget._combo_by_dimension[size]
+        assert sector_combo.isEnabled()
+        assert not size_combo.isEnabled()
+
+        def select(combo, member, expected):
+            with qtbot.waitSignal(widget.z_selection_changed, timeout=1000) as blocker:
+                combo.setCurrentIndex(combo.findData(member))
+            assert blocker.args[0] == expected
+            assert widget.selected_assignments == expected
+
+        select(sector_combo, business, {sector: business, size: micro})
+        assert size_combo.isEnabled()
+        for member in (small, medium, large):
+            select(size_combo, member, {sector: business, size: member})
+        select(sector_combo, individual, {sector: individual, size: not_applicable})
+        assert not size_combo.isEnabled()
+        select(sector_combo, total, {sector: total, size: not_applicable})
+
+    def test_qname_tooltip_keeps_friendly_labels_and_updates_with_selection(self, qtbot) -> None:
+        dim = _qname("CPZ")
+        total, micro = _qname("x0"), _qname("x15")
+        widget = ZAxisSelector(
+            [
+                ZAxisDimension(
+                    dim,
+                    "Tamaño",
+                    (ZAxisOption(total, "Total"), ZAxisOption(micro, "Microempresas")),
+                ),
+            ]
+        )
+        qtbot.addWidget(widget)
+        combo = widget._combo_by_dimension[dim]
+        assert combo.currentText() == "Total"
+        assert "{http://example.com}CPZ" in combo.toolTip()
+        assert "{http://example.com}x0" in combo.toolTip()
+        assert combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == "ex:x15\n{http://example.com}x15"
+
+        combo.setCurrentIndex(1)
+        assert combo.currentText() == "Microempresas"
+        assert "{http://example.com}x15" in combo.toolTip()
+        assert "{http://example.com}x0" not in combo.toolTip()
+        assert widget._label_by_dimension[dim].toolTip() == combo.toolTip()

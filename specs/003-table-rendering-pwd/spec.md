@@ -38,6 +38,8 @@ Many BDE report tables have a filter axis (Z-axis) defining multiple slices of t
 2. **Given** a Z-axis member is selected, **When** the user switches to a different Z-axis member, **Then** the grid updates to reflect the header labels and dimensional context for the new selection without requiring a full table reload.
 3. **Given** a table with a single Z-axis member (or no Z-axis), **When** the table is rendered, **Then** no Z-axis selector is shown — the grid is displayed directly without the additional navigation element.
 4. **Given** a Z-axis slice is active, **When** the user views the table, **Then** the currently active Z-axis member is clearly indicated so the user always knows which reporting context they are viewing.
+5. **Given** a Z-axis with dependent dimensions, **When** an earlier selector changes, **Then** its choices are not blocked by later selectors and the editor keeps or resets each dependent member to a compatible value.
+6. **Given** an explicit dimension or member in a Z-axis selector, **Then** the friendly label stays visible and a tooltip shows the qualified name, including the namespace.
 
 ---
 
