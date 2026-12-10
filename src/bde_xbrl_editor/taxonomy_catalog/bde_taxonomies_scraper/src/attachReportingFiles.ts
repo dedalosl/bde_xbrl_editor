@@ -5,8 +5,21 @@ export const reportingModuleOverrides = new Map<string, string | null>(
   Object.entries(require('../data/reportingModuleOverrides.json'))
 );
 
-type ReviewedFile = { url: string; contentLength: number; lastModified: string; labelPrefix?: string };
+type ReviewedFile = { url: string; contentLength: number; lastModified: string; labelPrefix?: string; standaloneLabel?: string };
 const reviewedEditionFiles: Record<string, ReviewedFile[]> = require('../data/reportingEditionFiles.json');
+
+// Only edition-pinned direct documents may bypass HTML module discovery.
+const standaloneReportingFiles = new Map(
+  Object.entries(reviewedEditionFiles).flatMap(([code, files]) => files.flatMap(file =>
+    file.standaloneLabel && reportingModuleOverrides.get(code) === file.url &&
+      file.url.startsWith('https://www.bde.es/f/')
+      ? [[file.url, { code, label: file.standaloneLabel }] as const] : []
+  ))
+);
+
+export function standaloneReportingFile(url: string) {
+  return standaloneReportingFiles.get(url);
+}
 
 function taxonomyKeys(taxonomy: Taxonomy): string[] {
   return [
@@ -178,6 +191,7 @@ function statusCompatible(taxonomy: Taxonomy, module: ReportingModule): boolean 
 }
 
 function matchScore(taxonomy: Taxonomy, module: ReportingModule): number {
+  if (standaloneReportingFile(module.sourceUrl)) return 0;
   if (!statusCompatible(taxonomy, module) || !reportingFamilyCompatible(taxonomy, module)) return 0;
 
   const tokens = extractTaxonomyTokens(taxonomy);

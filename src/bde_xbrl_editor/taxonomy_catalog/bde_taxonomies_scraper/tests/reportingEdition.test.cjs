@@ -65,3 +65,27 @@ test('future RES and REM codes cannot be inferred from circular titles or solven
   attachReportingFiles(cases,[payments,solvency]);
   assert.deepEqual(cases.map(t=>t.reportingFiles),[[],[]]);
 });
+
+test('TID receives both entry-point documents but not the administrative notice', () => {
+  const item = tax('Tasas de descuento y de intercambio (es-be-tid)', 'tid');
+  const files = documents('es-be-tid');
+  const official = { name:'Tasas de descuento', sourceUrl:reportingModuleOverrides.get('es-be-tid')+'/',
+    files:[...files,{url:'https://www.bde.es/comunicacion_actividad_objeto_de_declaracion.pdf'}] };
+  attachReportingFiles([item],[payments,official]);
+  assert.deepEqual(item.reportingFiles.map(file=>file.url),files.map(file=>file.url));
+});
+
+test('direct historic REM PDF is accepted only for its verified edition and revision', async () => {
+  const { scrapeReportingModule } = require('../src/reportingModules');
+  const expected = documents('rem_3.0.1')[0];
+  const direct = await scrapeReportingModule({goto(){assert.fail('must not navigate a PDF as HTML')}},
+    expected.url, 'REM', 'Establecimientos financieros de crédito');
+  const target = tax('Remuneración (REM_3.0.1)', 'rem');
+  const other = tax('Correlaciones y cuadres REM 3.0.1 (REM_OTHER)', 'rem');
+  attachReportingFiles([target,other],[direct]);
+  assert.deepEqual(target.reportingFiles, []); // metadata has not been verified yet
+  direct.files[0] = {...direct.files[0], contentLength:expected.contentLength, lastModified:expected.lastModified};
+  attachReportingFiles([target,other],[solvency,remuneration,direct]);
+  assert.deepEqual(target.reportingFiles.map(file=>file.url),[expected.url]);
+  assert.deepEqual(other.reportingFiles,[]);
+});

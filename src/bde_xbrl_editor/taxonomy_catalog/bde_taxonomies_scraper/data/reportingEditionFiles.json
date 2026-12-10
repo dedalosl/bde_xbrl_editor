@@ -1,35 +1,60 @@
 {
-  "resol-4.2": [
+  "es-be-tid": [
     {
-      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones.pdf",
-      "contentLength": 1590725,
-      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT"
+      "contentLength": 42012,
+      "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Informacion_a_remitir.xlsx"
     },
     {
-      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones_FIN.pdf",
-      "contentLength": 1961296,
-      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT"
+      "contentLength": 29645,
+      "lastModified": "Mon, 21 Dec 2020 23:59:11 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Definicion_de_datos.xlsx"
+    },
+    {
+      "contentLength": 183815,
+      "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_cuadres_relaciones_estados_TID.pdf"
     }
   ],
-  "resol-4.4": [
+  "rem_3.0.1": [
     {
-      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Informacion_a_remitir.xlsx",
-      "contentLength": 482047,
-      "lastModified": "Mon, 16 Nov 2026 14:20:24 GMT"
+      "contentLength": 955460,
+      "lastModified": "Mon, 06 Jun 2022 06:55:50 GMT",
+      "standaloneLabel": "Correlaciones y cuadres FIN · REM 3.0.1",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/remuneracion/Circular_2_2016/Correlaciones_REM_FIN.pdf"
     }
   ],
   "rem_3.2.2": [
     {
-      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf",
       "contentLength": 423871,
+      "labelPrefix": "SOLV_RMHE",
       "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
-      "labelPrefix": "SOLV_RMHE"
+      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf"
     },
     {
-      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf",
       "contentLength": 665525,
+      "labelPrefix": "SOLV_RMHE",
       "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
-      "labelPrefix": "SOLV_RMHE"
+      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf"
+    }
+  ],
+  "resol-4.2": [
+    {
+      "contentLength": 1590725,
+      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones.pdf"
+    },
+    {
+      "contentLength": 1961296,
+      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones_FIN.pdf"
+    }
+  ],
+  "resol-4.4": [
+    {
+      "contentLength": 482047,
+      "lastModified": "Mon, 16 Nov 2026 14:20:24 GMT",
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Informacion_a_remitir.xlsx"
     }
   ]
 }

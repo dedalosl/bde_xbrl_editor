@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Page } from 'playwright';
-import { reportingModuleOverrides } from './attachReportingFiles';
+import { reportingModuleOverrides, standaloneReportingFile } from './attachReportingFiles';
 import {
   enrichFilesWithMetadata,
   FileMetadataHistory,
@@ -284,6 +284,17 @@ export async function scrapeReportingModule(
   category: string
 ): Promise<ReportingModule | null> {
   const canonical = normalizeUrl(moduleUrl, BDE_BASE_URL);
+  const direct = standaloneReportingFile(canonical);
+  if (direct) {
+    return {
+      id: 'reporting_document_' + direct.code.replace(/[^a-z0-9]+/g, '_'),
+      name: direct.label,
+      category,
+      sourceUrl: canonical,
+      files: [{ url: canonical, label: direct.label, fileType: inferFileType(canonical) }],
+      scrapedAt: new Date().toISOString(),
+    };
+  }
   const group = reportingGroups[canonical];
   if (group) {
     // Stay within the reviewed state pages; no inherited or fuzzy modules.
