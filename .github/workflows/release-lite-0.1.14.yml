@@ -1,0 +1,337 @@
+name: BDE XBRL Editor Lite 0.1.14 packages
+
+on:
+  push:
+    branches:
+      - codex/release-lite-0.1.14
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-lite-0.1.14
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            src
+            installer
+            scripts
+            tests
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+      - name: Install build and test dependencies
+        run: python -m pip install -e ".[build,dev]"
+      - name: Test the catalog and ZIP / 7z cache
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/ui/test_zip_cache_settings.py
+          tests/unit/table_renderer/test_fact_mapper.py
+          tests/unit/table_renderer/test_z_axis_selector.py
+          tests/unit/taxonomy/test_persistent_cache.py
+      - name: Test large-table scrolling and window bounds
+        run: >-
+          python -m pytest
+          tests/unit/ui/test_workspace_table_ui.py
+          tests/unit/ui/test_taxonomy_catalog_loader_widget.py
+      - name: Test background formula loading and validation
+        run: >-
+          python -m pytest
+          tests/unit/taxonomy/test_loader.py
+          tests/unit/ui/test_main_window_loader_flow.py
+          tests/unit/ui/test_validation_freshness.py
+          tests/unit/ui/test_warm_instance_taxonomy.py
+          tests/unit/taxonomy/test_discovery.py
+          tests/unit/ui/test_package_monitor.py
+          tests/unit/ui/test_validation_rules_workspace.py
+          tests/unit/validation/test_cell_dimensions.py
+          tests/unit/instance/test_silver.py
+          tests/unit/instance/test_serializer.py
+          tests/unit/instance/test_fact_roundtrip.py
+          tests/unit/taxonomy/test_mixed_cache_locators.py
+          tests/unit/ui/test_instance_audit.py
+          tests/unit/ui/test_silver_audit.py
+      - name: Build Windows x64 Lite
+        run: python scripts/build_lite_package_windows.py
+      - name: Check archive and executable version
+        shell: pwsh
+        run: |
+          $version = python -c "from bde_xbrl_editor import __version__; print(__version__)"
+          $archive = "dist/lite/bde-xbrl-editor-windows-amd64-lite.zip"
+          python -m zipfile -t $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          if ($exe.VersionInfo.ProductVersion -ne $version) {
+            throw "Unexpected Windows executable version: $($exe.VersionInfo.ProductVersion)"
+          }
+      - name: Give the verified archive its release filename
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          Copy-Item dist/lite/bde-xbrl-editor-windows-amd64-lite.zip release/BDE-XBRL-Editor-Windows-x64-Lite-v0.1.14.zip
+      - name: Check packaged archive support and startup
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          $contents = pyi-archive_viewer -l -r $exe.FullName | Out-String
+          if ($LASTEXITCODE -ne 0 -or $contents -notmatch "py7zr" -or $contents -notmatch "truststore") {
+            throw "The frozen application is missing the archive or certificate support."
+          }
+          if (-not (Get-ChildItem $exe.DirectoryName -Filter "Qt6Network.dll" -Recurse)) {
+            throw "The frozen application is missing Qt networking for package metadata checks."
+          }
+          if (-not (Get-ChildItem $exe.DirectoryName -Filter "_sqlite3.pyd" -Recurse)) {
+            throw "The frozen application is missing the SQLite extension."
+          }
+          $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            if ($process.WaitForExit(12000)) {
+              throw "The packaged editor exited during startup (code $($process.ExitCode))."
+            }
+            $process.Refresh()
+            if ($process.MainWindowTitle -match "fatal error|unhandled exception") {
+              throw "The packaged editor reported a startup error."
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+          }
+      - name: Record SHA-256 checksums
+        run: >-
+          python -c "from hashlib import file_digest; from pathlib import Path;
+          [(p.with_suffix('.zip.sha256')).write_text(file_digest(p.open('rb'), 'sha256').hexdigest()
+          + '  ' + p.name + chr(10), encoding='ascii') for p in Path('release').glob('*.zip')]"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: release/
+          if-no-files-found: error
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      BDE_MAC_ARCH: ${{ matrix.arch }}
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - name: Install build dependencies
+        run: python -m pip install -e ".[build,dev]"
+      - name: Verify architecture and release version
+        run: |
+          test "$(uname -m)" = "$BDE_MAC_ARCH"
+          python -c 'from bde_xbrl_editor import __version__; assert __version__ == "0.1.14"'
+      - name: Test catalog, cache and Settings
+        run: >-
+          python -m pytest -q
+          tests/unit/taxonomy_catalog/test_loader.py
+          tests/unit/taxonomy_catalog/test_zip_packages.py
+          tests/unit/taxonomy/test_persistent_cache.py
+          tests/unit/ui/test_workspace_table_ui.py
+          tests/unit/ui/test_zip_cache_settings.py
+          tests/unit/table_renderer/test_fact_mapper.py
+          tests/unit/table_renderer/test_z_axis_selector.py
+          tests/unit/ui/test_warm_instance_taxonomy.py
+          tests/unit/taxonomy/test_discovery.py
+          tests/unit/ui/test_package_monitor.py
+          tests/unit/ui/test_validation_rules_workspace.py
+          tests/unit/validation/test_cell_dimensions.py
+          tests/unit/instance/test_silver.py
+          tests/unit/instance/test_serializer.py
+          tests/unit/instance/test_fact_roundtrip.py
+          tests/unit/taxonomy/test_mixed_cache_locators.py
+          tests/unit/ui/test_instance_audit.py
+          tests/unit/ui/test_silver_audit.py
+      - name: Build native macOS app
+        run: python -m PyInstaller --clean --noconfirm "installer/pyinstaller/BDE XBRL Editor macOS Lite.spec"
+      - name: Verify packaged ZIP and launch from a fresh extraction
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          filename="BDE-XBRL-Editor-macOS-${BDE_MAC_ARCH}-Lite-v0.1.14.zip"
+          ditto -c -k --sequesterRsrc --keepParent "dist/BDE XBRL Editor.app" "release/$filename"
+          python -m zipfile -t "release/$filename"
+          testdir="$(mktemp -d)"
+          mkdir "$testdir/home"
+          ditto -x -k "release/$filename" "$testdir"
+          app="$testdir/BDE XBRL Editor.app"
+          exe="$app/Contents/MacOS/BDE XBRL Editor"
+          test "$(lipo -archs "$exe")" = "$BDE_MAC_ARCH"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")" = 0.1.14
+          codesign --verify --deep --strict "$app"
+          test -n "$(find "$app" -name '_sqlite3*.so' -print -quit)"
+          test -n "$(find "$app" -name 'taxonomies.json' -print -quit)"
+          test -n "$(find "$app" -name 'QtNetwork.framework' -print -quit)"
+          test -z "$(find "$app" \( -name 'es-bde.zip' -o -name 'es-bde-aux.zip' -o -name 'eu-eurofiling.zip' -o -name 'taxonomies-v*.sqlite3' -o -name 'taxonomy-zips' \) -print -quit)"
+          HOME="$testdir/home" "$exe" > "$testdir/startup.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          sleep 12
+          if ! kill -0 "$pid" || grep -E 'Traceback|Failed to execute|Fatal Python error' "$testdir/startup.log"; then
+            cat "$testdir/startup.log"
+            exit 1
+          fi
+          kill "$pid"
+          wait "$pid" || true
+      - name: Record SHA-256 checksums
+        run: >-
+          python -c "from hashlib import file_digest; from pathlib import Path;
+          [(p.with_suffix('.zip.sha256')).write_text(file_digest(p.open('rb'), 'sha256').hexdigest()
+          + '  ' + p.name + chr(10), encoding='ascii') for p in Path('release').glob('*.zip')]"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: release/
+          if-no-files-found: error
+
+  publish:
+    needs: [windows, macos]
+    if: github.repository == 'dedalosl/bde_xbrl_editor' && github.ref == 'refs/heads/codex/release-lite-0.1.14'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: artifacts
+      - name: Verify and publish Windows and macOS releases
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          GH_PROMPT_DISABLED: 1
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          version=0.1.14
+          win="BDE-XBRL-Editor-Windows-x64-Lite-v$version.zip"
+          arm="BDE-XBRL-Editor-macOS-arm64-Lite-v$version.zip"
+          intel="BDE-XBRL-Editor-macOS-x86_64-Lite-v$version.zip"
+          win_tag="v$version-windows-lite"
+          mac_tag="v$version-macos-lite"
+
+          for attempt in $(seq 1 36); do
+            quality=$(gh run list --branch "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --event push --limit 10 \
+              --json workflowName,status,conclusion \
+              --jq '[.[] | select(.workflowName=="Tests, lint and coverage")][0] | select(.status=="completed") | .conclusion')
+            if [ "$quality" = success ]; then break; fi
+            if [ -n "$quality" ]; then
+              echo "Quality workflow result: $quality"
+              exit 1
+            fi
+            sleep 10
+          done
+          test "$quality" = success
+
+          for archive in "artifacts/windows-x64/$win" "artifacts/macos-arm64/$arm" "artifacts/macos-x86_64/$intel"; do
+            (
+              cd "$(dirname "$archive")"
+              filename=$(basename "$archive")
+              expected=$(sha256sum "$filename")
+              test "$(cat "$filename.sha256")" = "$expected"
+            )
+          done
+          mkdir -p release/windows release/macos
+          cat "artifacts/windows-x64/$win.sha256" > release/windows/SHA256SUMS.txt
+          cat "artifacts/macos-arm64/$arm.sha256" "artifacts/macos-x86_64/$intel.sha256" > release/macos/SHA256SUMS.txt
+
+          cat > release/common.md <<'NOTES'
+          # BDE XBRL Editor Lite 0.1.14
+
+          - Apertura más rápida hasta la primera tabla. La carga reutiliza búsquedas durante el parseo, reduce trabajo sobre el ZIP e indexa los hechos por sus dimensiones para renderizar la tabla. [PR #46](https://github.com/dedalosl/bde_xbrl_editor/pull/46)
+          - Los selectores dependientes del eje Z permiten alcanzar las combinaciones válidas. Las dimensiones y sus miembros muestran el QName en los tooltips. [PR #45](https://github.com/dedalosl/bde_xbrl_editor/pull/45)
+
+          Los paquetes Lite se distribuyen sin taxonomías ni cachés. El archivo SHA256SUMS.txt contiene las huellas SHA-256 de los ZIP.
+          NOTES
+          cp release/common.md release/windows.md
+          cp release/common.md release/macos.md
+          cat >> release/windows.md <<'NOTES'
+
+          ## Windows x64
+
+          Extrae el ZIP completo y abre BDE XBRL Editor.exe.
+          NOTES
+          cat >> release/macos.md <<'NOTES'
+
+          ## macOS (preliminar)
+
+          Descarga arm64 para Apple Silicon o x86_64 para Intel. Los paquetes tienen firma ad hoc y carecen de notarización. Gatekeeper puede impedir su apertura.
+          NOTES
+
+          prepare_release() {
+            local tag="$1" title="$2" notes="$3" prerelease="$4"
+            shift 4
+            local id ref_reply draft asset expected actual remote_assets
+            id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\") | .id")
+            if [ -z "$id" ]; then
+              ref_reply=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --include 2>&1 || true)
+              printf '%s\n' "$ref_reply" | grep -Eq '^HTTP/[0-9.]+ 404'
+              gh release create "$tag" --target "$GITHUB_SHA" --draft --prerelease="$prerelease" --latest=false \
+                --title "$title" --notes-file "$notes"
+              id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\") | .id")
+            fi
+            [[ "$id" =~ ^[0-9]+$ ]]
+            draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .draft)
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .target_commitish)" = "$GITHUB_SHA"
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .prerelease)" = "$prerelease"
+
+            for asset in "$@"; do
+              expected="sha256:$(sha256sum "$asset" | cut -d ' ' -f1)"
+              remote_assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets")
+              actual=$(jq -r --arg name "$(basename "$asset")" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
+              if [ -z "$actual" ]; then
+                test "$draft" = true
+                gh release upload "$tag" "$asset"
+                remote_assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets")
+                actual=$(jq -r --arg name "$(basename "$asset")" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
+              fi
+              test "$actual" = "$expected"
+            done
+            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq length)" = "$#"
+            if [ "$draft" = false ]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            fi
+          }
+
+          prepare_release "$win_tag" "BDE XBRL Editor $version (Windows x64 Lite)" release/windows.md false \
+            "artifacts/windows-x64/$win" release/windows/SHA256SUMS.txt
+          prepare_release "$mac_tag" "BDE XBRL Editor $version (macOS Lite, versión preliminar)" release/macos.md true \
+            "artifacts/macos-arm64/$arm" "artifacts/macos-x86_64/$intel" release/macos/SHA256SUMS.txt
+
+          if [ "$(gh release view "$mac_tag" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$mac_tag" --draft=false --prerelease --latest=false
+          fi
+          if [ "$(gh release view "$win_tag" --json isDraft --jq .isDraft)" = true ]; then
+            gh release edit "$win_tag" --draft=false --latest
+          fi
+          for tag in "$win_tag" "$mac_tag"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$GITHUB_SHA"
+            gh release view "$tag" --json isDraft,isPrerelease,tagName,url,assets \
+              --jq '{isDraft,isPrerelease,tagName,url,assets:[.assets[].name]}'
+          done
