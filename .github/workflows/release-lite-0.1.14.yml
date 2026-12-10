@@ -79,6 +79,9 @@ jobs:
         run: |
           set -euo pipefail
 
+          shopt -s inherit_errexit
+          trap 'echo "Release publication stopped at line $LINENO" >&2' ERR
+
           version=0.1.14
           win="BDE-XBRL-Editor-Windows-x64-Lite-v$version.zip"
           arm="BDE-XBRL-Editor-macOS-arm64-Lite-v$version.zip"
@@ -134,54 +137,77 @@ jobs:
           Descarga arm64 para Apple Silicon o x86_64 para Intel. Los paquetes tienen firma ad hoc y carecen de notarización. Gatekeeper puede impedir su apertura.
           NOTES
 
+          release_id() {
+            local tag="$1"
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              | jq -sr --arg tag "$tag" '[.[][] | select(.tag_name == $tag) | .id] | if length <= 1 then .[0] // empty else error("duplicate release tag") end'
+          }
+
           prepare_release() {
             local tag="$1" title="$2" notes="$3" prerelease="$4"
             shift 4
-            local id ref_reply draft asset expected actual remote_assets
-            id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\") | .id")
+            local id ref_reply metadata asset filename expected actual remote_assets upload_url draft
+            id=$(release_id "$tag")
             if [ -z "$id" ]; then
               ref_reply=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --include 2>&1 || true)
               printf '%s\n' "$ref_reply" | grep -Eq '^HTTP/[0-9.]+ 404'
-              gh release create "$tag" --target "$RELEASE_COMMIT" --draft --prerelease="$prerelease" --latest=false \
-                --title "$title" --notes-file "$notes"
-              id=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name==\"$tag\") | .id")
+              metadata=$(gh api --method POST "repos/$GITHUB_REPOSITORY/releases" \
+                -f tag_name="$tag" -f target_commitish="$RELEASE_COMMIT" \
+                -F draft=true -F prerelease="$prerelease" -f make_latest=false \
+                -f name="$title" -f body="$(cat "$notes")")
+              id=$(jq -er .id <<< "$metadata")
+            else
+              metadata=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
             fi
-            [[ "$id" =~ ^[0-9]+$ ]]
-            draft=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .draft)
-            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .target_commitish)" = "$RELEASE_COMMIT"
-            test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq .prerelease)" = "$prerelease"
+            jq -e --arg sha "$RELEASE_COMMIT" --arg tag "$tag" --argjson pre "$prerelease" \
+              '(.target_commitish == $sha) and (.tag_name == $tag) and (.prerelease == $pre)' <<< "$metadata" >/dev/null
+            draft=$(jq -r .draft <<< "$metadata")
+            printf 'Verified release %s (ID %s, draft %s)\n' "$tag" "$id" "$draft" >&2
 
             for asset in "$@"; do
+              filename=$(basename "$asset")
               expected="sha256:$(sha256sum "$asset" | cut -d ' ' -f1)"
               remote_assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets")
-              actual=$(jq -r --arg name "$(basename "$asset")" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
+              actual=$(jq -r --arg name "$filename" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
               if [ -z "$actual" ]; then
                 test "$draft" = true
-                gh release upload "$tag" "$asset"
+                upload_url=$(jq -er '.upload_url | split("{")[0]' <<< "$metadata")
+                test "$upload_url" = "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$id/assets"
+                curl --silent --show-error --fail-with-body \
+                  --header "Authorization: Bearer $GH_TOKEN" \
+                  --header 'Content-Type: application/octet-stream' \
+                  --data-binary "@$asset" "$upload_url?name=$filename" > /dev/null
                 remote_assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets")
-                actual=$(jq -r --arg name "$(basename "$asset")" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
+                actual=$(jq -r --arg name "$filename" '.[] | select(.name==$name and .state=="uploaded") | .digest // ""' <<< "$remote_assets")
               fi
               test "$actual" = "$expected"
+              printf 'Verified SHA-256 for %s\n' "$filename" >&2
             done
             test "$(gh api "repos/$GITHUB_REPOSITORY/releases/$id/assets" --jq length)" = "$#"
-            if [ "$draft" = false ]; then
-              test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$RELEASE_COMMIT"
-            fi
+            printf '%s\n' "$id"
           }
 
-          prepare_release "$win_tag" "BDE XBRL Editor $version (Windows x64 Lite)" release/windows.md false \
-            "artifacts/windows-x64/$win" release/windows/SHA256SUMS.txt
-          prepare_release "$mac_tag" "BDE XBRL Editor $version (macOS Lite, versión preliminar)" release/macos.md true \
-            "artifacts/macos-arm64/$arm" "artifacts/macos-x86_64/$intel" release/macos/SHA256SUMS.txt
+          win_id=$(prepare_release "$win_tag" "BDE XBRL Editor $version (Windows x64 Lite)" release/windows.md false \
+            "artifacts/windows-x64/$win" release/windows/SHA256SUMS.txt)
+          mac_id=$(prepare_release "$mac_tag" "BDE XBRL Editor $version (macOS Lite, versión preliminar)" release/macos.md true \
+            "artifacts/macos-arm64/$arm" "artifacts/macos-x86_64/$intel" release/macos/SHA256SUMS.txt)
 
-          if [ "$(gh release view "$mac_tag" --json isDraft --jq .isDraft)" = true ]; then
-            gh release edit "$mac_tag" --draft=false --prerelease --latest=false
-          fi
-          if [ "$(gh release view "$win_tag" --json isDraft --jq .isDraft)" = true ]; then
-            gh release edit "$win_tag" --draft=false --latest
-          fi
-          for tag in "$win_tag" "$mac_tag"; do
-            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$RELEASE_COMMIT"
-            gh release view "$tag" --json isDraft,isPrerelease,tagName,url,assets \
-              --jq '{isDraft,isPrerelease,tagName,url,assets:[.assets[].name]}'
-          done
+          publish_release() {
+            local id="$1" tag="$2" latest="$3" release
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
+            if [ "$(jq -r .draft <<< "$release")" = true ]; then
+              gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=false -f make_latest="$latest" > /dev/null
+            fi
+            for attempt in 1 2 3 4 5; do
+              if [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null || true)" = "$RELEASE_COMMIT" ]; then
+                gh api "repos/$GITHUB_REPOSITORY/releases/$id" --jq '{draft,prerelease,tag_name,html_url,assets:[.assets[].name]}'
+                return 0
+              fi
+              sleep 2
+            done
+            echo "Published tag $tag did not resolve to the verified source" >&2
+            return 1
+          }
+
+          publish_release "$mac_id" "$mac_tag" false
+          publish_release "$win_id" "$win_tag" true
