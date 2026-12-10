@@ -16,7 +16,7 @@ from bde_xbrl_editor.taxonomy.constants import (
     NS_GENLAB,
     NS_XLINK,
 )
-from bde_xbrl_editor.taxonomy.linkbases.label import _resolve_locator_href
+from bde_xbrl_editor.taxonomy.linkbases.locators import make_locator_resolver
 from bde_xbrl_editor.taxonomy.models import Label, QName, TaxonomyParseError
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
 
@@ -64,8 +64,7 @@ def parse_generic_label_linkbase(
 
     root = tree.getroot()
     result: dict[QName, list[Label]] = {}
-    ns_qmap = ns_qualified_map or {}
-    schema_map = schema_ns_map or {}
+    resolve_locator = make_locator_resolver(linkbase_path, concept_map, ns_qualified_map, schema_ns_map)
 
     for link_el in root.iter(_GEN_LINK):
         # Build locator map: xlink:label → QName
@@ -73,13 +72,7 @@ def parse_generic_label_linkbase(
         for loc in link_el:
             href = loc.get(_XLINK_HREF, "")
             xlink_label = loc.get(_XLINK_LABEL, "")
-            qname = _resolve_locator_href(
-                href,
-                linkbase_path,
-                concept_map,
-                ns_qmap,
-                schema_map,
-            )
+            qname = resolve_locator(href)
             if qname:
                 loc_map[xlink_label] = qname
 

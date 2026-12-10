@@ -15,6 +15,7 @@ from bde_xbrl_editor.taxonomy.constants import (
     NS_LINK,
     NS_XLINK,
 )
+from bde_xbrl_editor.taxonomy.linkbases.locators import make_locator_resolver
 from bde_xbrl_editor.taxonomy.models import Label, QName, TaxonomyParseError
 from bde_xbrl_editor.taxonomy.xml_utils import parse_xml_file
 
@@ -28,45 +29,6 @@ _XLINK_FROM = f"{{{NS_XLINK}}}from"
 _XLINK_TO = f"{{{NS_XLINK}}}to"
 _XLINK_ARCROLE = f"{{{NS_XLINK}}}arcrole"
 _XLINK_ROLE = f"{{{NS_XLINK}}}role"
-
-def _resolve_locator_href(
-    href: str,
-    linkbase_path: Path,
-    concept_map: dict[str, QName],
-    ns_qualified_map: dict[str, QName],
-    schema_ns_map: dict[str, str],
-) -> QName | None:
-    """Resolve a label locator href to a QName.
-
-    Fragment-only hrefs such as "#concept_id" still fall back to ``concept_map``.
-    When the href explicitly names a schema document, require namespace-qualified
-    resolution so duplicate xml:id values across different namespaces cannot steal
-    each other's labels.
-    """
-    if "#" not in href:
-        return None
-    schema_url, fragment = href.rsplit("#", 1)
-    if not fragment:
-        return None
-
-    ns: str | None = None
-    if schema_url.startswith("http://") or schema_url.startswith("https://"):
-        ns = schema_ns_map.get(schema_url)
-    elif schema_url:
-        try:
-            ns = schema_ns_map.get(str((linkbase_path.parent / schema_url).resolve()))
-        except Exception:  # noqa: BLE001
-            ns = None
-
-    if ns:
-        qname = ns_qualified_map.get(f"{ns}#{fragment}")
-        if qname:
-            return qname
-
-    if schema_url:
-        return None
-
-    return concept_map.get(fragment)
 
 
 def parse_label_linkbase(
@@ -101,8 +63,7 @@ def parse_label_linkbase(
 
     root = tree.getroot()
     result: dict[QName, list[Label]] = {}
-    ns_qmap = ns_qualified_map or {}
-    schema_map = schema_ns_map or {}
+    resolve_locator = make_locator_resolver(linkbase_path, concept_map, ns_qualified_map, schema_ns_map)
 
     for link_el in root.iter(_LABEL_LINK):
         # Step 1: build locator map (xlink:label → concept QName)
@@ -110,13 +71,7 @@ def parse_label_linkbase(
         for loc in link_el.iter(_LOC):
             href = loc.get(_XLINK_HREF, "")
             xlink_label = loc.get(_XLINK_LABEL, "")
-            qname = _resolve_locator_href(
-                href,
-                linkbase_path,
-                concept_map,
-                ns_qmap,
-                schema_map,
-            )
+            qname = resolve_locator(href)
             if qname:
                 loc_map[xlink_label] = qname
 
