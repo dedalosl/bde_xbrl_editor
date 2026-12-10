@@ -5,6 +5,48 @@ export const reportingModuleOverrides = new Map<string, string | null>(
   Object.entries(require('../data/reportingModuleOverrides.json'))
 );
 
+type ReviewedFile = { url: string; contentLength: number; lastModified: string; labelPrefix?: string };
+const reviewedEditionFiles: Record<string, ReviewedFile[]> = require('../data/reportingEditionFiles.json');
+
+function taxonomyKeys(taxonomy: Taxonomy): string[] {
+  return [
+    `id:${taxonomy.id}`,
+    ...Array.from(taxonomy.name.toLowerCase().matchAll(/\(([a-z0-9_.-]+)\)/g), match => match[1]),
+  ];
+}
+
+// The XSD family is stronger evidence than shared words like reglamento or solv.
+function reportingFamilyCompatible(taxonomy: Taxonomy, module: ReportingModule): boolean {
+  const hints = new Set(taxonomy.entryPoints.flatMap(ep =>
+    Array.from(ep.url.matchAll(/\/fws\/ebacrr_(res|rem)\//gi), match => match[1].toLowerCase())
+  ));
+  if (hints.size === 0) return true;
+  if (hints.size > 1) return false;
+  const path = new URL(module.sourceUrl, 'https://www.bde.es').pathname;
+  return hints.has('res')
+    ? /\/resoluci[oó]n(?:[/-]|$)/i.test(path)
+    : /\/remuneraci[oó]n(?:[/-]|$)/i.test(path);
+}
+
+function filesForEdition(taxonomy: Taxonomy, module: ReportingModule): ReportingModule['files'] {
+  const key = taxonomyKeys(taxonomy).find(code =>
+    Object.prototype.hasOwnProperty.call(reviewedEditionFiles, code)
+  );
+  if (!key) return [...module.files];
+  const reviewed = new Map(reviewedEditionFiles[key].map(file => [file.url, file]));
+  return module.files.flatMap(file => {
+    const expected = reviewed.get(file.url);
+    // URLs can be reused for a different edition. If the published revision
+    // changes or metadata cannot be verified, require a fresh review.
+    if (!expected || file.contentLength !== expected.contentLength ||
+        !file.lastModified ||
+        !(Math.abs(Date.parse(file.lastModified) - Date.parse(expected.lastModified)) <= 2000)) {
+      return [];
+    }
+    return [expected.labelPrefix ? { ...file, label: `${expected.labelPrefix}: ${file.label}` } : file];
+  });
+}
+
 const HISTORIC_URL_PATTERN =
   /historico|no-vigente|no-vigentes|archivo|obsoleto|impresos-no-vigentes|versiones-anteriores/;
 const VIGENTE_PATH_PATTERN =
@@ -136,7 +178,7 @@ function statusCompatible(taxonomy: Taxonomy, module: ReportingModule): boolean 
 }
 
 function matchScore(taxonomy: Taxonomy, module: ReportingModule): number {
-  if (!statusCompatible(taxonomy, module)) return 0;
+  if (!statusCompatible(taxonomy, module) || !reportingFamilyCompatible(taxonomy, module)) return 0;
 
   const tokens = extractTaxonomyTokens(taxonomy);
   const haystack = moduleSearchText(module);
@@ -223,14 +265,10 @@ function findReportingModule(
   taxonomy: Taxonomy,
   modules: ReportingModule[]
 ): ReportingModule | undefined {
-  const overrideKeys = [
-    `id:${taxonomy.id}`,
-    ...Array.from(taxonomy.name.toLowerCase().matchAll(/\(([a-z0-9_.-]+)\)/g), match => match[1]),
-  ];
-  for (const code of overrideKeys) {
+  for (const code of taxonomyKeys(taxonomy)) {
     const overrideUrl = reportingModuleOverrides.get(code);
     if (overrideUrl !== undefined) {
-      return modules.find((module) => module.sourceUrl.replace(/\/+$/, '') === overrideUrl);
+      return overrideUrl === null ? undefined : modules.find((module) => module.sourceUrl.replace(/\/+$/, '') === overrideUrl);
     }
   }
 
@@ -254,7 +292,7 @@ function findReportingModule(
 export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingModule[]): void {
   for (const taxonomy of taxonomies) {
     const module = findReportingModule(taxonomy, modules);
-    taxonomy.reportingFiles = module ? [...module.files] : [];
+    taxonomy.reportingFiles = module ? filesForEdition(taxonomy, module) : [];
     taxonomy.reportingModuleUrl = taxonomy.reportingFiles.length ? module?.sourceUrl : undefined;
     taxonomy.hasReportingFileUpdates = taxonomy.reportingFiles.some(
       (file) => file.isUpdatedSinceLastCheck

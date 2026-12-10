@@ -1,0 +1,35 @@
+{
+  "resol-4.2": [
+    {
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones.pdf",
+      "contentLength": 1590725,
+      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT"
+    },
+    {
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones_FIN.pdf",
+      "contentLength": 1961296,
+      "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT"
+    }
+  ],
+  "resol-4.4": [
+    {
+      "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Informacion_a_remitir.xlsx",
+      "contentLength": 482047,
+      "lastModified": "Mon, 16 Nov 2026 14:20:24 GMT"
+    }
+  ],
+  "rem_3.2.2": [
+    {
+      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf",
+      "contentLength": 423871,
+      "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
+      "labelPrefix": "SOLV_RMHE"
+    },
+    {
+      "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf",
+      "contentLength": 665525,
+      "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
+      "labelPrefix": "SOLV_RMHE"
+    }
+  ]
+}
