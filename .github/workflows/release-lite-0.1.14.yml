@@ -21,7 +21,8 @@ jobs:
       contents: write
       actions: read
     env:
-      RELEASE_COMMIT: dc3f636a946c504f47df2633751ed80130f577f8
+      BUILD_COMMIT: dc3f636a946c504f47df2633751ed80130f577f8
+      RELEASE_COMMIT: a27a6b5417f72f5109438b932ff3785a7634a0bc
       GH_REPO: ${{ github.repository }}
       GH_TOKEN: ${{ github.token }}
       GH_PROMPT_DISABLED: 1
@@ -31,8 +32,17 @@ jobs:
         run: |
           set -euo pipefail
           arm_build="076e9cde421df0e44eb669f9c492ee266df69d3e"
-          diff=$(gh api "repos/$GITHUB_REPOSITORY/compare/$arm_build...$RELEASE_COMMIT")
+          diff=$(gh api "repos/$GITHUB_REPOSITORY/compare/$arm_build...$BUILD_COMMIT")
           jq -e --arg arm "$arm_build" '(.status == "ahead") and (.merge_base_commit.sha == $arm) and ([.files[].filename] == [".github/workflows/release-lite-0.1.14.yml"])' <<< "$diff" >/dev/null
+
+          source_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$RELEASE_COMMIT" --jq .tree.sha)
+          build_tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$BUILD_COMMIT" --jq .tree.sha)
+          main_tree=$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.commit.tree.sha)
+          product_entries='[.tree[] | select(.path != ".github")] | sort_by(.path)'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source_tree" --jq "$product_entries")" = "$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$build_tree" --jq "$product_entries")"
+          workflow_tree='.tree[] | select(.path == ".github") | .sha'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$source_tree" --jq "$workflow_tree")" = "$(gh api "repos/$GITHUB_REPOSITORY/git/trees/$main_tree" --jq "$workflow_tree")"
+          printf "Verified matching product source at %s\n" "$RELEASE_COMMIT"
 
           verify_artifact() {
             local artifact="$1" job="$2" run="$3" commit="$4" name="$5" digest="$6"
@@ -43,8 +53,8 @@ jobs:
             printf "Verified artifact %s from build %s\n" "$name" "$run"
           }
 
-          verify_artifact 16389600019 149040940488 48514489569 "$RELEASE_COMMIT" windows-x64 sha256:c8a99fee73a06ce39ef2aabaff45f091845a02d8b3bcb866fd09c226ff09875c
-          verify_artifact 16388092812 149040940597 48514489569 "$RELEASE_COMMIT" macos-x86_64 sha256:f4a11870e6abefcc98351c306beb17d0b53bca2a2f72709ba210ba5e5d22c154
+          verify_artifact 16389600019 149040940488 48514489569 "$BUILD_COMMIT" windows-x64 sha256:c8a99fee73a06ce39ef2aabaff45f091845a02d8b3bcb866fd09c226ff09875c
+          verify_artifact 16388092812 149040940597 48514489569 "$BUILD_COMMIT" macos-x86_64 sha256:f4a11870e6abefcc98351c306beb17d0b53bca2a2f72709ba210ba5e5d22c154
           verify_artifact 16388236119 149039375829 48514052370 "$arm_build" macos-arm64 sha256:f6cb39cd62fd2bad316ca9bc9d08e160dc7ef0a255d6f3ee8248dc93215452ab
       - uses: actions/download-artifact@v5
         with:
@@ -77,7 +87,7 @@ jobs:
           mac_tag="v$version-macos-lite"
 
           for attempt in $(seq 1 36); do
-            quality=$(gh run list --branch "$GITHUB_REF_NAME" --commit "$RELEASE_COMMIT" --event push --limit 10 \
+            quality=$(gh run list --branch "$GITHUB_REF_NAME" --commit "$BUILD_COMMIT" --event push --limit 10 \
               --json workflowName,status,conclusion \
               --jq '[.[] | select(.workflowName=="Tests, lint and coverage")][0] | select(.status=="completed") | .conclusion')
             if [ "$quality" = success ]; then break; fi
