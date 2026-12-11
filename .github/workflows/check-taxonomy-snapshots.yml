@@ -43,8 +43,11 @@ jobs:
               subprocess.run(['curl', '--proto', '=https', '--retry', '2', '--max-time', '80', '-fsSL', url, '-o', package], check=True)
               with ZipFile(package) as archive:
                   archive.extractall(stage)
-              index = next(stage.rglob(suite.index_filename))
-              (root / suite.subdirectory).symlink_to(index.parent.resolve(), target_is_directory=True)
+              directory = stage / url.rsplit('/', 1)[1][:-4]
+              if not directory.is_dir():
+                  directory = stage
+              print(directory, [f.name for f in directory.iterdir()][:12], flush=True)
+              (root / suite.subdirectory).symlink_to(directory.resolve(), target_is_directory=True)
           PY
       - name: Run all four suites and verify case counts
         run: |
@@ -58,3 +61,94 @@ jobs:
               "formula": (681,681), "table-linkbase": (364,102)
           }
           PY
+
+  warm-archive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      QT_QPA_PLATFORM: offscreen
+      PYTHONHASHSEED: "37"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libegl1 libopengl0
+          python -m pip install -e ".[dev]"
+      - name: Check FINREP with prepared official packages in separate processes
+        run: |
+          export BDE_XBRL_ZIP_CACHE_DIR="$RUNNER_TEMP/archives"
+          python -u - <<'PY'
+          from bde_xbrl_editor.taxonomy_catalog.package_sync import sync_missing_packages
+          result = sync_missing_packages()
+          print("Packages", result)
+          assert "es-bde.zip" in result.installed
+          PY
+          cat >"$RUNNER_TEMP/bench.py" <<'PY'
+          import hashlib, json, os, resource, sys, time
+          from pathlib import Path
+          from bde_xbrl_editor.taxonomy import TaxonomyCache, TaxonomyLoader, LoaderSettings
+          from bde_xbrl_editor.taxonomy.loader import publish_taxonomy_snapshot
+          from bde_xbrl_editor.taxonomy_catalog.resolve import resolve_entry_point_path
+          from bde_xbrl_editor.ui.widgets.xbrl_table_view import XbrlTableView
+          from PySide6.QtWidgets import QApplication
+          from PySide6.QtCore import QEventLoop,QTimer
+
+          def run():
+              mode = sys.argv[1]
+              root = Path(os.environ["RUNNER_TEMP"])
+              if mode != "off":
+                  os.environ["BDE_XBRL_PARSED_CACHE_DIR"] = str(root / "parsed")
+              app = QApplication([])
+              view = XbrlTableView()
+              view.resize(1050,760)
+              view.show()
+              app.processEvents()
+              settings = LoaderSettings(cache_mode="zip", defer_formula_assertions=True, defer_linkbase_extraction=True)
+              saves, messages = [], []
+              def progress(text, *_):
+                  if "saved" in text:
+                      messages.append(text)
+              loader = TaxonomyLoader(TaxonomyCache(), settings, snapshot_prepared=lambda _,s:saves.append(s))
+              loop = QEventLoop()
+              view.layout_ready.connect(loop.quit)
+              t0 = time.perf_counter()
+              url = "https://www.bde.es/es/fr/xbrl/fws/finrep_ind/circ-4-2017/2026-03-01/mod/finrep_ind.xsd"
+              entry = resolve_entry_point_path(url, local_catalog=None, use_zip=True)
+              assert entry
+              tax = loader.load(entry,progress)
+              view.request_table(tax.tables[0],tax)
+              QTimer.singleShot(30000,loop.quit)
+              loop.exec()
+              app.processEvents()
+              layout = view._layout
+              assert layout.table_id == tax.tables[0].table_id
+              print("Performance:", mode, round(time.perf_counter()-t0,3), "s", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss//1024, "MiB", len(tax.tables), "tables", len(tax.concepts), "concepts",len(tax.deferred_linkbases),"deferred",len(loader.last_skipped_urls),"misses",messages)
+              if saves:
+                  print("Manifest bytes", len(json.dumps(saves[0].manifest,separators=(',',':')).encode()))
+                  publish_taxonomy_snapshot(tax,saves[0],settings)
+              start = time.perf_counter()
+              hydrated = loader.hydrate_deferred_formula_assertions(tax,progress)
+              ids = sorted(a.assertion_id for a in hydrated.formula_assertion_set.assertions)
+              print("Rules:",mode,len(ids),round(time.perf_counter()-start,3),"s",messages)
+              stamp = ([t.table_id for t in tax.tables],[(c.row_index,c.col_index,c.cell_code,c.is_applicable) for row in layout.body for c in row],ids,sorted(loader.last_skipped_urls))
+              signature = hashlib.sha256(json.dumps(stamp).encode()).hexdigest()
+              print("Signature",signature)
+              if mode == "off":
+                  (root/"expected").write_text(signature)
+              else:
+                  assert (root/"expected").read_text()==signature
+              if mode == "warm":
+                  assert "Loaded from saved taxonomy" in messages
+                  assert "Loaded saved validation rules" in messages
+                  assert tax.deferred_linkbases and all(p.is_file() for p in tax.schema_files)
+              view.shutdown_background_tasks()
+          if __name__ == "__main__":
+              run()
+          PY
+          for mode in off cold warm warm warm; do python -u "$RUNNER_TEMP/bench.py" "$mode"; done
