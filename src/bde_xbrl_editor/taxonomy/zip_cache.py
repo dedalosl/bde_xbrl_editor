@@ -212,16 +212,24 @@ def url_suffixes(relative: str) -> tuple[str, ...]:
     return (rel, "/".join([parts[0], *parts[2:]])) if len(parts) >= 3 and parts[1] == "fr" else (rel,)
 
 
-def _safe_relative(name: str) -> bool:
+def _safe_component(part: str) -> bool:
     return (
-        _FORBIDDEN_PATH_CHAR.search(name) is None
-        and all(
-            part not in ("", ".", "..")
-            and not part.endswith((".", " "))
-            and not _WINDOWS_DEVICE.match(part)
-            for part in name.split("/")
-        )
+        part not in ("", ".", "..")
+        and not part.endswith((".", " "))
+        and not _WINDOWS_DEVICE.match(part)
+        and _FORBIDDEN_PATH_CHAR.search(part) is None
     )
+
+
+@lru_cache(maxsize=1024)
+def _safe_directory(directory: str) -> bool:
+    """Archive members often share the same deeply nested parent."""
+    return all(map(_safe_component, directory.split("/")))
+
+
+def _safe_relative(name: str) -> bool:
+    directory, separator, leaf = name.rpartition("/")
+    return _safe_component(leaf) and (not separator or _safe_directory(directory))
 
 
 def safe_member(info: ZipInfo) -> bool:
@@ -280,7 +288,8 @@ def staged_url(path: Path) -> str | None:
 
 
 def staged_entry_url(path: Path) -> str | None:
-    return _original_urls.get(path.resolve()) or staged_url(path.resolve())
+    resolved = path.resolve()
+    return _original_urls.get(resolved) or staged_url(resolved)
 
 
 def zip_cache_revision(local_catalog: dict[str, Path] | None) -> str:

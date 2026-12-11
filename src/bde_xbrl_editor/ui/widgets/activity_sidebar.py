@@ -1585,6 +1585,13 @@ class ActivitySidebar(QWidget):
         if fallback_index is not None:
             self._activate(fallback_index)
 
+    def visible_instance_tables(self) -> tuple:
+        """Return the same filtered, populated-first order used for navigation."""
+        if self._instance_panel is None:
+            return ()
+        items = self._instance_panel._table_list
+        return tuple(items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count()))
+
     def select_first_instance_table(self) -> None:
         """Select and emit the first table from the Instance panel."""
         if self._instance_panel is not None:

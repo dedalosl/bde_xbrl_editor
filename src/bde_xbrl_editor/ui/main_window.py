@@ -1653,6 +1653,10 @@ class MainWindow(QMainWindow):
             table=table,
             taxonomy=self._current_taxonomy,
             instance=self._current_instance,
+            navigation_order=(
+                self._sidebar.visible_instance_tables()
+                if self._current_instance is not None and self._sidebar is not None else ()
+            ),
         )
 
     def _on_cell_info_changed(self, html: str) -> None:

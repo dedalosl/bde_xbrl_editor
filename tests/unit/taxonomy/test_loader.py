@@ -1171,3 +1171,30 @@ def test_balance_requires_monetary_ancestry_across_imports(tmp_path, base_type, 
         QName("urn:base", "Amount"),
         QName(xbrli, "monetaryItemType"),
     )
+
+
+def test_schema_xml_is_read_once_per_load_and_reloaded_on_change(tmp_path, monkeypatch):
+    entry = tmp_path / "entry.xsd"
+    schema = """<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+        targetNamespace="urn:example" xmlns:xbrli="http://www.xbrl.org/2003/instance">
+        <xs:element name="Amount" substitutionGroup="xbrli:item"
+                    type="xbrli:monetaryItemType" xbrli:periodType="instant"/>
+    </xs:schema>"""
+    entry.write_text(schema, encoding="utf-8")
+    reads = []
+    read = Path.read_bytes
+
+    def counted(path):
+        if path == entry.resolve():
+            reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(Path, "read_bytes", counted)
+    loader = TaxonomyLoader(cache=TaxonomyCache(), settings=LoaderSettings())
+    first = loader.load(entry)
+    assert first.concepts[QName("urn:example", "Amount")].monetary_item_type
+    assert len(reads) == 1
+    entry.write_text(schema.replace("Amount", "Balance"), encoding="utf-8")
+    second = loader.reload(entry)
+    assert set(second.concepts) == {QName("urn:example", "Balance")}
+    assert len(reads) == 2

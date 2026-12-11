@@ -474,14 +474,15 @@ def _validate_pattern_facets(root: etree._Element, schema_path_str: str) -> None
 def collect_schema_element_defaults(
     schema_path: Path,
     namespace_override: str | None = None,
+    *,
+    root: etree._Element | None = None,
 ) -> dict[QName, SchemaElementDefaults]:
     """Collect XSD element and attribute defaults for S-equal and infer-calc."""
-    try:
-        tree = parse_xml_file(schema_path)
-    except etree.XMLSyntaxError:
-        return {}
-
-    root = tree.getroot()
+    if root is None:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except etree.XMLSyntaxError:
+            return {}
     target_ns = (
         namespace_override if namespace_override is not None else root.get("targetNamespace", "")
     )
@@ -515,6 +516,7 @@ def parse_schema_raw(
     namespace_override: str | None = None,
     *,
     dts_type_bases: Mapping[QName, QName] | None = None,
+    root: etree._Element | None = None,
 ) -> tuple[dict[QName, tuple[Concept, QName]], str]:
     """Parse a single XSD and return ALL xs:element declarations that have a
     substitutionGroup, regardless of whether that SG is a known XBRL root.
@@ -531,17 +533,16 @@ def parse_schema_raw(
     Raises:
         TaxonomyParseError: If the file is not well-formed XML.
     """
-    try:
-        tree = parse_xml_file(schema_path)
-    except etree.XMLSyntaxError as exc:
-        raise TaxonomyParseError(
-            file_path=str(schema_path),
-            message=str(exc),
-            line=exc.lineno,
-            column=exc.offset,
-        ) from exc
-
-    root = tree.getroot()
+    if root is None:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except etree.XMLSyntaxError as exc:
+            raise TaxonomyParseError(
+                file_path=str(schema_path),
+                message=str(exc),
+                line=exc.lineno,
+                column=exc.offset,
+            ) from exc
     # namespace_override is supplied for xs:include'd schemas that lack their
     # own targetNamespace but inherit it from the including schema.
     target_ns = (
@@ -658,23 +659,24 @@ def _type_def_bases_monetary(
 def extract_monetary_value_type_qnames(
     schema_path: Path,
     namespace_override: str | None = None,
+    *,
+    root: etree._Element | None = None,
 ) -> frozenset[QName]:
     """Return QNames of XSD types (in *targetNamespace*) that derive from monetaryItemType.
 
     Covers xs:simpleType restrictions and xs:complexType/xs:simpleContent restrictions
     as used by XBRL 2.1 conformance (e.g. ``assetsItemType`` in 304-03).
     """
-    try:
-        tree = parse_xml_file(schema_path)
-    except etree.XMLSyntaxError as exc:
-        raise TaxonomyParseError(
-            file_path=str(schema_path),
-            message=str(exc),
-            line=exc.lineno,
-            column=exc.offset,
-        ) from exc
-
-    root = tree.getroot()
+    if root is None:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except etree.XMLSyntaxError as exc:
+            raise TaxonomyParseError(
+                file_path=str(schema_path),
+                message=str(exc),
+                line=exc.lineno,
+                column=exc.offset,
+            ) from exc
     target_ns = (
         namespace_override if namespace_override is not None else root.get("targetNamespace", "")
     )
@@ -864,15 +866,16 @@ def _element_enumeration_display_values(
 def build_global_named_type_registry(
     schema_paths: list[Path],
     include_ns_map: Mapping[Path, str | None],
+    *,
+    roots: Mapping[Path, etree._Element] | None = None,
 ) -> dict[QName, _NamedXsdType]:
     """Index named XSD types across the DTS for cross-schema @type resolution."""
     registry: dict[QName, _NamedXsdType] = {}
     for schema_path in schema_paths:
         try:
-            tree = parse_xml_file(schema_path)
+            root = roots[schema_path] if roots is not None else parse_xml_file(schema_path).getroot()
         except etree.XMLSyntaxError:
             continue
-        root = tree.getroot()
         override = include_ns_map.get(schema_path)
         target_ns = override if override is not None else root.get("targetNamespace", "")
         ns_map: dict[str, str] = {k or "": v for k, v in root.nsmap.items()}
@@ -916,14 +919,15 @@ def extract_concept_enumerations_for_schema(
     schema_path: Path,
     namespace_override: str | None,
     registry: dict[QName, _NamedXsdType],
+    *,
+    root: etree._Element | None = None,
 ) -> dict[QName, tuple[str, ...]]:
     """Map concept QName → enumeration lexical values declared for that element's type."""
-    try:
-        tree = parse_xml_file(schema_path)
-    except etree.XMLSyntaxError:
-        return {}
-
-    root = tree.getroot()
+    if root is None:
+        try:
+            root = parse_xml_file(schema_path).getroot()
+        except etree.XMLSyntaxError:
+            return {}
     target_ns = (
         namespace_override if namespace_override is not None else root.get("targetNamespace", "")
     )

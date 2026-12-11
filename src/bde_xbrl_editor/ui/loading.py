@@ -6,6 +6,8 @@ import logging
 import multiprocessing
 import queue
 import threading
+from collections.abc import Callable
+from concurrent.futures import CancelledError
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
@@ -174,52 +176,6 @@ def _parse_instance_with_preloaded_taxonomy(
     if resolved_taxonomy is None:
         raise RuntimeError("Instance parser did not resolve a taxonomy")
     return instance, resolved_taxonomy, len(orphaned_facts)
-
-
-def _table_layout_process_entry(
-    table: object,
-    taxonomy: object,
-    instance: object,
-    z_index: int,
-    z_constraints: object,
-    language_preference: object,
-    result_queue,
-) -> None:
-    """Compute a table layout in a dedicated process to keep the UI responsive."""
-    from bde_xbrl_editor.table_renderer.errors import (  # noqa: PLC0415
-        TableLayoutError,
-        ZIndexOutOfRangeError,
-    )
-    from bde_xbrl_editor.table_renderer.layout_engine import TableLayoutEngine  # noqa: PLC0415
-
-    engine = TableLayoutEngine(taxonomy)
-
-    try:
-        layout = engine.compute(
-            table,
-            instance=instance,
-            z_index=z_index,
-            z_constraints=z_constraints,
-            language_preference=list(language_preference or []),
-        )
-        result_queue.put(("finished", layout, ""))
-    except TableLayoutError as exc:
-        try:
-            layout = engine.compute(
-                table,
-                instance=None,
-                z_index=z_index,
-                z_constraints=z_constraints,
-                language_preference=list(language_preference or []),
-            )
-        except Exception:  # noqa: BLE001
-            result_queue.put(("error", f"Table layout warning: {exc.reason}"))
-        else:
-            result_queue.put(("finished", layout, exc.reason))
-    except ZIndexOutOfRangeError as exc:
-        result_queue.put(("error", str(exc)))
-    except Exception as exc:  # noqa: BLE001
-        result_queue.put(("error", f"Unexpected error: {exc}"))
 
 
 class TaxonomyLoadWorker(QObject):
@@ -485,7 +441,7 @@ class InstanceLoadWorker(QObject):
 
 
 class TableLayoutLoadWorker(QThread):
-    """Send the layout to the view while the child process is being retired."""
+    """Compute pure Python layouts on the worker thread, sharing the read-only DTS."""
 
     outcome_ready = Signal()
 
@@ -498,6 +454,8 @@ class TableLayoutLoadWorker(QThread):
         z_index: int = 0,
         z_constraints: object = None,
         language_preference: object = None,
+        initial_constraints: Callable | None = None,
+        max_cells: int | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -505,7 +463,9 @@ class TableLayoutLoadWorker(QThread):
         self._taxonomy = taxonomy
         self._instance = instance
         self._z_index = z_index
-        self._z_constraints = z_constraints
+        self.z_constraints = z_constraints
+        self._initial_constraints = initial_constraints
+        self._max_cells = max_cells
         self._language_preference = tuple(language_preference or ())
         self._cancel_event = threading.Event()
         self.outcome: tuple | None = None
@@ -514,65 +474,45 @@ class TableLayoutLoadWorker(QThread):
         self._cancel_event.set()
 
     def run(self) -> None:
+        from bde_xbrl_editor.table_renderer.errors import TableLayoutError, ZIndexOutOfRangeError
+        from bde_xbrl_editor.table_renderer.layout_engine import TableLayoutEngine
+
         if self._cancel_event.is_set():
             return
 
-        # Send only the inputs the layout engine uses. The main process still
-        # holds the full taxonomy for validation, formatting and editing.
-        taxonomy = TaxonomyStructure(
-            metadata=self._taxonomy.metadata,
-            concepts={},
-            labels=self._taxonomy.labels,
-            presentation={},
-            calculation={},
-            definition=self._taxonomy.definition,
-            hypercubes=self._taxonomy.hypercubes,
-            dimensions=self._taxonomy.dimensions,
-            tables=(),
-        )
-        ctx = multiprocessing.get_context("spawn")
-        result_queue = ctx.Queue()
-        process = ctx.Process(
-            target=_table_layout_process_entry,
-            args=(
+        def compute(instance):
+            return engine.compute(
                 self._table,
-                taxonomy,
-                self._instance,
-                self._z_index,
-                self._z_constraints,
-                self._language_preference,
-                result_queue,
-            ),
-            daemon=True,
-        )
+                instance=instance,
+                z_index=self._z_index,
+                z_constraints=self.z_constraints,
+                language_preference=list(self._language_preference),
+                cancelled=self._cancel_event.is_set,
+                max_cells=self._max_cells,
+            )
 
         try:
-            process.start()
-            while not self._cancel_event.is_set():
+            if self._initial_constraints is not None:
+                self.z_constraints = self._initial_constraints(
+                    self._table, self._taxonomy, self._instance,
+                ) or None
+            engine = TableLayoutEngine(self._taxonomy)
+            try:
+                self.outcome = ("finished", compute(self._instance), "")
+            except TableLayoutError as exc:
+                if self._max_cells is not None or self._cancel_event.is_set():
+                    return
                 try:
-                    self.outcome = result_queue.get(timeout=0.1)
-                    break
-                except queue.Empty:
-                    if process.is_alive():
-                        continue
-                    self.outcome = (
-                        "error",
-                        f"Table layout process exited without a result (code {process.exitcode}).",
-                    )
-                    break
+                    self.outcome = ("finished", compute(None), exc.reason)
+                except CancelledError:
+                    return
+                except Exception:  # noqa: BLE001
+                    self.outcome = ("error", f"Table layout warning: {exc.reason}")
+        except CancelledError:
+            return
+        except ZIndexOutOfRangeError as exc:
+            self.outcome = ("error", str(exc))
         except Exception as exc:  # noqa: BLE001
-            self.outcome = ("error", f"Could not load table layout: {exc}")
-        finally:
-            if self.outcome is not None and not self._cancel_event.is_set():
-                self.outcome_ready.emit()
-            if process.pid is not None:
-                if not self._cancel_event.is_set():
-                    process.join(timeout=0.2)
-                if process.is_alive():
-                    process.terminate()
-                    process.join(timeout=0.5)
-                if process.is_alive():
-                    process.kill()
-                    process.join()
-                process.close()
-            result_queue.close()
+            self.outcome = ("error", f"Unexpected error: {exc}")
+        if not self._cancel_event.is_set():
+            self.outcome_ready.emit()
