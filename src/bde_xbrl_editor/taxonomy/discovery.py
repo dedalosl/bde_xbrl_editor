@@ -17,7 +17,7 @@ from urllib.request import url2pathname
 
 from lxml import etree
 
-from bde_xbrl_editor.paths import iter_existing_cache_roots
+from bde_xbrl_editor.paths import iter_existing_cache_roots, reuse_cache_roots
 from bde_xbrl_editor.taxonomy.constants import NS_LINK, NS_XLINK, NS_XSD
 from bde_xbrl_editor.taxonomy.models import (
     TaxonomyDiscoveryError,
@@ -228,6 +228,7 @@ def _enqueue_if_new(
     return True
 
 
+@reuse_cache_roots()
 def discover_dts(
     entry_point: Path,
     settings: LoaderSettings,

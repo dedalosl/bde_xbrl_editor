@@ -9,7 +9,6 @@ import hashlib
 import os
 import re
 import shutil
-import stat
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -20,10 +19,18 @@ from pathlib import Path, PurePosixPath
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from threading import RLock
 from urllib.parse import quote, unquote, urlsplit
-from zipfile import BadZipFile, ZipFile, ZipInfo
+from zipfile import BadZipFile, ZipInfo
 
 from bde_xbrl_editor.paths import first_existing_cache_root
 from bde_xbrl_editor.taxonomy.seven_zip import is_seven_zip, prepare_seven_zip
+from bde_xbrl_editor.taxonomy.zip_index import (
+    MAX_MEMBER_BYTES,
+    IndexedArchive,
+    _safe_relative,
+)
+from bde_xbrl_editor.taxonomy.zip_index import (
+    safe_member as safe_member,
+)
 
 ARCHIVE_SUFFIXES = {".zip", ".7z"}
 PACKAGE_HOSTS = {
@@ -31,15 +38,11 @@ PACKAGE_HOSTS = {
     "es-bde-aux.zip": ("www.eba.europa.eu",),
     "eu-eurofiling.zip": ("www.eurofiling.info", "www.eurofilling.info", "eurofiling.info"),
 }
-# The official BdE bundle includes a ~670 MiB assertions XML; copy it streaming.
-MAX_MEMBER_BYTES = 1024**3
 _STAGE_LOCK = RLock()
-_WINDOWS_DEVICE = re.compile(r"^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)", re.I)
-_FORBIDDEN_PATH_CHAR = re.compile(r'[\\:\x00-\x1f<>"?|*]')
 _stage: TemporaryDirectory[str] | None = None
 _borrowed_stage: Path | None = None
 _original_urls: dict[Path, str] = {}
-_open_archives: OrderedDict[tuple[Path, int, int], ZipFile] = OrderedDict()
+_open_archives: OrderedDict[tuple[Path, int, int], IndexedArchive] = OrderedDict()
 _preparation_callbacks: ContextVar[tuple[Callable[[str], None], Callable[[], bool]] | None] = (
     ContextVar("archive_preparation_callbacks", default=None)
 )
@@ -56,13 +59,13 @@ def archive_preparation_progress(
         _preparation_callbacks.reset(token)
 
 
-def _archive_reader(path: Path, size: int, modified: int) -> ZipFile:
+def _archive_reader(path: Path, size: int, modified: int) -> IndexedArchive:
     key = (path, size, modified)
     existing = _open_archives.get(key)
     if existing is not None:
         _open_archives.move_to_end(key)
         return existing
-    reader = ZipFile(_compatible_archive(path, size, modified))
+    reader = IndexedArchive(_compatible_archive(path, size, modified))
     _open_archives[key] = reader
     while len(_open_archives) > 8:
         _, oldest = _open_archives.popitem(last=False)
@@ -127,7 +130,6 @@ def install_managed_archive(temporary: Path, destination: Path, derived: Path | 
         for key in [key for key in _open_archives if key[0] == resolved]:
             _open_archives.pop(key).close()
         temporary.replace(destination)
-        _index.cache_clear()
         state = destination.stat()
         index = _derived_archive(resolved, state.st_size, state.st_mtime_ns)
         with contextlib.suppress(OSError):
@@ -212,54 +214,15 @@ def url_suffixes(relative: str) -> tuple[str, ...]:
     return (rel, "/".join([parts[0], *parts[2:]])) if len(parts) >= 3 and parts[1] == "fr" else (rel,)
 
 
-def _safe_component(part: str) -> bool:
-    return (
-        part not in ("", ".", "..")
-        and not part.endswith((".", " "))
-        and not _WINDOWS_DEVICE.match(part)
-        and _FORBIDDEN_PATH_CHAR.search(part) is None
-    )
-
-
-@lru_cache(maxsize=1024)
-def _safe_directory(directory: str) -> bool:
-    """Archive members often share the same deeply nested parent."""
-    return all(map(_safe_component, directory.split("/")))
-
-
-def _safe_relative(name: str) -> bool:
-    directory, separator, leaf = name.rpartition("/")
-    return _safe_component(leaf) and (not separator or _safe_directory(directory))
-
-
-def safe_member(info: ZipInfo) -> bool:
-    return (
-        not info.is_dir()
-        and _safe_relative(info.filename)
-        and not stat.S_ISLNK(info.external_attr >> 16)
-        and not info.flag_bits & 1
-        and info.file_size <= MAX_MEMBER_BYTES
-    )
-
-
-@lru_cache(maxsize=24)
-def _index(path: Path, size: int, modified: int) -> tuple[dict[str, ZipInfo], str | None]:
-    with _STAGE_LOCK:
-        archive = _archive_reader(path, size, modified)
-        members: dict[str, ZipInfo] = {}
-        for info in archive.infolist():
-            if safe_member(info):
-                if info.filename in members:
-                    raise BadZipFile(f"Entrada duplicada: {info.filename}")
-                members[info.filename] = info
-        roots = {n.split("/", 1)[0] for n in members if "/" in n}
-        return members, next(iter(roots)) if len(roots) == 1 else None
-
-
 def use_parent_archive_stage(directory: Path) -> None:
     """Let a spawned worker materialise members without owning their cleanup."""
     global _borrowed_stage
     _borrowed_stage = directory.resolve()
+
+
+@lru_cache(maxsize=1)
+def _stage_path(name: str) -> Path:
+    return Path(name).resolve()
 
 
 def _stage_root() -> Path:
@@ -269,7 +232,7 @@ def _stage_root() -> Path:
             return _borrowed_stage
         if _stage is None:
             _stage = TemporaryDirectory(prefix="bde-xbrl-zip-")
-        return Path(_stage.name).resolve()
+        return _stage_path(_stage.name)
 
 
 def is_staged(path: Path) -> bool:
@@ -279,9 +242,12 @@ def is_staged(path: Path) -> bool:
 
 def staged_url(path: Path) -> str | None:
     root = current_stage_directory()
-    if root is None or not path.is_relative_to(root):
+    if root is None:
         return None
-    parts = path.relative_to(root).parts
+    try:
+        parts = path.relative_to(root).parts
+    except ValueError:
+        return None
     if len(parts) < 4:
         return None
     return "https://" + quote("/".join(parts[2:]), safe="/")
@@ -319,14 +285,14 @@ def expected_schema_path(package: str, filename: str) -> bool:
     return any(part in anchors[package] for part in parts[:3])
 
 
-def _official_variants(archive: Path, rel: str, members: dict[str, ZipInfo], wrapper: str | None) -> list[str]:
+def _official_variants(archive: Path, rel: str, wrapper: str | None) -> list[str]:
     aliases = PACKAGE_HOSTS[archive.name]
     dirs = (archive.stem, *aliases)
     names = [f"{h}/{rel}" for h in aliases]
     names.extend(f"{archive.stem}/{name}" for name in tuple(names))
     names.extend([rel, *(f"{d}/{rel}" for d in dirs)])
     # Regulators can wrap the URI tree in a versioned top-level directory.
-    if wrapper and not any(n in members for n in names):
+    if wrapper:
         names.extend(f"{wrapper}/{name}" for name in tuple(names))
     return list(dict.fromkeys(names))
 
@@ -335,13 +301,15 @@ def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, officia
     try:
         archive_path = archive.resolve()
         version = archive_path.stat()
-        members, wrapper = _index(archive_path, version.st_size, version.st_mtime_ns)
+        with _STAGE_LOCK:
+            reader = _archive_reader(archive_path, version.st_size, version.st_mtime_ns)
+        wrapper = reader.wrapper
     except (OSError, BadZipFile):
         return None
-    names = _official_variants(archive, relative, members, wrapper) if official else [relative, f"{host}/{full_rel}"]
+    names = _official_variants(archive, relative, wrapper) if official else [relative, f"{host}/{full_rel}"]
     if not official and wrapper:
         names.extend([f"{wrapper}/{relative}", f"{wrapper}/{host}/{full_rel}"])
-    member = next((members[n] for n in names if n in members), None)
+    member = next((info for n in names if (info := reader.lookup(n)) is not None), None)
     if member is None:
         return None
     revision = f"{archive_path}:{version.st_size}:{version.st_mtime_ns}"
@@ -420,7 +388,7 @@ def current_stage_directory(*, create: bool = False) -> Path | None:
         return _stage_root()
     if _borrowed_stage is not None:
         return _borrowed_stage
-    return Path(_stage.name).resolve() if _stage is not None else None
+    return _stage_path(_stage.name) if _stage is not None else None
 
 
 def resolve_mapped_url(
@@ -520,8 +488,11 @@ def archive_glob(
         rels = url_suffixes(relative.rstrip("/")) if relative.strip("/") else ("",)
         full_paths = url_suffixes(parsed.path.rstrip("/")) if parsed.path.strip("/") else ("",)
         try:
-            state = archive.resolve().stat()
-            members, wrapper = _index(archive.resolve(), state.st_size, state.st_mtime_ns)
+            resolved = archive.resolve()
+            state = resolved.stat()
+            with _STAGE_LOCK:
+                reader = _archive_reader(resolved, state.st_size, state.st_mtime_ns)
+            wrapper = reader.wrapper
         except (OSError, BadZipFile):
             continue
         def join(*parts: str) -> str:
@@ -536,10 +507,8 @@ def archive_glob(
             parents.update(join(host, rel) for rel in full_paths)
         if wrapper:
             parents.update(join(wrapper, parent) for parent in tuple(parents))
-        for member in members:
-            parent, _, name = member.rpartition("/")
-            if parent in parents and fnmatchcase(name, pattern):
-                names.add(name)
+        for parent in parents:
+            names.update(name for name in reader.names_in(parent) if fnmatchcase(name, pattern))
     return [
         hit for name in sorted(names)
         if (hit := resolve_mapped_url(directory + quote(name), local_catalog, cache_roots, use_zip=True))
