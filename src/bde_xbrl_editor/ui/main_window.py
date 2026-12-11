@@ -169,6 +169,7 @@ class MainWindow(QMainWindow):
         self._cache = TaxonomyCache()
         self._settings = replace(
             load_saved_settings(), defer_formula_assertions=True, background_snapshot_writes=True,
+            defer_linkbase_extraction=True,
         )
         self._package_install_thread: MissingTaxonomyPackagesThread | None = None
         self._package_monitor = PackageMonitor(self)
@@ -686,6 +687,7 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self._settings = replace(
                 dialog.get_settings(), defer_formula_assertions=True, background_snapshot_writes=True,
+                defer_linkbase_extraction=True,
             )
             self._apply_decimal_separator(load_decimal_separator())
             if self._loader_widget is not None:
@@ -699,6 +701,7 @@ class MainWindow(QMainWindow):
     def _on_loader_settings_changed(self) -> None:
         self._settings = replace(
             load_saved_settings(), defer_formula_assertions=True, background_snapshot_writes=True,
+            defer_linkbase_extraction=True,
         )
         self._apply_decimal_separator(load_decimal_separator())
         self._show_loader_widget()

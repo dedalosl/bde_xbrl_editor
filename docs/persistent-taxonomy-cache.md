@@ -34,12 +34,12 @@ $env:BDE_XBRL_PARSED_CACHE_DIR = "$env:LOCALAPPDATA\BDE XBRL Editor\parsed-taxon
 python -m bde_xbrl_editor
 ```
 
-The editor records dependency metadata during the first offline parse, but
-does not wait for serialization, compression or SQLite writes. For taxonomies
-with deferred Formula rules, the background writer waits until rules are ready
-before saving both snapshots; on a warm open they are still read separately.
-There is one writer with a bounded, best-effort queue. Quitting immediately
-does not block: an unfinished snapshot may be rebuilt on the next open.
+The editor records dependency metadata during the first offline parse.
+A single bounded background writer queues the structure as soon as it is
+ready. It saves the rules separately after parsing them. If you close a
+workspace before rule loading completes, the next open can still use the
+saved structure. Closing the application does not wait for outstanding
+writes. An unfinished or skipped entry will be rebuilt on demand.
 Reload bypasses the snapshot. To clear it, close the editor and delete the experimental
 specified directory. Do not delete the folder cache or the regulator packages.
 
@@ -48,10 +48,22 @@ specified directory. Do not delete the folder cache or the regulator packages.
 The snapshot identity includes the parser/build, the XML runtime, the cache
 mode, language preferences, active catalogs, cache roots and archive revisions.
 The loader revalidates the files and directories it used and replays its
-recorded catalog decisions, including unresolved URLs. This also rematerializes
-ZIP files needed by renderers and validators in the new session. A changed
-dependency, corrupted snapshot or unsupported serialized model falls back to
-the normal loader without modifying the original data.
+recorded catalog decisions, including unresolved URLs. Catalogs and search
+paths are stored once per distinct lookup context. The manifest is limited
+to 8 MiB. Snapshots from earlier encodings will be rebuilt on first use.
+
+On an interactive cache hit the editor checks ZIP directory entries without
+extracting all the linkbase XML. Schemas remain available immediately.
+Relationship validation restores the linkbases before reading them. The
+Formula loader uses stored rules if available and restores the original
+documents if it needs to parse the rules again. An archive replacement
+cannot supply a deferred file from a different revision. Non-interactive
+callers still receive materialized files by default.
+
+The structure is decoded one field at a time. Repeated dimension members
+share immutable objects, preserving the prefixes of both member and parent.
+A changed dependency, corrupted snapshot or unsupported serialized model
+falls back to the normal loader without modifying the original data.
 
 The cache uses a data-only encoding, not pickle. It keeps at most eight entries
 and 256 MiB of live snapshot payload, pruning the least recently used entries.

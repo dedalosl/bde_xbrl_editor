@@ -13,6 +13,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -297,7 +298,9 @@ def _official_variants(archive: Path, rel: str, wrapper: str | None) -> list[str
     return list(dict.fromkeys(names))
 
 
-def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, official: bool) -> Path | None:
+def _zip_path(
+    archive: Path, host: str, full_rel: str, relative: str, *, official: bool, materialize: bool = True,
+) -> Path | None:
     try:
         archive_path = archive.resolve()
         version = archive_path.stat()
@@ -316,7 +319,7 @@ def _zip_path(archive: Path, host: str, full_rel: str, relative: str, *, officia
     # One tree per archive revision, with the original host/path hierarchy.
     generation = hashlib.sha256(revision.encode()).hexdigest()[:20]
     target = _stage_root() / generation / "cache" / host / full_rel
-    if target.is_file():
+    if not materialize or target.is_file():
         return target
     with _STAGE_LOCK:
         if target.is_file():
@@ -391,11 +394,27 @@ def current_stage_directory(*, create: bool = False) -> Path | None:
     return _stage_path(_stage.name) if _stage is not None else None
 
 
+@dataclass(frozen=True)
+class ArchiveSource:
+    """A checked catalog lookup that can be replayed in the parent UI process."""
+
+    url: str
+    catalog: dict[str, Path]
+    roots: tuple[Path, ...]
+
+    def restore(self, expected: Path) -> None:
+        if expected.is_file():
+            return
+        actual = resolve_mapped_url(self.url, self.catalog, self.roots, use_zip=True)
+        if actual != expected:
+            raise OSError(f"Archive source changed for {expected.name}. Reopen the taxonomy.")
+
+
 def resolve_mapped_url(
     url: str, local_catalog: dict[str, Path] | None = None, cache_roots: tuple[Path, ...] = (),
-    *, use_zip: bool = False,
+    *, use_zip: bool = False, materialize: bool = True,
 ) -> Path | None:
-    result = _resolve_mapped_url(url, local_catalog, cache_roots, use_zip=use_zip)
+    result = _resolve_mapped_url(url, local_catalog, cache_roots, use_zip=use_zip, materialize=materialize)
     if (observe := _resolution_observer.get()) is not None:
         observe(url, local_catalog, cache_roots, use_zip, result)
     return result
@@ -403,7 +422,7 @@ def resolve_mapped_url(
 
 def _resolve_mapped_url(
     url: str, local_catalog: dict[str, Path] | None = None, cache_roots: tuple[Path, ...] = (),
-    *, use_zip: bool = False,
+    *, use_zip: bool = False, materialize: bool = True,
 ) -> Path | None:
     """Resolve explicit folder/archive mappings, then managed archives, then mirrors."""
     try:
@@ -426,7 +445,7 @@ def _resolve_mapped_url(
                     continue
                 for i, suffix in enumerate(url_suffixes(rel)):
                     full = full_paths[min(i, len(full_paths) - 1)]
-                    hit = _zip_path(root, host, full, suffix, official=False)
+                    hit = _zip_path(root, host, full, suffix, official=False, materialize=materialize)
                     if hit is not None:
                         _original_urls.setdefault(hit, url)
                         return hit
@@ -437,7 +456,7 @@ def _resolve_mapped_url(
         for package, hosts in (PACKAGE_HOSTS.items() if use_zip else ()):
             if host in hosts:
                 for rel in url_suffixes(parsed.path):
-                    hit = _zip_path(_managed_archive_path(package), host, rel, rel, official=True)
+                    hit = _zip_path(_managed_archive_path(package), host, rel, rel, official=True, materialize=materialize)
                     if hit is not None:
                         _original_urls.setdefault(hit, url)
                         return hit

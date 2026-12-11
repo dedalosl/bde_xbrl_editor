@@ -13,20 +13,22 @@ import time
 import zlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path
 from queue import Empty, Full, Queue
 
 from lxml import etree
 
+from bde_xbrl_editor.paths import reuse_cache_roots
 from bde_xbrl_editor.taxonomy import snapshot_codec, zip_cache
 from bde_xbrl_editor.taxonomy.models import FormulaAssertionSet, TaxonomyStructure
 from bde_xbrl_editor.taxonomy.settings import LoaderSettings
 
 _LOG = logging.getLogger(__name__)
-# Change this when the data model, parser or resolution semantics change.
+# Keep the same bounded SQLite store when the snapshot encoding changes.
 _FORMAT = 1
+_SNAPSHOT_VERSION = 2
 _MAX_ENTRY_BYTES = 64 * 1024**2
 _MAX_TOTAL_BYTES = 256 * 1024**2
 _MAX_ENTRIES = 8
@@ -85,16 +87,17 @@ class ResolutionTrace:
     """Deduplicate absolute URL decisions, including misses and shadowing."""
 
     def __init__(self) -> None:
-        self.decisions: dict[tuple, str | None] = {}
+        self.contexts: dict[tuple, int] = {}
+        self.decisions: dict[tuple[str, int], str | None] = {}
 
     def record(self, url, catalog, roots, use_zip, result) -> None:
         context = (
-            url,
             tuple((prefix, _portable_path(path.expanduser())) for prefix, path in (catalog or {}).items()),
             tuple(_portable_path(root) for root in roots),
             use_zip,
         )
-        self.decisions[context] = _portable_path(result) if result is not None else None
+        index = self.contexts.setdefault(context, len(self.contexts))
+        self.decisions[url, index] = _portable_path(result) if result is not None else None
 
 
 class SnapshotWriter:
@@ -102,26 +105,8 @@ class SnapshotWriter:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._queue: Queue[Callable[[], None]] = Queue(maxsize=1)
-        self._waiting: dict[tuple[Path, str, str], Callable[[], None]] = {}
+        self._queue: Queue[Callable[[], None]] = Queue(maxsize=2)
         self._worker: threading.Thread | None = None
-
-    def hold(self, token: tuple[Path, str, str], job: Callable[[], None]) -> None:
-        with self._lock:
-            self._waiting[token] = job
-            if len(self._waiting) > 2:
-                self._waiting.pop(next(iter(self._waiting)))
-
-    def finish(self, token: tuple[Path, str, str], write_rules: Callable[[], None]) -> None:
-        with self._lock:
-            write_structure = self._waiting.pop(token, None)
-
-        def write() -> None:
-            if write_structure is not None:
-                write_structure()
-            write_rules()
-
-        self.submit(write)
 
     def submit(self, job: Callable[[], None]) -> None:
         with self._lock:
@@ -191,7 +176,7 @@ class PersistentTaxonomyCache:
         # identity changes on installation. During development, include the
         # parsing source contents so an unchanged package version cannot hit.
         state = (
-            _FORMAT, _parser_identity(), tuple(sys.version_info[:3]), etree.LXML_VERSION,
+            _FORMAT, _SNAPSHOT_VERSION, _parser_identity(), tuple(sys.version_info[:3]), etree.LXML_VERSION,
             _portable_path(entry), settings.cache_mode,
             tuple(settings.language_preference),
             [(prefix, str(path.expanduser().resolve())) for prefix, path in (settings.local_catalog or {}).items()],
@@ -200,6 +185,7 @@ class PersistentTaxonomyCache:
         )
         return hashlib.sha256(json.dumps(state, separators=(",", ":")).encode()).hexdigest()
 
+    @reuse_cache_roots()
     def read_structure(
         self, key: str, settings: LoaderSettings, roots: tuple[Path, ...],
     ) -> tuple[TaxonomyStructure, list[str]] | None:
@@ -230,14 +216,29 @@ class PersistentTaxonomyCache:
             # Check directory membership too: nearby table linkbases may be discovered by glob.
             if any(_stamp(Path(path)) != info for path, info in manifest["local"]):
                 return None
-            for context, expected in manifest["decisions"]:
-                url, paths, cache_roots, use_zip = context
+            contexts = [
+                ({prefix: physical(path) for prefix, path in paths},
+                 tuple(physical(path) for path in cache_roots), use_zip)
+                for paths, cache_roots, use_zip in manifest["contexts"]
+            ]
+            deferred = {}
+            for url, index, expected in manifest["decisions"]:
+                if type(index) is not int or index < 0:
+                    raise ValueError("Invalid snapshot catalog index")
+                catalog, mirrors, use_zip = contexts[index]
+                # Always repeat the lookup, including misses and catalog overrides.
+                # Only defer copying XML for a verified archive hit.
+                lazy = (
+                    settings.defer_linkbase_extraction and use_zip and expected is not None
+                    and expected.startswith("<archive>/") and expected.lower().endswith(".xml")
+                )
                 actual = zip_cache.resolve_mapped_url(
-                    url, {prefix: physical(path) for prefix, path in paths},
-                    tuple(physical(path) for path in cache_roots), use_zip=use_zip,
+                    url, catalog, mirrors, use_zip=use_zip, materialize=not lazy,
                 )
                 if (None if actual is None else _portable_path(actual)) != expected:
                     return None
+                if lazy and actual is not None:
+                    deferred[actual] = zip_cache.ArchiveSource(url, catalog, mirrors)
             for expected, url in manifest["archive"]:
                 path = physical(expected)
                 if not path.is_file():
@@ -247,6 +248,13 @@ class PersistentTaxonomyCache:
             tax = snapshot_codec.decode(payload, self._relocator(old_stage, new_stage))
             if not isinstance(tax, TaxonomyStructure):
                 raise ValueError("Invalid structural snapshot")
+            if deferred:
+                # A schema can also have an XML extension. Keep schemas and
+                # any other files outside the linkbase list immediately usable.
+                eligible = set(tax.linkbase_files).difference(tax.schema_files)
+                for path in deferred.keys() - eligible:
+                    deferred.pop(path).restore(path)
+            tax = replace(tax, deferred_linkbases=deferred)
             with self._conn() as conn:
                 conn.execute("UPDATE snapshots SET last_used=? WHERE cache_key=?", (time.time_ns(), key))
             return tax, manifest["skipped"]
@@ -279,13 +287,19 @@ class PersistentTaxonomyCache:
             if taxonomy.instance_dts_roots:
                 return None
             paths = set((*taxonomy.schema_files, *taxonomy.linkbase_files, taxonomy.metadata.entry_point_path))
+            # A resolved decision already carries both the URL and the
+            # expected staged path. Only keep a separate record for the rest.
+            resolved = set(trace.decisions.values())
             local, archived = set(), []
             for path in sorted(paths):
                 if zip_cache.is_staged(path):
+                    portable = _portable_path(path)
+                    if portable in resolved:
+                        continue
                     url = zip_cache.staged_entry_url(path)
                     if not url:
                         return None
-                    archived.append((_portable_path(path), url))
+                    archived.append((portable, url))
                 else:
                     local.update((path, path.parent))
             stage = zip_cache.current_stage_directory()
@@ -293,7 +307,8 @@ class PersistentTaxonomyCache:
                 "stage": str(stage) if stage is not None else None,
                 "local": [(str(path), _stamp(path)) for path in sorted(local)],
                 "archive": archived,
-                "decisions": list(trace.decisions.items()),
+                "decisions": [(url, i, path) for (url, i), path in trace.decisions.items()],
+                "contexts": list(trace.contexts),
                 "skipped": tuple(skipped),
             }
         except _ERRORS:
@@ -305,8 +320,11 @@ class PersistentTaxonomyCache:
     ) -> None:
         try:
             manifest = json.dumps(prepared, separators=(",", ":"))
+            if len(manifest.encode()) > _MAX_MANIFEST_BYTES:
+                _LOG.debug("Taxonomy dependency manifest exceeds the cache limit")
+                return
             payload = snapshot_codec.encode(taxonomy)
-            if len(payload) > _MAX_ENTRY_BYTES or len(manifest.encode()) > _MAX_MANIFEST_BYTES:
+            if len(payload) > _MAX_ENTRY_BYTES:
                 return
             with self._conn() as conn:
                 conn.execute(

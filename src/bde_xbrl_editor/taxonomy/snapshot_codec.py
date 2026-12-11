@@ -10,6 +10,7 @@ from dataclasses import fields, is_dataclass
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ class _Encoder:
 
     def __init__(self) -> None:
         self.objects: dict[int, int] = {}
+        self.members: dict[tuple, int] = {}
         self.dicts: dict[tuple[tuple[str, str], ...], int] = {}
         self.qnames: dict[tuple[str, str, str | None], int] = {}
 
@@ -87,6 +89,20 @@ class _Encoder:
 
     def _field(self, value: Any, name: str) -> Any:
         item = getattr(value, name)
+        if name == "members" and isinstance(value, models.DimensionModel) and type(item) is tuple:
+            # Large taxonomies repeat entire subtrees across dimensions.
+            # QName equality intentionally ignores prefixes, but the display
+            # prefix of both the child and parent must survive a round trip.
+            entries = ["D"]
+            for member in item:
+                key = (member, member.qname.prefix, member.parent.prefix if member.parent else None)
+                index = self.members.get(key)
+                if index is None:
+                    entries.append(self.encode(member))
+                    self.members[key] = self.objects[id(member)]
+                else:
+                    entries.append(index)
+            return entries
         if (
             name in {"namespaces", "namespace_map"} and type(item) is dict
             and all(type(k) is str and type(v) is str for k, v in item.items())
@@ -120,6 +136,14 @@ def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
         return {"l": list, "t": tuple, "s": set, "f": frozenset}[tag](
             _decode(v, relocate, memo) for v in value[1:]
         )
+    if tag == "D":
+        members = []
+        for entry in value[1:]:
+            member = memo["object", entry] if type(entry) is int else _decode(entry, relocate, memo)
+            if not isinstance(member, models.DomainMember):
+                raise ValueError("Invalid domain member reference")
+            members.append(member)
+        return tuple(members)
     if tag == "m":
         return {_decode(k, relocate, memo): _decode(v, relocate, memo) for k, v in value[1:]}
     if tag == "r":
@@ -156,9 +180,31 @@ def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
     raise ValueError(f"Invalid taxonomy snapshot tag: {tag}")
 
 
+# One JSON document per structural field. A single shared memo preserves
+# references across fields without retaining the whole intermediate JSON tree.
+_STRUCTURE = b"T2\n"
+_SECTIONS = tuple(name for name in _fields(models.TaxonomyStructure) if name != "deferred_linkbases")
+
+
+def _json_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+
+
 def encode(value: Any) -> bytes:
-    raw = json.dumps(_Encoder().encode(value), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
-    data = raw.encode()
+    encoder = _Encoder()
+    if type(value) is models.TaxonomyStructure:
+        compressor = zlib.compressobj(level=1)
+        parts = [compressor.compress(_STRUCTURE)]
+        size = len(_STRUCTURE)
+        for name in _SECTIONS:
+            data = _json_bytes(encoder.encode(getattr(value, name))) + b"\n"
+            size += len(data)
+            if size > _MAX_JSON:
+                raise ValueError("Taxonomy snapshot exceeds the encoded size limit")
+            parts.append(compressor.compress(data))
+        parts.append(compressor.flush())
+        return b"".join(parts)
+    data = _json_bytes(encoder.encode(value))
     if len(data) > _MAX_JSON:
         raise ValueError("Taxonomy snapshot exceeds the encoded size limit")
     return zlib.compress(data, level=1)
@@ -169,4 +215,13 @@ def decode(payload: bytes, relocate=lambda text: text) -> Any:
     raw = decoder.decompress(payload, _MAX_JSON + 1)
     if len(raw) > _MAX_JSON or not decoder.eof or decoder.unused_data:
         raise ValueError("Invalid or oversized taxonomy snapshot")
+    if raw.startswith(_STRUCTURE):
+        stream = BytesIO(raw)
+        stream.seek(len(_STRUCTURE))
+        memo = {}
+        fields_by_name = {
+            name: _decode(json.loads(line), relocate, memo)
+            for name, line in zip(_SECTIONS, stream, strict=True)
+        }
+        return models.TaxonomyStructure(**fields_by_name)
     return _decode(json.loads(raw), relocate, {})

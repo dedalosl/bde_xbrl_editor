@@ -1794,7 +1794,7 @@ def _load_formula_bundle(
 def publish_taxonomy_snapshot(
     taxonomy: TaxonomyStructure, snapshot: PreparedTaxonomySnapshot, settings: LoaderSettings,
 ) -> None:
-    """Write the model here, or queue it alongside deferred rules in this process."""
+    """Queue the structure independently, even if rule hydration is cancelled."""
     store = PersistentTaxonomyCache(snapshot.directory)
 
     def write() -> None:
@@ -1803,8 +1803,6 @@ def publish_taxonomy_snapshot(
 
     if not settings.background_snapshot_writes:
         write()
-    elif taxonomy.deferred_formula_plan is not None:
-        snapshot_writer.hold((store.directory, snapshot.key, taxonomy.metadata.loaded_at.isoformat()), write)
     else:
         snapshot_writer.submit(write)
 
@@ -1952,6 +1950,8 @@ class TaxonomyLoader:
             key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
         if self._settings.defer_formula_assertions:
             key += "|deferred-formula"
+        if self._settings.defer_linkbase_extraction:
+            key += "|deferred-linkbases"
         return key
 
     def remember_hydrated_taxonomy(self, taxonomy: TaxonomyStructure) -> None:
@@ -1982,6 +1982,12 @@ class TaxonomyLoader:
             store, key, _ = context
             rules = store.read_rules(key, taxonomy)
             if rules is not None:
+                # Static checks can read the original formula:decimals XML.
+                for formula in rules.output_formulas:
+                    if formula.source_path:
+                        path = Path(formula.source_path)
+                        if source := taxonomy.deferred_linkbases.get(path):
+                            source.restore(path)
                 if progress_callback is not None:
                     progress_callback("Loaded saved validation rules", 0, 0)
                 return replace(taxonomy, formula_assertion_set=rules, deferred_formula_plan=None)
@@ -1990,10 +1996,8 @@ class TaxonomyLoader:
             )
             if updated.deferred_formula_plan is None and not (cancel_callback and cancel_callback()):
                 if self._settings.background_snapshot_writes:
-                    snapshot_writer.finish(
-                        (store.directory, key, updated.metadata.loaded_at.isoformat()),
-                        lambda: store.write_rules(key, updated),
-                    )
+                    # The single FIFO writer commits the structure first.
+                    snapshot_writer.submit(lambda: store.write_rules(key, updated))
                 else:
                     store.write_rules(key, updated)
             return updated
@@ -2019,6 +2023,12 @@ class TaxonomyLoader:
             return taxonomy
 
         plan = getattr(taxonomy, "deferred_formula_plan", None)
+        # A missing/corrupt rule snapshot falls back to the full XML parser,
+        # which may follow locators into any of the original linkbases.
+        for path, source in getattr(taxonomy, "deferred_linkbases", {}).items():
+            if cancel_callback and cancel_callback():
+                return taxonomy
+            source.restore(path)
         if plan is not None:
             missing = next((path for path in plan.formula_paths if not path.is_file()), None)
             if missing is not None:

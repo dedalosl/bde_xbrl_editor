@@ -781,6 +781,7 @@ def _merge_taxonomies(
         tables=tuple(primary.tables) + tuple(additional.tables),
         schema_files=tuple(sorted(set(primary.schema_files) | set(additional.schema_files))),
         linkbase_files=tuple(sorted(set(primary.linkbase_files) | set(additional.linkbase_files))),
+        deferred_linkbases={**primary.deferred_linkbases, **additional.deferred_linkbases},
         schema_substitution_groups={
             **primary.schema_substitution_groups,
             **additional.schema_substitution_groups,

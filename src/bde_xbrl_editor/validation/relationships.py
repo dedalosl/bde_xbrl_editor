@@ -743,6 +743,11 @@ class RelationshipSetValidator:
     """Validate DTS role/arcrole declarations and relationship cycles."""
 
     def validate_taxonomy(self, taxonomy: TaxonomyStructure) -> list[ValidationFinding]:
+        try:
+            for path, source in taxonomy.deferred_linkbases.items():
+                source.restore(path)
+        except Exception as exc:  # noqa: BLE001
+            return [_finding("xbrl:linkbase-unavailable", f"Cannot restore archived linkbase: {exc}")]
         loaded_paths = tuple(taxonomy.schema_files) + tuple(taxonomy.linkbase_files)
         roots = _load_roots(loaded_paths)
         href_resolver = _HrefResolver(loaded_paths)
