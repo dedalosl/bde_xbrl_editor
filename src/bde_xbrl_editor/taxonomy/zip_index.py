@@ -109,7 +109,10 @@ class IndexedArchive(ZipFile):
             return False
         # ZIP64 is common for the entry count. Individual ZIP64 records, split
         # archives and prepended data use the general-purpose reader.
-        boundary = end[zipfile._ECD_LOCATION]
+        # CPython patch releases disagree on whether _ECD_LOCATION points
+        # at the classic or ZIP64 end record. Count fixed trailers from EOF.
+        self._comment = end[zipfile._ECD_COMMENT]
+        boundary = self.fp.seek(0, 2) - zipfile.sizeEndCentDir - len(self._comment)
         if end[zipfile._ECD_SIGNATURE] == zipfile.stringEndArchive64:
             boundary -= zipfile.sizeEndCentDir64 + zipfile.sizeEndCentDir64Locator
         if start + size != boundary:

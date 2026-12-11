@@ -31,12 +31,14 @@ def test_compact_lookup_matches_zipfile_with_zip64_count(tmp_path, monkeypatch, 
     with monkeypatch.context() as patch:
         patch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 2)
         with ZipFile(path, "w", compression) as out:
+            out.comment = b"taxonomy"
             out.writestr("pkg/rules/entry.xml", b"")
             out.writestr("pkg/es/", b"")
             out.writestr("pkg/es/entrada-ñ.xsd", b"second")
             out.writestr("pkg/es/entry.xml", b"last")
     with IndexedArchive(path) as indexed, ZipFile(path) as original:
         assert indexed._records
+        assert indexed.comment == original.comment
         assert indexed.wrapper == "pkg"
         assert set(indexed.names_in("pkg/es")) == {"entrada-ñ.xsd", "entry.xml"}
         assert indexed.lookup("pkg/missing/entry.xml") is None
