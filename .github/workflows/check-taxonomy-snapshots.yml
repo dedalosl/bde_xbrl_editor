@@ -1,0 +1,60 @@
+name: Check taxonomy snapshot conformance
+on:
+  push:
+    branches: [codex/faster-first-table-parsing]
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -e ".[dev]"
+      - name: Fetch XBRL International test data
+        run: |
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          from zipfile import ZipFile
+          from bde_xbrl_editor.conformance.registry import SUITE_REGISTRY
+
+          urls = {
+              'xbrl21': 'https://www.xbrl.org/2025/XBRL-CONF-2025-07-16.zip',
+              'dimensions': 'https://www.xbrl.org/2025/XBRL-XDT-CONF-2025-09-09.zip',
+              'table-linkbase': 'https://www.xbrl.org/2024/table-linkbase-conformance-2024-12-17.zip',
+              'formula': 'https://xbrl.org/Specification/formula/REC-2011-10-24/conformance/formula-conformance-2022-07-21.zip',
+          }
+          root = Path('build/suites')
+          root.mkdir(parents=True)
+          for name, url in urls.items():
+              suite = SUITE_REGISTRY[name]
+              print('Preparing', name, flush=True)
+              stage = root.parent / name
+              package = stage.with_suffix('.zip')
+              subprocess.run(['curl', '--proto', '=https', '--retry', '2', '--max-time', '80', '-fsSL', url, '-o', package], check=True)
+              with ZipFile(package) as archive:
+                  archive.extractall(stage)
+              index = next(stage.rglob(suite.index_filename))
+              (root / suite.subdirectory).symlink_to(index.parent.resolve(), target_is_directory=True)
+          PY
+      - name: Run all four suites and verify case counts
+        run: |
+          python -m bde_xbrl_editor.conformance --suite-data-dir build/suites --output-file build/results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          suites = json.loads(Path("build/results.json").read_text())["suites"]
+          assert {s["suite_id"]: (s["total"],s["passed"]) for s in suites} == {
+              "xbrl21": (606,606), "dimensions": (347,347),
+              "formula": (681,681), "table-linkbase": (364,102)
+          }
+          PY
