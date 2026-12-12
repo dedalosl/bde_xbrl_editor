@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lxml import etree
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QTimer, Signal, Slot
+from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -63,6 +63,8 @@ if TYPE_CHECKING:
     from bde_xbrl_editor.ui.instance_editor_adapter import InstanceEditorAdapter
 
 _DEFAULT_BODY_COLUMN_WIDTH = 172
+_PREFETCH_OFFSETS = (1, -1, 2, 3, -2, 4)
+_PREFETCH_MAX_CELLS = 20_000
 _OPEN_ROW_PLACEHOLDER_LABEL = "Open row"
 _OPEN_ROW_PLACEHOLDER_RC_CODE = "999"
 _AGRUPACION_DIM = QName(namespace=BDE_DIM_NS, local_name="Agrupacion")
@@ -1809,6 +1811,13 @@ class XbrlTableView(QFrame):
             int,
             dict[QName, QName] | None,
         ] | None = None
+        self._prefetched: dict[int, tuple[dict[QName, QName] | None, ComputedTableLayout]] = {}
+        self._navigation_order: tuple[TableDefinitionPWD, ...] = ()
+        self._prefetch_queue: list[TableDefinitionPWD] = []
+        self._prefetch_target: TableDefinitionPWD | None = None
+        self._prefetch_timer = QTimer(self)
+        self._prefetch_timer.setSingleShot(True)
+        self._prefetch_timer.timeout.connect(self._prefetch_next)
         self._table_load_worker: TableLayoutLoadWorker | None = None
         self._table_load_cancelled = False
         self._legacy_z_index_map: dict[QName, int] = {}
@@ -2094,6 +2103,7 @@ class XbrlTableView(QFrame):
 
     def set_language_preference(self, language_preference: list[str]) -> None:
         """Set the label language preference and refresh the active table."""
+        self._prefetched.clear()
         pref = [lang for lang in language_preference if lang]
         self._language_preference = pref or ["es", "en"]
         if self._table is None or self._taxonomy is None:
@@ -2126,6 +2136,8 @@ class XbrlTableView(QFrame):
         instance: XbrlInstance | None = None,
     ) -> None:
         """Load and render a table. Clears the previous table if any."""
+        self._navigation_order = ()
+        self._prefetched.clear()
         self._cancel_async_table_load()
         self._table_request_timer.stop()
         self._pending_table_request = None
@@ -2170,9 +2182,10 @@ class XbrlTableView(QFrame):
         table: TableDefinitionPWD,
         taxonomy: TaxonomyStructure,
         instance: XbrlInstance | None = None,
-        *, audit_target=None,
+        *, audit_target=None, navigation_order: tuple[TableDefinitionPWD, ...] = (),
     ) -> None:
         """Queue a table render for the next UI turn so the shell can paint first."""
+        self._navigation_order = navigation_order
         z_index = audit_target.z_index if audit_target else 0
         z_constraints = audit_target.z_constraints if audit_target else _derive_initial_z_constraints(
             table, taxonomy, instance,
@@ -2238,6 +2251,9 @@ class XbrlTableView(QFrame):
 
     def refresh_instance(self, instance: XbrlInstance | None) -> None:
         """Re-match fact values, rebuilding if the report's dimensions change."""
+        self._navigation_order = ()
+        self._prefetched.clear()
+        self._cancel_async_table_load()
         report_changed = (
             self._instance is not instance
             and report_dimensions(self._instance) != report_dimensions(instance)
@@ -2273,6 +2289,8 @@ class XbrlTableView(QFrame):
 
     def clear(self) -> None:
         """Remove the current table and show empty state."""
+        self._navigation_order = ()
+        self._prefetched.clear()
         self._cancel_async_table_load()
         self._table_request_timer.stop()
         self._pending_table_request = None
@@ -2298,7 +2316,7 @@ class XbrlTableView(QFrame):
         self._add_open_row_button.hide()
         self._set_editing_enabled(False)
         self._clear_z_selector()
-        self._body_view.setModel(
+        self._replace_body_model(
             TableBodyModel(_empty_layout(), self, language_preference=self._language_preference)
         )
 
@@ -2311,6 +2329,49 @@ class XbrlTableView(QFrame):
             return
         table, taxonomy, instance, z_index, z_constraints = self._pending_table_request
         self._pending_table_request = None
+        # A layout is consumed once. Editing and open rows mutate its body cells.
+        cached = self._prefetched.pop(id(table), None)
+        if cached is not None and not z_index and cached[0] == z_constraints:
+            self._install_layout(cached[1])
+            self._schedule_prefetch()
+            return
+        self._start_layout_worker(table, taxonomy, instance, z_index, z_constraints)
+
+    def _schedule_prefetch(self) -> None:
+        if self._layout is None or self._taxonomy is None or self._pending_table_request:
+            return
+        tables = self._navigation_order or self._taxonomy.tables
+        position = next((i for i, t in enumerate(tables) if t is self._table), None)
+        if position is None:
+            return
+        nearby = [
+            tables[position + offset] for offset in _PREFETCH_OFFSETS
+            if 0 <= position + offset < len(tables)
+        ]
+        self._prefetched = {
+            id(t): self._prefetched[id(t)] for t in nearby if id(t) in self._prefetched
+        }
+        self._prefetch_queue = [t for t in nearby if id(t) not in self._prefetched]
+        if self._prefetch_queue:
+            self._prefetch_timer.start(150)
+
+    def _prefetch_next(self) -> None:
+        if (
+            not self._prefetch_queue or self._pending_table_request is not None
+            or self._table_load_worker is not None or self._taxonomy is None
+        ):
+            return
+        remaining = _PREFETCH_MAX_CELLS - sum(
+            len(row) for _, layout in self._prefetched.values() for row in layout.body
+        )
+        if remaining > 0:
+            table = self._prefetch_queue.pop(0)
+            self._start_layout_worker(table, self._taxonomy, self._instance, 0, None, remaining)
+
+    def _start_layout_worker(
+        self, table, taxonomy, instance, z_index, z_constraints, budget: int | None = None,
+    ) -> None:
+        self._prefetch_target = table if budget is not None else None
         worker = TableLayoutLoadWorker(
             table=table,
             taxonomy=taxonomy,
@@ -2318,8 +2379,8 @@ class XbrlTableView(QFrame):
             z_index=z_index,
             z_constraints=z_constraints,
             language_preference=self._language_preference,
-            # The view can close after consuming a result while the worker is
-            # still retiring its child process.
+            initial_constraints=_derive_initial_z_constraints if budget is not None else None,
+            max_cells=budget,
             parent=QApplication.instance(),
         )
         self.destroyed.connect(worker.cancel)
@@ -2328,11 +2389,15 @@ class XbrlTableView(QFrame):
         worker.finished.connect(worker.deleteLater)
         self._table_load_worker = worker
         self._table_load_cancelled = False
-        worker.start()
+        if budget is None:
+            worker.start()
+        else:
+            worker.start(QThread.Priority.LowPriority)
 
     def _cancel_async_table_load(self) -> None:
-        # Keep the supervisor alive until its process exits, but never block
-        # navigation waiting for it. Only the newest pending request will start.
+        # Only the newest requested table can start after cancellation.
+        self._prefetch_timer.stop()
+        self._prefetch_queue.clear()
         self._table_load_cancelled = True
         if self._table_load_worker is not None:
             self._table_load_worker.cancel()
@@ -2351,8 +2416,11 @@ class XbrlTableView(QFrame):
         if worker is None:
             return
         self._table_load_worker = None
+        self._prefetch_target = None
         if self._pending_table_request is not None:
             self._table_request_timer.start(0)
+        elif self._prefetch_queue and not self._prefetch_timer.isActive():
+            self._prefetch_timer.start(25)
 
     @Slot()
     def _on_table_worker_outcome_ready(self) -> None:
@@ -2366,6 +2434,10 @@ class XbrlTableView(QFrame):
         if outcome is None:
             return
         kind, *args = outcome
+        if self._prefetch_target is not None:
+            if kind == "finished" and not args[1]:
+                self._prefetched[id(self._prefetch_target)] = (worker.z_constraints, args[0])
+            return
         if kind == "error":
             self._error_banner.setText(f"⚠ {args[0]}")
             self._error_banner.show()
@@ -2378,6 +2450,7 @@ class XbrlTableView(QFrame):
         else:
             self._error_banner.hide()
         self._install_layout(layout)
+        self._schedule_prefetch()
 
     def _show_loading_state(
         self,
@@ -2390,6 +2463,17 @@ class XbrlTableView(QFrame):
         loading_label: str,
     ) -> None:
         self._cancel_async_table_load()
+        # Formula hydration replaces the taxonomy but shares its layout inputs.
+        previous = self._taxonomy
+        if (
+            previous is None or self._instance is not instance
+            or previous.tables is not taxonomy.tables
+            or previous.labels is not taxonomy.labels
+            or previous.definition is not taxonomy.definition
+            or previous.hypercubes is not taxonomy.hypercubes
+            or previous.dimensions is not taxonomy.dimensions
+        ):
+            self._prefetched.clear()
         self._taxonomy = taxonomy
         self._table = table
         self._instance = instance
@@ -2420,7 +2504,7 @@ class XbrlTableView(QFrame):
         self._editing_switch.setChecked(False)
         self._editing_switch.blockSignals(False)
         self._editing_switch.setText(loading_label)
-        self._body_view.setModel(
+        self._replace_body_model(
             TableBodyModel(_empty_layout(), self, language_preference=self._language_preference)
         )
 
@@ -2430,6 +2514,22 @@ class XbrlTableView(QFrame):
             self._z_selector.deleteLater()
             self._z_selector = None
         self._legacy_z_index_map = {}
+
+    def _replace_body_model(self, model: TableBodyModel) -> None:
+        previous = self._body_view.model()
+        self._body_view.setModel(model)
+        if not isinstance(previous, TableBodyModel) or previous.parent() is not self:
+            return
+
+        # Qt keeps the replaced model and the selection models created by
+        # both headers alive until their parent widgets are destroyed.
+        for selection in self._body_view.findChildren(QItemSelectionModel):
+            if (
+                selection.model() is previous
+                and selection.parent() in (self._body_view, self._row_header, self._col_header)
+            ):
+                selection.deleteLater()
+        previous.deleteLater()
 
     def _install_layout(self, layout: ComputedTableLayout) -> None:
         layout, self._open_row_candidates = materialize_open_rows(
@@ -2471,7 +2571,7 @@ class XbrlTableView(QFrame):
             formatter = FactFormatter(self._taxonomy, self._decimal_separator)
             model.set_formatter(formatter, self._taxonomy)
         model.set_open_key_handler(self._handle_open_key_edit)
-        self._body_view.setModel(model)
+        self._replace_body_model(model)
 
         # Keep delegate in sync with the new layout. If main_window has installed a full
         # CellEditDelegate (with taxonomy + editor), update its layout reference so coordinate

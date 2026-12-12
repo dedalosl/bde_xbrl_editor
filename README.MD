@@ -41,7 +41,7 @@ precisión del texto original; la preferencia no repara valores inválidos impor
 - Interfaz grafica: PySide6
 - XML/XSD: lxml y xmlschema
 - XPath 2.0 y formulas XBRL: elementpath
-- Cache en memoria: cachetools
+- Caché de sesión con límites de memoria y número de taxonomías
 - Scraper de catalogo BDE: TypeScript, Playwright, ts-node y npm
 - Empaquetado: pyproject.toml con setuptools y estructura `src/`
 - Testing: pytest, pytest-qt y pytest-benchmark
@@ -543,6 +543,7 @@ No es obligatorio definirlas para usar el editor. Puedes elegir las carpetas
 | Variable | Qué configura | Si no está definida |
 | --- | --- | --- |
 | `BDE_XBRL_ZIP_CACHE_DIR` | Carpeta donde se leen y descargan los ZIP/7z gestionados. | Se usa el ajuste **ZIP / 7z folder**. Si está vacío, el editor busca `taxonomy-zips/` junto a la caché activa. |
+| `BDE_XBRL_MEMORY_CACHE_MIB` | Presupuesto estimado en MiB para las taxonomías y reglas de la sesión. El valor `0` desactiva la reutilización en memoria. | 512 MiB y un máximo de cinco taxonomías. |
 | `BDE_XBRL_PARSED_CACHE_DIR` | Carpeta de la caché SQLite de taxonomías y reglas ya procesadas. Requiere el modo sin conexión. | Se usa el ajuste **Persistent cache folder**. Si está vacío, la caché persistente está desactivada. |
 | `BDE_XBRL_CACHE_DIR` | Carpeta de taxonomías descomprimidas que se consulta antes de las demás carpetas de caché. | El editor busca las carpetas `cache/` en sus ubicaciones habituales. |
 

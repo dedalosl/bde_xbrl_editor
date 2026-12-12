@@ -1520,3 +1520,114 @@ def test_large_table_scrolls_without_growing_its_window(qtbot, monkeypatch, tmp_
 
     window.resize(screen.width() * 2, screen.height() * 2)
     qtbot.waitUntil(lambda: screen.contains(window.frameGeometry()))
+
+
+def test_prefetch_follows_visible_order_and_reuses_layout_after_rule_hydration(qtbot):
+    from dataclasses import replace
+
+    a, b, c = (_table(i, i) for i in "ABC")
+    taxonomy = _taxonomy_with_tables(a, b, c)
+    instance = _instance_with_tables("A", "C")
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    displayed = []
+    view.layout_ready.connect(lambda layout: displayed.append(layout.table_id))
+    try:
+        view.request_table(a, taxonomy, instance, navigation_order=(a, c))
+        qtbot.waitUntil(lambda: id(c) in view._prefetched)
+        assert set(view._prefetched) == {id(c)}
+        assert displayed == ["A"]
+        prepared = view._prefetched[id(c)][1]
+        with qtbot.waitSignal(view.layout_ready):
+            view.request_table(c, replace(taxonomy), instance)
+        assert view._layout is prepared
+        assert id(c) not in view._prefetched
+        assert displayed == ["A", "C"]
+    finally:
+        view.shutdown_background_tasks()
+
+
+def test_prefetch_drops_edits_language_and_document_changes(qtbot):
+    from dataclasses import replace
+
+    a, b = (_table(i, i) for i in "AB")
+    taxonomy = _taxonomy_with_tables(a, b)
+    instance = _instance_with_tables("A", "B")
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    try:
+        view.request_table(a, taxonomy, instance)
+        qtbot.waitUntil(lambda: id(b) in view._prefetched)
+        view.refresh_instance(instance)
+        assert not view._prefetched
+        view.request_table(a, taxonomy, instance)
+        qtbot.waitUntil(lambda: id(b) in view._prefetched)
+        view.set_language_preference(["en"])
+        assert not view._prefetched
+        qtbot.waitUntil(lambda: id(b) in view._prefetched)
+        stale = view._prefetched[id(b)][1]
+        with qtbot.waitSignal(view.layout_ready):
+            view.request_table(b, replace(taxonomy, dimensions={}), instance)
+        assert view._layout is not stale
+        qtbot.waitUntil(lambda: id(a) in view._prefetched)
+        view.clear()
+        assert not view._prefetched
+        assert not view._prefetch_timer.isActive()
+    finally:
+        view.shutdown_background_tasks()
+
+
+def test_prefetch_respects_cell_budget_without_limiting_selected_tables(qtbot, monkeypatch):
+    from dataclasses import replace
+
+    from bde_xbrl_editor.ui.widgets import xbrl_table_view
+
+    monkeypatch.setattr(xbrl_table_view, "_PREFETCH_MAX_CELLS", 1)
+    a, b, c, d = (_table(i, i) for i in "ABCD")
+    b = replace(b, y_breakdown=replace(b.y_breakdown, children=[_leaf("1"), _leaf("2")]))
+    taxonomy = _taxonomy_with_tables(a, b, c, d)
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    try:
+        view.request_table(a, taxonomy)
+        qtbot.waitUntil(lambda: id(c) in view._prefetched)
+        assert set(view._prefetched) == {id(c)}
+        assert view._error_banner.isHidden()
+        with qtbot.waitSignal(view.layout_ready):
+            view.request_table(b, taxonomy)
+        assert len(view._layout.body) == 2
+    finally:
+        view.shutdown_background_tasks()
+
+
+def test_navigation_cancels_running_prefetch_without_displaying_it(qtbot, monkeypatch):
+    from threading import Event
+
+    from bde_xbrl_editor.table_renderer.layout_engine import TableLayoutEngine
+
+    a, b, c = (_table(i, i) for i in "ABC")
+    taxonomy = _taxonomy_with_tables(a, b, c)
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    started, release = Event(), Event()
+    compute = TableLayoutEngine.compute
+    displayed = []
+    view.layout_ready.connect(lambda layout: displayed.append(layout.table_id))
+
+    def pause_background(engine, table, **kwargs):
+        if table is b and kwargs.get("max_cells") is not None:
+            started.set()
+            release.wait(5)
+        return compute(engine, table, **kwargs)
+
+    monkeypatch.setattr(TableLayoutEngine, "compute", pause_background)
+    try:
+        view.request_table(a, taxonomy)
+        qtbot.waitUntil(started.is_set)
+        view.request_table(c, taxonomy)
+        release.set()
+        qtbot.waitUntil(lambda: displayed == ["A", "C"])
+        assert view.active_table_id == "C"
+    finally:
+        release.set()
+        view.shutdown_background_tasks()

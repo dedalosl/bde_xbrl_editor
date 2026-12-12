@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime
+from functools import cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -166,17 +167,13 @@ _EMBEDDED_LINKBASE = f"{{{NS_LINK}}}linkbase"
 
 
 def _parse_embedded_calculation_linkbases(
-    schema_paths: list[Path],
+    roots: dict[Path, etree._Element],
     concept_id_map: dict[str, QName],
 ) -> dict[str, list[CalculationArc]]:
     """Parse calculation links embedded in XSD annotation/appinfo."""
     merged: dict[str, list[CalculationArc]] = {}
-    for schema_path in schema_paths:
-        try:
-            tree = parse_xml_file(schema_path)
-        except etree.XMLSyntaxError:
-            continue
-        for appinfo in tree.getroot().iter(_XSD_APPINFO):
+    for root in roots.values():
+        for appinfo in root.iter(_XSD_APPINFO):
             for child in appinfo:
                 if child.tag != _EMBEDDED_LINKBASE:
                     continue
@@ -225,7 +222,7 @@ def _schema_defines_xbrli_item_type(path: Path) -> bool:
     return bool(re.search(r"""base\s*=\s*["']xbrli:[A-Za-z0-9]+ItemType["']""", snippet))
 
 
-def _sniff_linkbase_type(path: Path) -> str:
+def _sniff_linkbase_type(path: Path, root: etree._Element | None = None) -> str:
     """Return a crude type string for a linkbase file: label/generic/pres/calc/def/table/unknown.
 
     Formula / validation assertions are **not** classified here; they are detected
@@ -249,8 +246,12 @@ def _sniff_linkbase_type(path: Path) -> str:
         return "table"
 
     try:
-        ctx = etree.iterparse(BytesIO(path.read_bytes()), events=("start",))
-        for _, el in ctx:
+        if root is None:
+            events = etree.iterparse(BytesIO(path.read_bytes()), events=("start",))
+            elements = (element for _, element in events)
+        else:
+            elements = root.iter(tag=etree.Element)
+        for el in elements:
             tag = str(el.tag)
             local = tag.split("}")[-1] if "}" in tag else tag
             if local == "presentationLink":
@@ -262,7 +263,9 @@ def _sniff_linkbase_type(path: Path) -> str:
     return "unknown"
 
 
-def _classify_linkbases(linkbase_paths: list[Path]) -> dict[str, list[Path]]:
+def _classify_linkbases(
+    linkbase_paths: list[Path], known_types: dict[Path, str] | None = None,
+) -> dict[str, list[Path]]:
     """Group linkbase paths by type while preserving the original order."""
     classified = {
         "label": [],
@@ -274,7 +277,7 @@ def _classify_linkbases(linkbase_paths: list[Path]) -> dict[str, list[Path]]:
         "unknown": [],
     }
     for path in linkbase_paths:
-        lb_type = _sniff_linkbase_type(path)
+        lb_type = (known_types or {}).get(path) or _sniff_linkbase_type(path)
         classified.setdefault(lb_type, []).append(path)
     return classified
 
@@ -483,12 +486,14 @@ def _build_concept_prefix_map(concepts: dict[QName, Concept]) -> dict[str, str]:
     return prefix_map
 
 
-def _build_schema_prefix_map(schema_paths: list[Path]) -> dict[str, str]:
+def _build_schema_prefix_map(
+    schema_paths: list[Path], roots: dict[Path, etree._Element] | None = None,
+) -> dict[str, str]:
     """Return prefix declarations from DTS schema roots."""
     prefix_map: dict[str, str] = {}
     for schema_path in schema_paths:
         try:
-            root = parse_xml_file(schema_path).getroot()
+            root = roots[schema_path] if roots is not None else parse_xml_file(schema_path).getroot()
         except (OSError, etree.XMLSyntaxError):
             continue
         for prefix, namespace in (root.nsmap or {}).items():
@@ -497,7 +502,7 @@ def _build_schema_prefix_map(schema_paths: list[Path]) -> dict[str, str]:
     return prefix_map
 
 
-def _extract_metadata(entry_point: Path, declared_languages: list[str]) -> TaxonomyMetadata:
+def _extract_metadata(entry_point: Path, declared_languages: list[str], root: etree._Element) -> TaxonomyMetadata:
     """Extract taxonomy name, version, publisher from the entry-point schema annotations."""
     name = entry_point.stem
     version = ""
@@ -505,8 +510,6 @@ def _extract_metadata(entry_point: Path, declared_languages: list[str]) -> Taxon
     period_type = None
 
     try:
-        tree = parse_xml_file(entry_point)
-        root = tree.getroot()
         # Try to find annotation/documentation with taxonomy info
         for doc in root.iter("{http://www.w3.org/2001/XMLSchema}documentation"):
             text = (doc.text or "").strip()
@@ -549,18 +552,14 @@ def _best_assertion_resources(
 
 
 def _collect_schema_fragment_index(
-    schema_paths: list[Path],
+    roots: dict[Path, etree._Element],
 ) -> tuple[dict[tuple[str, str], tuple[QName, bool]], dict[tuple[str, str], str]]:
     """Index schema fragments needed for xbrldt:typedDomainRef checks."""
     global_elements: dict[tuple[str, str], tuple[QName, bool]] = {}
     fragment_kinds: dict[tuple[str, str], str] = {}
 
-    for schema_path in schema_paths:
-        try:
-            root = parse_xml_file(schema_path).getroot()
-        except etree.XMLSyntaxError:
-            continue
-        schema_key = str(schema_path.resolve())
+    for schema_path, root in roots.items():
+        schema_key = str(schema_path)
         target_ns = root.get("targetNamespace", "")
 
         for child in root:
@@ -616,15 +615,17 @@ def _resolve_typed_domain_ref_path(
 def _apply_and_check_typed_domain_refs(
     concepts: dict[QName, Concept],
     dimension_qnames: set[QName],
-    schema_paths: list[Path],
+    roots: dict[Path, etree._Element],
     local_catalog: dict[str, Path] | None = None,
     *,
     cache_root: Path | None = None,
     cache_mode: CacheMode = "folders",
 ) -> dict[QName, Concept]:
     """Validate typedDomainRef syntax rules and attach resolved domain elements."""
-    global_elements, fragment_kinds = _collect_schema_fragment_index(schema_paths)
-    dts_schema_paths = {str(path.resolve()) for path in schema_paths}
+    if not any(concept.typed_domain_ref for concept in concepts.values()):
+        return concepts
+    global_elements, fragment_kinds = _collect_schema_fragment_index(roots)
+    dts_schema_paths = {str(path) for path in roots}
     updated: dict[QName, Concept] = {}
 
     for qname, concept in concepts.items():
@@ -1198,18 +1199,20 @@ def _rebuild_dimensions(
         for parent, child_map in dm_children_usable.items()
     }
 
-    dimensions: dict[QName, DimensionModel] = {}
-    for dim_q, roots in dim_domain_roots.items():
+    # Many dimensions share an identical domain. Members are immutable, and
+    # the merged child graph is fixed for the duration of this load.
+    @cache
+    def domain_members(roots: tuple[tuple[QName, float, bool], ...]) -> tuple[DomainMember, ...]:
         # BFS from every root domain concept to collect all members transitively.
         all_members: list[DomainMember] = []
         visited: set[QName] = set()
         # queue entries: (concept, parent, order, usable)
-        queue: list[tuple[QName, QName | None, float, bool]] = sorted(
-            [(domain_q, None, order, domain_usable) for domain_q, order, domain_usable in roots],
-            key=lambda item: item[2],
+        queue = deque(
+            (domain, None, order, usable)
+            for domain, order, usable in sorted(roots, key=lambda item: item[1])
         )
         while queue:
-            current_q, parent_q, order, usable = queue.pop(0)
+            current_q, parent_q, order, usable = queue.popleft()
             if current_q in visited:
                 continue
             visited.add(current_q)
@@ -1220,6 +1223,10 @@ def _rebuild_dimensions(
                 if child_q not in visited:
                     queue.append((child_q, current_q, child_order, child_usable))
 
+        return tuple(all_members)
+
+    dimensions: dict[QName, DimensionModel] = {}
+    for dim_q, roots in dim_domain_roots.items():
         dimensions[dim_q] = DimensionModel(
             qname=dim_q,
             dimension_type="typed"
@@ -1227,7 +1234,7 @@ def _rebuild_dimensions(
             else "explicit",
             default_member=dim_defaults.get(dim_q),
             domain=roots[0][0],
-            members=tuple(all_members),
+            members=domain_members(tuple(roots)),
         )
 
     return dimensions
@@ -1355,8 +1362,11 @@ def _collect_enumeration_domain_members(
     *,
     head_usable: bool,
     definition_arcs: dict[str, list],
+    role_index: dict[str, dict[QName, list[DefinitionArc]]] | None = None,
 ) -> list[QName]:
     """Domain of allowed values per Extensible Enumerations 1.0/2.0 (XDT domain-member walk)."""
+    if role_index is None:
+        role_index = {}
     queue: deque[tuple[QName, str]] = deque([(domain_head, linkrole)])
     seen_states: set[tuple[QName, str]] = set()
     emitted: set[QName] = set()
@@ -1377,11 +1387,13 @@ def _collect_enumeration_domain_members(
             emitted.add(node)
             result.append(node)
 
-        for arc in definition_arcs.get(elr, []):
-            if arc.arcrole != ARCROLE_DOMAIN_MEMBER or arc.source != node:
-                continue
-            if arc.usable is False:
-                continue
+        if elr not in role_index:
+            index: dict[QName, list[DefinitionArc]] = {}
+            for arc in definition_arcs.get(elr, ()):
+                if arc.arcrole == ARCROLE_DOMAIN_MEMBER and arc.usable is not False:
+                    index.setdefault(arc.source, []).append(arc)
+            role_index[elr] = index
+        for arc in role_index[elr].get(node, ()):
             next_elr = arc.target_role or elr
             queue.append((arc.target, next_elr))
 
@@ -1393,6 +1405,7 @@ def _apply_extensible_enumeration_values(
     definition_arcs: dict[str, list],
 ) -> dict[QName, Concept]:
     """Populate ``enumeration_values`` from EE domain-member networks (overrides XSD-only enums)."""
+    role_index: dict[str, dict[QName, list[DefinitionArc]]] = {}
     updated: dict[QName, Concept] = {}
     for qn, c in concepts.items():
         if not c.enumeration_linkrole or c.enumeration_domain is None:
@@ -1402,6 +1415,7 @@ def _apply_extensible_enumeration_values(
             c.enumeration_linkrole,
             c.enumeration_domain,
             head_usable=c.enumeration_head_usable,
+            role_index=role_index,
             definition_arcs=definition_arcs,
         )
         if not members:
@@ -1508,15 +1522,15 @@ def _include_formula_locator_targets(
     """
     by_uri: dict[str | tuple[str, str], set[Path]] = {}
     aliases: dict[Path, str | None] = {}
-    for path in candidates:
-        physical = path.resolve()
+    physical_paths = {path: path.resolve() for path in candidates}
+    for physical in physical_paths.values():
         alias = formula_document_alias(physical, local_catalog)
         aliases[physical] = alias
         by_uri.setdefault(physical.as_uri(), set()).add(physical)
         if alias and (key := formula_document_key(alias)) is not None:
             by_uri.setdefault(key, set()).add(physical)
     discovered = list(dict.fromkeys(formula_paths))
-    seen = {path.resolve() for path in discovered}
+    seen = {physical_paths[path] for path in discovered}
     pending = deque(discovered)
     locator_tag = f"{{{NS_LINK}}}loc"
 
@@ -1526,9 +1540,10 @@ def _include_formula_locator_targets(
             root = parse_xml_file(source).getroot()
         except (OSError, etree.XMLSyntaxError):
             continue
+        physical = physical_paths.get(source, source)
+        document = physical.as_uri()
         for locator in root.iter(locator_tag):
-            physical = source.resolve()
-            uris, fragment = formula_locator_targets(locator, physical.as_uri(), aliases.get(physical))
+            uris, fragment = formula_locator_targets(locator, document, aliases.get(physical))
             if not fragment:
                 continue
             for uri in uris:
@@ -1573,9 +1588,8 @@ def _discover_custom_function_linkbases(
                 function_paths.append(path)
 
     if len(candidates) > _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
-        formula_candidates = [
-            path for path in formula_linkbases if path in candidates and path not in function_paths
-        ]
+        remaining = set(candidates).difference(function_paths)
+        formula_candidates = [path for path in formula_linkbases if path in remaining]
         if len(formula_candidates) <= _LARGE_LINKBASE_SEQUENTIAL_THRESHOLD:
             function_paths.extend(
                 path for path in formula_candidates if linkbase_contains_custom_functions(path)
@@ -1780,7 +1794,7 @@ def _load_formula_bundle(
 def publish_taxonomy_snapshot(
     taxonomy: TaxonomyStructure, snapshot: PreparedTaxonomySnapshot, settings: LoaderSettings,
 ) -> None:
-    """Write the model here, or queue it alongside deferred rules in this process."""
+    """Queue the structure independently, even if rule hydration is cancelled."""
     store = PersistentTaxonomyCache(snapshot.directory)
 
     def write() -> None:
@@ -1789,8 +1803,6 @@ def publish_taxonomy_snapshot(
 
     if not settings.background_snapshot_writes:
         write()
-    elif taxonomy.deferred_formula_plan is not None:
-        snapshot_writer.hold((store.directory, snapshot.key, taxonomy.metadata.loaded_at.isoformat()), write)
     else:
         snapshot_writer.submit(write)
 
@@ -1938,6 +1950,8 @@ class TaxonomyLoader:
             key += "|zip=" + zip_cache_revision(self._settings.local_catalog)
         if self._settings.defer_formula_assertions:
             key += "|deferred-formula"
+        if self._settings.defer_linkbase_extraction:
+            key += "|deferred-linkbases"
         return key
 
     def remember_hydrated_taxonomy(self, taxonomy: TaxonomyStructure) -> None:
@@ -1968,6 +1982,12 @@ class TaxonomyLoader:
             store, key, _ = context
             rules = store.read_rules(key, taxonomy)
             if rules is not None:
+                # Static checks can read the original formula:decimals XML.
+                for formula in rules.output_formulas:
+                    if formula.source_path:
+                        path = Path(formula.source_path)
+                        if source := taxonomy.deferred_linkbases.get(path):
+                            source.restore(path)
                 if progress_callback is not None:
                     progress_callback("Loaded saved validation rules", 0, 0)
                 return replace(taxonomy, formula_assertion_set=rules, deferred_formula_plan=None)
@@ -1976,10 +1996,8 @@ class TaxonomyLoader:
             )
             if updated.deferred_formula_plan is None and not (cancel_callback and cancel_callback()):
                 if self._settings.background_snapshot_writes:
-                    snapshot_writer.finish(
-                        (store.directory, key, updated.metadata.loaded_at.isoformat()),
-                        lambda: store.write_rules(key, updated),
-                    )
+                    # The single FIFO writer commits the structure first.
+                    snapshot_writer.submit(lambda: store.write_rules(key, updated))
                 else:
                     store.write_rules(key, updated)
             return updated
@@ -2005,6 +2023,12 @@ class TaxonomyLoader:
             return taxonomy
 
         plan = getattr(taxonomy, "deferred_formula_plan", None)
+        # A missing/corrupt rule snapshot falls back to the full XML parser,
+        # which may follow locators into any of the original linkbases.
+        for path, source in getattr(taxonomy, "deferred_linkbases", {}).items():
+            if cancel_callback and cancel_callback():
+                return taxonomy
+            source.restore(path)
         if plan is not None:
             missing = next((path for path in plan.formula_paths if not path.is_file()), None)
             if missing is not None:
@@ -2151,6 +2175,17 @@ class TaxonomyLoader:
             else replace(self._settings, local_catalog=local_catalog)
         )
 
+        # Keep schema roots only for this load. Linkbases can be much larger, so
+        # remember their classification without retaining their XML trees.
+        roots: dict[Path, etree._Element] = {}
+        linkbase_types: dict[Path, str] = {}
+
+        def inspect_document(path: Path, is_linkbase: bool, root: etree._Element) -> None:
+            if is_linkbase:
+                linkbase_types[path] = _sniff_linkbase_type(path, root)
+            else:
+                roots[path] = root
+
         # Step 1: DTS discovery
         progress("Discovering DTS…", 1)
         schema_paths, linkbase_paths, skipped_urls, include_ns_map, discovered_roles = discover_dts(
@@ -2158,6 +2193,7 @@ class TaxonomyLoader:
             effective_settings,
             progress_callback=(lambda message, _current, _total: progress(message, 1)),
             seed_linkbases=list(seed_linkbases),
+            on_document=inspect_document,
         )
         companion_tab_linkbases = _find_companion_tab_presentation_linkbases(
             entry_point,
@@ -2171,7 +2207,9 @@ class TaxonomyLoader:
             f"DTS discovered — {len(schema_paths)} schemas, {len(all_linkbase_paths)} linkbases",
             1,
         )
-        classified_linkbases = _classify_linkbases(all_linkbase_paths)
+        classified_linkbases = _classify_linkbases(all_linkbase_paths, linkbase_types)
+        # Merge embedded links in the same order as the other schema passes.
+        roots = {path: roots[path] for path in schema_paths}
         label_linkbases = classified_linkbases["label"]
         generic_label_linkbases = classified_linkbases["generic"]
         presentation_linkbases = classified_linkbases["pres"]
@@ -2193,13 +2231,14 @@ class TaxonomyLoader:
         schema_path_to_ns: dict[str, str] = {}
         # A concept can declare balance on a type derived in an imported schema.
         # Index the discovered DTS before applying the per-schema XBRL checks.
-        type_enum_registry = build_global_named_type_registry(schema_paths, include_ns_map)
+        type_enum_registry = build_global_named_type_registry(schema_paths, include_ns_map, roots=roots)
         type_bases = build_named_type_base_map(type_enum_registry)
         schema_workers = _schema_parse_workers(len(schema_paths))
         parsed_schemas = _run_path_jobs(
             schema_paths,
             lambda schema_path: parse_schema_raw(
-                schema_path, include_ns_map.get(schema_path), dts_type_bases=type_bases
+                schema_path, include_ns_map.get(schema_path), dts_type_bases=type_bases,
+                root=roots[schema_path],
             ),
             workers=schema_workers,
         )
@@ -2265,6 +2304,7 @@ class TaxonomyLoader:
                 collect_schema_element_defaults(
                     schema_path,
                     include_ns_map.get(schema_path),
+                    root=roots[schema_path],
                 )
             )
         for concept in concepts.values():
@@ -2277,7 +2317,7 @@ class TaxonomyLoader:
         monetary_workers = _schema_parse_workers(len(schema_paths))
         parsed_monetary_types = _run_path_jobs(
             schema_paths,
-            lambda p: extract_monetary_value_type_qnames(p, include_ns_map.get(p)),
+            lambda p: extract_monetary_value_type_qnames(p, include_ns_map.get(p), root=roots[p]),
             workers=monetary_workers,
         )
         monetary_derived_types: set[QName] = set()
@@ -2288,7 +2328,7 @@ class TaxonomyLoader:
         parsed_concept_enums = _run_path_jobs(
             schema_paths,
             lambda p: extract_concept_enumerations_for_schema(
-                p, include_ns_map.get(p), type_enum_registry
+                p, include_ns_map.get(p), type_enum_registry, root=roots[p]
             ),
             workers=enum_workers,
         )
@@ -2326,7 +2366,7 @@ class TaxonomyLoader:
         }
 
         concept_id_map = _build_concept_id_map(concepts)
-        formula_namespace_map = _build_schema_prefix_map(schema_paths)
+        formula_namespace_map = _build_schema_prefix_map(schema_paths, roots)
         formula_namespace_map.update(
             {
                 prefix: namespace
@@ -2449,7 +2489,7 @@ class TaxonomyLoader:
                 calculation.setdefault(elr, []).extend(arc_list)
 
         for elr, arc_list in _parse_embedded_calculation_linkbases(
-            list(schema_paths),
+            roots,
             concept_id_map,
         ).items():
             calculation.setdefault(elr, []).extend(arc_list)
@@ -2473,11 +2513,14 @@ class TaxonomyLoader:
         concepts = _apply_and_check_typed_domain_refs(
             concepts,
             dimension_qnames,
-            schema_paths,
+            roots,
             effective_settings.local_catalog,
             cache_root=find_taxonomy_cache_root(entry_point),
             cache_mode=effective_settings.cache_mode,
         )
+        entry_root = roots[entry_point]
+        roots.clear()
+        type_enum_registry.clear()
         concepts = _apply_extensible_enumeration_values(concepts, definition_arcs)
         hypercubes = _rebuild_hypercubes(definition_arcs)
 
@@ -2584,7 +2627,7 @@ class TaxonomyLoader:
         elif custom_function_linkbases:
             progress("Skipping custom formula function scan (large taxonomy)", 9)
 
-        metadata = _extract_metadata(entry_point, declared_languages)
+        metadata = _extract_metadata(entry_point, declared_languages, entry_root)
         progress(f"Assembled {metadata.name} v{metadata.version}", 9)
 
         # Step 10: Assemble TaxonomyStructure

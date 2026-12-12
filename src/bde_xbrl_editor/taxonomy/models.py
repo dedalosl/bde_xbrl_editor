@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    pass
+    from bde_xbrl_editor.taxonomy.zip_cache import ArchiveSource
 
 # ---------------------------------------------------------------------------
 # QName — fundamental identifier
@@ -691,6 +691,9 @@ class TaxonomyStructure:
     # Keep provenance when replacing/hydrating structures so warm opens remain isolated.
     instance_dts_roots: tuple[Path, ...] = field(default_factory=tuple)
     deferred_formula_plan: DeferredFormulaPlan | None = None
+
+    # Runtime-only sources for linkbase XML omitted on interactive snapshot hits.
+    deferred_linkbases: Mapping[Path, ArchiveSource] = field(default_factory=dict, repr=False, compare=False)
 
     def get_table(self, table_id: str) -> TableDefinitionPWD | None:
         """Return the table with the given ID, or None if not found."""

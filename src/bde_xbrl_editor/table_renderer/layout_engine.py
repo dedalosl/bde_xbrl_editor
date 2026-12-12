@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Callable
+from concurrent.futures import CancelledError
 from typing import TYPE_CHECKING
 
 from bde_xbrl_editor.table_renderer.errors import TableLayoutError, ZIndexOutOfRangeError
@@ -647,6 +649,8 @@ def _build_body(
     *,
     checker: CellDimensionChecker | None = None,
     report: dict[QName, QName] | None = None,
+    cancelled: Callable[[], bool] | None = None,
+    max_cells: int | None = None,
 ) -> list[list[BodyCell]]:
     """Build the body cell grid from row/col constraints + Z member constraints.
 
@@ -656,8 +660,12 @@ def _build_body(
     """
     col_leaf_cells = _get_leaf_cells(col_grid)
 
+    if max_cells is not None and len(row_grid.levels) * len(col_leaf_cells) > max_cells:
+        raise CancelledError
     body: list[list[BodyCell]] = []
     for row_idx, level_cells in enumerate(row_grid.levels):
+        if cancelled is not None and cancelled():
+            raise CancelledError
         row_cell = level_cells[0]
         row_cells: list[BodyCell] = []
         for col_idx, col_cell in enumerate(col_leaf_cells):
@@ -712,10 +720,14 @@ class TableLayoutEngine:
         z_index: int = 0,
         z_constraints: dict[QName, QName] | None = None,
         language_preference: list[str] | None = None,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+        max_cells: int | None = None,
     ) -> ComputedTableLayout:
         """Compute the full grid layout for the given table and Z-axis selection.
 
         Raises:
+            CancelledError: request superseded or speculative cell budget exceeded.
             TableLayoutError: table definition is structurally invalid.
             ZIndexOutOfRangeError: z_index >= number of available Z members.
         """
@@ -756,6 +768,8 @@ class TableLayoutEngine:
                 row_header, col_header, active_constraints, self._taxonomy,
                 table_elr=table.extended_link_role,
                 checker=self.dimension_checker,
+                cancelled=cancelled,
+                max_cells=max_cells,
                 report=report_dimensions(instance) if instance is not None else self._report_dimensions,
             )
 
@@ -770,6 +784,8 @@ class TableLayoutEngine:
                 mapper = self._fact_mapper
                 table_elr = table.extended_link_role or ""
                 for row in body:
+                    if cancelled is not None and cancelled():
+                        raise CancelledError
                     for cell in row:
                         result: FactMatchResult = mapper.match(
                             cell.coordinate, instance, table_elr=table_elr
@@ -786,7 +802,7 @@ class TableLayoutEngine:
                 or table.table_id
             )
 
-        except (TableLayoutError, ZIndexOutOfRangeError):
+        except (CancelledError, TableLayoutError, ZIndexOutOfRangeError):
             raise
         except Exception as exc:  # noqa: BLE001
             raise TableLayoutError(table_id=table.table_id, reason=str(exc)) from exc

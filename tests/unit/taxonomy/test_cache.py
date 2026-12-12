@@ -137,3 +137,72 @@ class TestMultiVersionIsolation:
         names = {m.name for m in cache.list_cached()}
         assert "TaxV1" in names
         assert "TaxV2" in names
+
+
+def test_byte_budget_evicts_multiple_lru_entries_without_promoting_on_inspection(monkeypatch):
+    from bde_xbrl_editor.taxonomy.cache import _SizeEstimator
+
+    weights = {"A": 4, "B": 3, "C": 3, "D": 6}
+    monkeypatch.setattr(_SizeEstimator, "estimate", lambda _, tax: weights[tax.metadata.name])
+    cache = TaxonomyCache(max_bytes=10)
+    for name in "ABC":
+        cache.put(name, make_structure(name))
+    assert cache.current_bytes == cache.max_bytes
+    assert cache.get("A") is not None
+    assert cache.is_cached("B")
+    assert [meta.name for meta in cache.list_cached()] == ["B", "C", "A"]
+    cache.put("D", make_structure("D"))
+    assert [meta.name for meta in cache.list_cached()] == ["A", "D"]
+    assert cache.current_bytes == 10
+    cache.invalidate("A")
+    assert cache.current_bytes == 6
+    cache.clear()
+    assert cache.current_bytes == 0
+
+
+def test_replace_releases_previous_weight_and_skips_oversize_without_flushing_others():
+    from dataclasses import replace
+
+    small = make_structure("small")
+    large = replace(small, metadata=replace(small.metadata, name="x" * 100_000))
+    cache = TaxonomyCache(max_bytes=50_000)
+    cache.put("other", small)
+    one = cache.current_bytes
+    assert one > 0
+    cache.put("key", small)
+    cache.put("key", small)
+    assert cache.current_bytes == 2 * one
+    cache.put("key", large)
+    assert cache.current_bytes == one
+    assert cache.get("key") is None
+    assert cache.get("other") is small
+
+
+def test_session_budget_environment_and_explicit_override(monkeypatch):
+    key = "BDE_XBRL_MEMORY_CACHE_MIB"
+    monkeypatch.delenv(key, raising=False)
+    default = TaxonomyCache().max_bytes
+    assert default == 512 * 1024**2
+    for invalid in ("", "-1", "unknown"):
+        monkeypatch.setenv(key, invalid)
+        assert TaxonomyCache().max_bytes == default
+    monkeypatch.setenv(key, "12")
+    assert TaxonomyCache().max_bytes == 12 * 1024**2
+    assert TaxonomyCache(max_bytes=42).max_bytes == 42
+    monkeypatch.setenv(key, "0")
+    cache = TaxonomyCache()
+    cache.put("skip", make_structure("skip"))
+    assert cache.current_bytes == 0
+    assert not cache.is_cached("skip")
+
+
+def test_costly_estimate_skips_only_the_replaced_model(monkeypatch):
+    from bde_xbrl_editor.taxonomy import cache as cache_module
+
+    cache = TaxonomyCache()
+    cache.put("a", make_structure("A"))
+    cache.put("b", make_structure("B"))
+    monkeypatch.setattr(cache_module, "_MAX_VISITS", 1)
+    cache.put("a", make_structure("new"))
+    assert not cache.is_cached("a")
+    assert cache.is_cached("b")

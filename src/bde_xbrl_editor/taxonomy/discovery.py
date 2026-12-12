@@ -10,13 +10,14 @@ Network resolution is blocked by default (LoaderSettings.allow_network=False).
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
 from lxml import etree
 
-from bde_xbrl_editor.paths import iter_existing_cache_roots
+from bde_xbrl_editor.paths import iter_existing_cache_roots, reuse_cache_roots
 from bde_xbrl_editor.taxonomy.constants import NS_LINK, NS_XLINK, NS_XSD
 from bde_xbrl_editor.taxonomy.models import (
     TaxonomyDiscoveryError,
@@ -227,16 +228,20 @@ def _enqueue_if_new(
     return True
 
 
+@reuse_cache_roots()
 def discover_dts(
     entry_point: Path,
     settings: LoaderSettings,
     progress_callback=None,
     extra_entry_points: list[Path] | None = None,
     seed_linkbases: list[Path] | None = None,
+    *,
+    on_document: Callable[[Path, bool, etree._Element], None] | None = None,
 ) -> tuple[list[Path], list[Path], list[str], dict[Path, str], set[str]]:
     """Discover all schema and linkbase files reachable from entry_point.
 
     Args:
+        on_document: Optional read-only visitor for parsed paths, linkbase flags and roots.
         entry_point: Primary taxonomy entry-point XSD (or XML) file.
         settings: Loader settings (network policy, local catalog, etc.).
         progress_callback: Optional progress callback.
@@ -286,7 +291,7 @@ def discover_dts(
     declared_roles: set[str] = set()
 
     base_dirs: dict[tuple[str | None, Path], Path] = {}
-    resolved_paths: dict[tuple[str, Path], Path] = {}
+    resolved_paths: dict[tuple[str, Path | None], Path] = {}
 
     def resolve_reference(href: str, element: etree._Element, fallback: Path) -> Path | None:
         raw_base = element.base
@@ -295,7 +300,8 @@ def discover_dts(
         if base_dir is None:
             base_dir = base_dirs[base_key] = _xml_base_dir(raw_base, fallback)
 
-        key = (href, base_dir)
+        # Absolute URLs are independent of the referring document's XML base.
+        key = (href, None if href.startswith(("http://", "https://", "ftp://")) else base_dir)
         resolved = resolved_paths.get(key)
         if resolved is None:
             resolved = _resolve_href(href, base_dir, settings, cache_root=cache_root)
@@ -377,6 +383,8 @@ def discover_dts(
             ) from exc
 
         root = tree.getroot()
+        if on_document is not None:
+            on_document(current, is_linkbase, root)
         base_dir = current.parent
         current_target_ns = root.get("targetNamespace", "")
 

@@ -5,7 +5,21 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
+
+_roots_for_load: ContextVar[tuple[Path, ...] | None] = ContextVar("cache_roots", default=None)
+
+
+@contextmanager
+def reuse_cache_roots() -> Iterator[None]:
+    """Resolve the same mirror locations once during a DTS traversal."""
+    token = _roots_for_load.set(tuple(iter_existing_cache_roots()))
+    try:
+        yield
+    finally:
+        _roots_for_load.reset(token)
 
 
 def _candidate_cache_roots() -> Iterator[Path]:
@@ -34,6 +48,10 @@ def _candidate_cache_roots() -> Iterator[Path]:
 
 def iter_existing_cache_roots() -> Iterator[Path]:
     """Yield existing cache roots in runtime priority order."""
+    roots = _roots_for_load.get()
+    if roots is not None:
+        yield from roots
+        return
     seen: set[Path] = set()
     for candidate in _candidate_cache_roots():
         resolved = candidate.resolve()
