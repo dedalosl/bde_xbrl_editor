@@ -7,7 +7,7 @@ from datetime import datetime
 from threading import Event, Thread
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QItemSelectionModel, Qt
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QComboBox, QLineEdit, QMessageBox
 from shiboken6 import isValid
@@ -20,7 +20,7 @@ from bde_xbrl_editor.ui.instance_editor_adapter import InstanceEditorAdapter
 from bde_xbrl_editor.ui.main_window import MainWindow, SaveResult
 from bde_xbrl_editor.ui.validation_lifecycle import validation_supervisor
 from bde_xbrl_editor.ui.widgets.cell_edit_delegate import CellEditDelegate
-from bde_xbrl_editor.ui.widgets.table_body_model import FACT_OPTIONS_ROLE
+from bde_xbrl_editor.ui.widgets.table_body_model import FACT_OPTIONS_ROLE, TableBodyModel
 from bde_xbrl_editor.ui.widgets.xbrl_table_view import _empty_layout
 from bde_xbrl_editor.validation.models import ValidationReport
 
@@ -131,6 +131,25 @@ def test_retirement_detaches_superseded_delegates_as_well_as_active_one(window, 
     assert all(delegate._editor is None for delegate in delegates)
     flush(qapp)
     assert original() is None
+
+
+def test_table_changes_release_superseded_layouts_before_document_close(window, qapp):
+    attach(window)
+    view = window._table_view
+    old_layouts = []
+    for index in range(12):
+        old_layouts.append(weakref.ref(view._layout))
+        view._install_layout(replace(_empty_layout(), table_id=str(index)))
+    flush(qapp)
+    assert all(ref() is None for ref in old_layouts)
+    body = view._body_view
+    assert view.findChildren(TableBodyModel) == [body.model()]
+    assert body.findChildren(CellEditDelegate) == [body.itemDelegate()]
+    assert body.itemDelegate()._editor is window._editor
+    assert body.itemDelegate()._table_layout is view._layout
+    selections = body.findChildren(QItemSelectionModel)
+    assert body.selectionModel() in selections
+    assert all(selection.model() is body.model() for selection in selections)
 
 
 def test_queued_old_notifications_do_not_change_new_document(window, qapp):

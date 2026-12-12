@@ -6,11 +6,11 @@ import base64
 import enum
 import json
 import zlib
+from collections.abc import Iterator
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,7 @@ from bde_xbrl_editor.taxonomy import models
 from bde_xbrl_editor.taxonomy.label_resolver import LabelResolver
 
 _MAX_JSON = 256 * 1024**2
+_CHUNK_SIZE = 1024**2
 _MODELS = {
     cls.__name__: cls
     for cls in vars(models).values()
@@ -116,7 +117,30 @@ class _Encoder:
         return self.encode(item)
 
 
-def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
+class _Memo:
+    """Dense, per-snapshot tables in the same order used by _Encoder."""
+
+    def __init__(self) -> None:
+        self.objects: list[Any] = []
+        self.qnames: list[models.QName] = []
+        self.namespaces: list[dict] = []
+        self.strings: dict[str, str] = {}
+        self.paths: dict[str, str] = {}
+
+    @staticmethod
+    def append(table: list, index: int, value: Any) -> None:
+        if type(index) is not int or index != len(table):
+            raise ValueError("Invalid snapshot index")
+        table.append(value)
+
+    @staticmethod
+    def reference(table: list, index: int) -> Any:
+        if type(index) is not int or index < 0 or index >= len(table) or table[index] is None:
+            raise ValueError("Invalid snapshot reference")
+        return table[index]
+
+
+def _decode(value: Any, relocate, memo: _Memo) -> Any:
     if isinstance(value, dict):
         return {key: _decode(v, relocate, memo) for key, v in value.items()}
     if not isinstance(value, list):
@@ -139,7 +163,7 @@ def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
     if tag == "D":
         members = []
         for entry in value[1:]:
-            member = memo["object", entry] if type(entry) is int else _decode(entry, relocate, memo)
+            member = memo.reference(memo.objects, entry) if type(entry) is int else _decode(entry, relocate, memo)
             if not isinstance(member, models.DomainMember):
                 raise ValueError("Invalid domain member reference")
             members.append(member)
@@ -149,33 +173,38 @@ def _decode(value: Any, relocate, memo: dict[tuple[str, int], Any]) -> Any:
     if tag == "r":
         return LabelResolver(_decode(value[1], relocate, memo), _decode(value[2], relocate, memo))
     if tag == "@":
-        return memo["object", value[1]]
+        return memo.reference(memo.objects, value[1])
     if tag == "q":
-        _, index, *parts = value
-        result = models.QName(*parts)
-        memo["qname", index] = result
+        _, index, namespace, local_name, prefix = value
+        result = models.QName(memo.strings.setdefault(namespace, namespace), local_name, prefix)
+        memo.append(memo.qnames, index, result)
         return result
     if tag == "Q":
-        return memo["qname", value[1]]
+        return memo.reference(memo.qnames, value[1])
     if tag == "u":
         _, index, namespaces = value
-        memo["namespace", index] = namespaces
+        memo.append(memo.namespaces, index, namespaces)
         return namespaces
     if tag == "N":
-        return memo["namespace", value[1]]
+        return memo.reference(memo.namespaces, value[1])
     if tag == "o":
         index, class_name = value[1:3]
-        if type(index) is not int or index < 0 or ("object", index) in memo:
-            raise ValueError("Invalid snapshot reference")
+        # Reserve the slot before decoding nested objects. A back-reference
+        # can only read a completed slot, never the object being built.
+        memo.append(memo.objects, index, None)
         cls = _MODELS[class_name]
         decoded = {}
         for name, item in zip(_fields(cls), value[3:], strict=True):
             if name in {"source_path", "schema_path", "xpath_base_uri"} and isinstance(item, str):
-                decoded[name] = relocate(item)
+                if item not in memo.paths:
+                    memo.paths[item] = relocate(item)
+                decoded[name] = memo.paths[item]
+            elif name in {"extended_link_role", "role", "arcrole", "target_role"} and isinstance(item, str):
+                decoded[name] = memo.strings.setdefault(item, item)
             else:
                 decoded[name] = _decode(item, relocate, memo)
         result = cls(**decoded)
-        memo["object", index] = result
+        memo.objects[index] = result
         return result
     raise ValueError(f"Invalid taxonomy snapshot tag: {tag}")
 
@@ -210,18 +239,49 @@ def encode(value: Any) -> bytes:
     return zlib.compress(data, level=1)
 
 
-def decode(payload: bytes, relocate=lambda text: text) -> Any:
+def _lines(payload: bytes) -> Iterator[bytearray]:
+    """Inflate one JSON record at a time, limiting the whole uncompressed stream."""
     decoder = zlib.decompressobj()
-    raw = decoder.decompress(payload, _MAX_JSON + 1)
-    if len(raw) > _MAX_JSON or not decoder.eof or decoder.unused_data:
-        raise ValueError("Invalid or oversized taxonomy snapshot")
-    if raw.startswith(_STRUCTURE):
-        stream = BytesIO(raw)
-        stream.seek(len(_STRUCTURE))
-        memo = {}
+    remaining = _MAX_JSON
+    line = bytearray()
+    # zlib copies unconsumed_tail whenever the output limit is reached.
+    # Bound the input too, so it never copies the rest of a large snapshot.
+    source = memoryview(payload)
+    offset = 0
+    while offset < len(source) or decoder.unconsumed_tail:
+        block = decoder.unconsumed_tail
+        if not block:
+            block = source[offset:offset + _CHUNK_SIZE]
+            offset += len(block)
+        chunk = decoder.decompress(block, min(_CHUNK_SIZE, remaining + 1))
+        remaining -= len(chunk)
+        if remaining < 0 or decoder.unused_data:
+            raise ValueError("Invalid or oversized taxonomy snapshot")
+        start = 0
+        while (end := chunk.find(b"\n", start)) != -1:
+            line.extend(chunk[start:end])
+            yield line
+            line = bytearray()
+            start = end + 1
+        line.extend(chunk[start:])
+    if not decoder.eof:
+        raise ValueError("Truncated taxonomy snapshot")
+    if line:
+        yield line
+
+
+def decode(payload: bytes, relocate=lambda text: text) -> Any:
+    records = _lines(payload)
+    first = next(records, None)
+    if first is None:
+        raise ValueError("Empty taxonomy snapshot")
+    memo = _Memo()
+    if first == _STRUCTURE.rstrip():
         fields_by_name = {
             name: _decode(json.loads(line), relocate, memo)
-            for name, line in zip(_SECTIONS, stream, strict=True)
+            for name, line in zip(_SECTIONS, records, strict=True)
         }
         return models.TaxonomyStructure(**fields_by_name)
-    return _decode(json.loads(raw), relocate, {})
+    if next(records, None) is not None:
+        raise ValueError("Unexpected extra snapshot data")
+    return _decode(json.loads(first), relocate, memo)

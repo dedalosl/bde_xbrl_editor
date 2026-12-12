@@ -1703,7 +1703,12 @@ class MainWindow(QMainWindow):
                 table_view_widget=self._table_view._body_view,
                 decimal_separator=self._decimal_separator,
             )
-            self._table_view._body_view.setItemDelegate(delegate)
+            body = self._table_view._body_view
+            previous = body.itemDelegate()
+            body.setItemDelegate(delegate)
+            if isinstance(previous, CellEditDelegate) and previous.parent() is body:
+                # A pending editor commit may still reference this delegate.
+                previous.deleteLater()
             self._table_view.set_editor(self._editor)
         if self._pending_initial_table_started_at is not None:
             first_table_elapsed = time.perf_counter() - self._pending_initial_table_started_at

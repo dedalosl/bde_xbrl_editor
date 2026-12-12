@@ -353,3 +353,40 @@ def test_compact_manifest_interns_catalogs_and_keeps_misses(tmp_path):
     trace.record("https://example.test/0", {}, (tmp_path,), True, None)
     assert len(trace.contexts) == 2
     assert len(trace.decisions) == 1001
+
+
+def test_decode_keeps_shared_namespaces_and_rejects_bad_references():
+    namespace = "http://example.test/a-long-common-namespace"
+    a, b, same = decode(encode((
+        QName(namespace, "first"), QName(namespace, "second"), QName(namespace, "first"),
+    )))
+    assert a.namespace is b.namespace
+    assert a is same
+    for malformed in (
+        b'["l",["q",0,"ns","name",null],["Q",-1]]',
+        b'["q",999999999,"ns","name",null]',
+        b'["o",0,"DomainMember",["@",0],null,1,true]',
+        b'["N",false]',
+    ):
+        with pytest.raises(ValueError):
+            decode(zlib.compress(malformed))
+
+
+def test_snapshot_stream_handles_split_unicode_and_rejects_trailing_or_truncated_data(monkeypatch):
+    from bde_xbrl_editor.taxonomy import snapshot_codec
+
+    # Split the three-byte character across the output boundary and force
+    # multiple input blocks even for this highly compressible value.
+    monkeypatch.setattr(snapshot_codec, "_CHUNK_SIZE", 16)
+    value = "x" * 14 + "€" + "y" * 1024
+    payload = encode(value)
+    assert decode(payload) == value
+    with pytest.raises(ValueError):
+        decode(payload[:-1])
+    with pytest.raises(ValueError):
+        decode(payload + encode("another"))
+    with pytest.raises(ValueError):
+        decode(zlib.compress(b'123\n456'))
+    monkeypatch.setattr(snapshot_codec, "_MAX_JSON", len(zlib.decompress(payload)) - 1)
+    with pytest.raises(ValueError):
+        decode(payload)

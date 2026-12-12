@@ -2316,7 +2316,7 @@ class XbrlTableView(QFrame):
         self._add_open_row_button.hide()
         self._set_editing_enabled(False)
         self._clear_z_selector()
-        self._body_view.setModel(
+        self._replace_body_model(
             TableBodyModel(_empty_layout(), self, language_preference=self._language_preference)
         )
 
@@ -2504,7 +2504,7 @@ class XbrlTableView(QFrame):
         self._editing_switch.setChecked(False)
         self._editing_switch.blockSignals(False)
         self._editing_switch.setText(loading_label)
-        self._body_view.setModel(
+        self._replace_body_model(
             TableBodyModel(_empty_layout(), self, language_preference=self._language_preference)
         )
 
@@ -2514,6 +2514,22 @@ class XbrlTableView(QFrame):
             self._z_selector.deleteLater()
             self._z_selector = None
         self._legacy_z_index_map = {}
+
+    def _replace_body_model(self, model: TableBodyModel) -> None:
+        previous = self._body_view.model()
+        self._body_view.setModel(model)
+        if not isinstance(previous, TableBodyModel) or previous.parent() is not self:
+            return
+
+        # Qt keeps the replaced model and the selection models created by
+        # both headers alive until their parent widgets are destroyed.
+        for selection in self._body_view.findChildren(QItemSelectionModel):
+            if (
+                selection.model() is previous
+                and selection.parent() in (self._body_view, self._row_header, self._col_header)
+            ):
+                selection.deleteLater()
+        previous.deleteLater()
 
     def _install_layout(self, layout: ComputedTableLayout) -> None:
         layout, self._open_row_candidates = materialize_open_rows(
@@ -2555,7 +2571,7 @@ class XbrlTableView(QFrame):
             formatter = FactFormatter(self._taxonomy, self._decimal_separator)
             model.set_formatter(formatter, self._taxonomy)
         model.set_open_key_handler(self._handle_open_key_edit)
-        self._body_view.setModel(model)
+        self._replace_body_model(model)
 
         # Keep delegate in sync with the new layout. If main_window has installed a full
         # CellEditDelegate (with taxonomy + editor), update its layout reference so coordinate
