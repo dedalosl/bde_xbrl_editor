@@ -170,10 +170,30 @@ _ARCROLE_APPLIES_TO_TABLE = "http://www.eurofiling.info/xbrl/arcrole/applies-to-
 _TAG_VARIABLE_SET_FILTER_ARC = f"{{{_NS_VARIABLE}}}variableSetFilterArc"
 _TAG_LINK_LOC = f"{{{_NS_LINK}}}loc"
 _VAR_REF_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_.:-]*)")
-_EXTRA_NAMESPACE_PREFIXES: ContextVar[dict[str, str] | None] = ContextVar(
-    "formula_extra_namespace_prefixes",
-    default=None,
+
+
+@dataclass
+class _NamespaceContext:
+    """Namespace bindings shared only within one Formula parse."""
+
+    prefixes: dict[str, str]
+    maps: dict[tuple[tuple[str, str], ...], dict[str, str]] = field(default_factory=dict)
+
+
+_NAMESPACE_CONTEXT: ContextVar[_NamespaceContext | None] = ContextVar(
+    "formula_namespace_context", default=None,
 )
+
+
+def _shared_namespaces(bindings: dict[str, str]) -> dict[str, str]:
+    """Intern completed maps, preserving prefix order for reverse lookups."""
+    context = _NAMESPACE_CONTEXT.get()
+    if context is None:
+        return bindings
+    key = tuple(bindings.items())
+    if len(context.maps) >= 256:
+        return context.maps.get(key, bindings)
+    return context.maps.setdefault(key, bindings)
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +236,7 @@ def _clark_to_qname(clark: str, nsmap: dict[str, str] | None = None) -> QName | 
 
 def _element_nsmap(el: etree._Element) -> dict[str, str]:
     """Return Formula XPath/QName namespace context for *el*."""
-    return _xpath_ns_context(el)
+    return _shared_namespaces(_xpath_ns_context(el))
 
 
 def _qname_ns_context(el: etree._Element) -> dict[str, str]:
@@ -241,7 +261,8 @@ def _xpath_ns_context(el: etree._Element) -> dict[str, str]:
     on ``link:linkbase`` rather than on the assertion/filter resource itself.
     """
     merged: dict[str, str] = dict(FORMULA_XPATH_DEFAULT_PREFIXES)
-    merged.update(_EXTRA_NAMESPACE_PREFIXES.get() or {})
+    if context := _NAMESPACE_CONTEXT.get():
+        merged.update(context.prefixes)
     for ancestor in reversed(list(el.iterancestors())):
         merged.update({k: v for k, v in ancestor.nsmap.items() if k is not None and v})
     merged.update({k: v for k, v in el.nsmap.items() if k is not None and v})
@@ -536,11 +557,11 @@ def _merged_resource_and_arc_namespaces(
     arcs: tuple[FormulaArc, ...],
 ) -> dict[str, str]:
     """Retain QName prefixes declared locally on variable-set arcs."""
-    namespaces = _element_nsmap(resource)
+    namespaces = _xpath_ns_context(resource)
     for arc in arcs:
         for prefix, namespace in arc.namespaces.items():
             namespaces.setdefault(prefix, namespace)
-    return namespaces
+    return _shared_namespaces(namespaces)
 
 
 def _build_boolean_filter(
@@ -1149,10 +1170,7 @@ def _parse_assertion(
 
     tag = assertion_el.tag
 
-    namespaces = _element_nsmap(assertion_el)
-    for arc in variable_arcs:
-        for prefix, namespace in arc.namespaces.items():
-            namespaces.setdefault(prefix, namespace)
+    namespaces = _merged_resource_and_arc_namespaces(assertion_el, variable_arcs)
 
     common: dict = dict(
         assertion_id=assertion_id,
@@ -1573,11 +1591,11 @@ def parse_formula_linkbase(
     or contains no assertions. Never raises.
     """
     try:
-        token = _EXTRA_NAMESPACE_PREFIXES.set(_clean_namespace_map(namespace_map))
+        token = _NAMESPACE_CONTEXT.set(_NamespaceContext(_clean_namespace_map(namespace_map)))
         try:
             return _parse(path)
         finally:
-            _EXTRA_NAMESPACE_PREFIXES.reset(token)
+            _NAMESPACE_CONTEXT.reset(token)
     except Exception:  # noqa: BLE001
         return FormulaAssertionSet()
 
@@ -1592,7 +1610,7 @@ def parse_formula_linkbase_bundle(
 ) -> FormulaAssertionSet:
     """Resolve Formula arcs across documents without sharing local XLink labels."""
     try:
-        token = _EXTRA_NAMESPACE_PREFIXES.set(_clean_namespace_map(namespace_map))
+        token = _NAMESPACE_CONTEXT.set(_NamespaceContext(_clean_namespace_map(namespace_map)))
         try:
             path_list = list(dict.fromkeys(path.resolve() for path in paths if path.exists()))
 
@@ -1612,7 +1630,7 @@ def parse_formula_linkbase_bundle(
                 include_relationship_metadata=len(path_list) <= 32,
             )
         finally:
-            _EXTRA_NAMESPACE_PREFIXES.reset(token)
+            _NAMESPACE_CONTEXT.reset(token)
     except InterruptedError:
         raise
     except Exception:  # noqa: BLE001

@@ -390,3 +390,25 @@ def test_snapshot_stream_handles_split_unicode_and_rejects_trailing_or_truncated
     monkeypatch.setattr(snapshot_codec, "_MAX_JSON", len(zlib.decompress(payload)) - 1)
     with pytest.raises(ValueError):
         decode(payload)
+
+
+def test_hydration_above_session_budget_reopens_from_saved_structure_and_rules(tmp_path, monkeypatch):
+    monkeypatch.setenv("BDE_XBRL_PARSED_CACHE_DIR", str(tmp_path / "snapshot"))
+    entry = tmp_path / "entry.xsd"
+    entry.write_text(ENTRY.format(formula="rules.xml"), encoding="utf-8")
+    (tmp_path / "rules.xml").write_text(RULES.replace("true()", "x" * 80_000), encoding="utf-8")
+    cache = TaxonomyCache(max_bytes=50_000)
+    source = TaxonomyLoader(cache, LoaderSettings(defer_formula_assertions=True))
+    structure, hydrated, _ = load_parts(source, entry)
+    assert 0 < cache.current_bytes <= cache.max_bytes
+    assert source.load(entry) is structure
+    source.remember_hydrated_taxonomy(hydrated)
+    assert cache.current_bytes == 0
+    assert len(hydrated.formula_assertion_set.assertions) == 2
+
+    warm, restored, messages = load_parts(source, entry)
+    assert "Loaded from saved taxonomy" in messages
+    assert "Loaded saved validation rules" in messages
+    assert warm is not structure
+    assert warm.concepts == structure.concepts
+    assert restored.formula_assertion_set == hydrated.formula_assertion_set

@@ -5,6 +5,24 @@ also reuses them after the application restarts. ZIP/7z packages and local
 folders remain the sources of truth. No report facts, instances or validation
 outcomes are saved in this cache.
 
+## Session memory budget
+
+The editor keeps up to five recently used taxonomies with a combined estimated
+size of 512 MiB. Set `BDE_XBRL_MEMORY_CACHE_MIB` to a nonnegative integer before
+launch to change the budget. Zero disables session reuse. Invalid values use the
+default. This works independently of the optional SQLite cache.
+
+The estimate samples Python objects, including labels, tables and rules, and
+counts definition arcs and dimension slots. It is recalculated when deferred
+rules arrive. The least recently used entries are removed until both limits
+are met. A model larger than the budget stays usable in the active document
+without displacing unrelated cache entries. On a subsequent open, the editor
+can restore a valid saved snapshot or load the original taxonomy again.
+
+This budget covers retained taxonomy models only. Process memory also includes
+active documents, rendering, ZIP/7z indexes and temporary parser allocations.
+Memory released by Python may remain available to the process for reuse.
+
 ## Enable the pilot
 
 In **Settings → Taxonomy cache**, pick a private, local, writable directory

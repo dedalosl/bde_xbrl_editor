@@ -1198,3 +1198,32 @@ def test_schema_xml_is_read_once_per_load_and_reloaded_on_change(tmp_path, monke
     second = loader.reload(entry)
     assert set(second.concepts) == {QName("urn:example", "Balance")}
     assert len(reads) == 2
+
+
+def test_formula_namespace_sharing_respects_arc_bindings_and_parse_scope(tmp_path: Path):
+    path = tmp_path / "bindings.xml"
+    path.write_text(
+        """<link:linkbase xmlns:link="http://www.xbrl.org/2003/linkbase"
+          xmlns:gen="http://xbrl.org/2008/generic"
+          xmlns:va="http://xbrl.org/2008/assertion/value"
+          xmlns:variable="http://xbrl.org/2008/variable"
+          xmlns:xlink="http://www.w3.org/1999/xlink">
+          <gen:link xlink:type="extended">
+            <va:valueAssertion xlink:type="resource" id="a" xlink:label="a" test="true()"/>
+            <va:valueAssertion xlink:type="resource" id="b" xlink:label="b" test="$v"/>
+            <va:valueAssertion xlink:type="resource" id="c" xlink:label="c" test="true()"/>
+            <variable:factVariable xlink:type="resource" xlink:label="f"/>
+            <variable:variableArc xmlns:local="urn:arc" xlink:type="arc"
+                xlink:from="b" xlink:to="f" name="v"/>
+          </gen:link>
+        </link:linkbase>""",
+        encoding="utf-8",
+    )
+    bundle = parse_formula_linkbase_bundle([path], namespace_map={"base": "urn:first"})
+    rules = {rule.assertion_id: rule.namespaces for rule in bundle.assertions}
+    assert rules["a"] is rules["c"]
+    assert "local" not in rules["a"]
+    assert rules["b"]["local"] == "urn:arc"
+    other = parse_formula_linkbase(path, namespace_map={"base": "urn:second"})
+    assert all(rule.namespaces["base"] == "urn:second" for rule in other.assertions)
+    assert rules["a"]["base"] == "urn:first"
