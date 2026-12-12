@@ -1475,8 +1475,8 @@ class MainWindow(QMainWindow):
     def _schedule_formula_hydration(self) -> None:
         taxonomy = self._current_taxonomy
         if (
-            taxonomy is not None and taxonomy.tables
-            and taxonomy.deferred_linkbases and taxonomy.deferred_formula_plan is not None
+            getattr(taxonomy, "deferred_linkbases", None)
+            and taxonomy.deferred_formula_plan is not None and taxonomy.tables
         ):
             # Decoding cached rules competes with the first layout for the GIL.
             # A failed layout or an empty table selection must not strand them.
