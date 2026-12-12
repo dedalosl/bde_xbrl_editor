@@ -864,3 +864,55 @@ def test_ui_defers_even_one_formula_and_waits_before_validation(qtbot, monkeypat
         qtbot.waitUntil(lambda: window._formula_hydration_thread is None)
     assert window._current_taxonomy is hydrated
     assert "1 assertion" in window.statusBar().currentMessage()
+
+
+def test_saved_archive_rules_wait_for_first_table_and_cancel_on_switch(qtbot, monkeypatch):
+    from dataclasses import replace
+    from unittest.mock import Mock
+
+    from bde_xbrl_editor.taxonomy.models import DeferredFormulaPlan
+    from bde_xbrl_editor.taxonomy.zip_cache import ArchiveSource
+
+    started = []
+    monkeypatch.setattr(MainWindow, "_start_formula_hydration_if_needed", lambda self: started.append(True))
+    window = MainWindow()
+    qtbot.addWidget(window)
+    path = Path("rules.xml")
+    window._current_taxonomy = replace(
+        _taxonomy(), tables=[Mock()],
+        deferred_formula_plan=DeferredFormulaPlan((path,), (), {}, ("en",)),
+        deferred_linkbases={path: ArchiveSource("https://example.test/rules.xml", {}, ())},
+    )
+    window._schedule_formula_hydration()
+    timer = window._formula_start_timer
+    assert timer.isActive() and not started
+    assert timer.interval() > window._INITIAL_TABLE_RENDER_DELAY_MS
+    with monkeypatch.context() as patch:
+        patch.setattr(window, "_table_view", Mock())
+        patch.setattr(window._instance_audit, "layout_ready", Mock())
+        window._on_table_layout_ready(Mock())
+        assert timer.interval() == window._INITIAL_TABLE_RENDER_DELAY_MS
+        qtbot.waitUntil(lambda: len(started) == 1)
+        window._on_table_layout_ready(Mock())
+        assert not timer.isActive()
+
+    window._schedule_formula_hydration()
+    assert timer.isActive()
+    window._clear_browser_view_refs()
+    assert not timer.isActive()
+    assert len(started) == 1
+
+
+def test_saved_archive_rules_still_start_if_layout_never_arrives(qtbot, monkeypatch):
+    from types import SimpleNamespace
+
+    started = []
+    monkeypatch.setattr(MainWindow, "_start_formula_hydration_if_needed", lambda self: started.append(True))
+    window = MainWindow()
+    qtbot.addWidget(window)
+    window._current_taxonomy = SimpleNamespace(
+        tables=[object()], deferred_linkbases={Path("x"): object()}, deferred_formula_plan=object(),
+    )
+    window._schedule_formula_hydration()
+    assert not started
+    qtbot.waitUntil(lambda: len(started) == 1, timeout=3000)

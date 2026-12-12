@@ -193,6 +193,9 @@ class MainWindow(QMainWindow):
         self._loading_dialog: TaxonomyProgressDialog | None = None
         self._instance_open_thread: QThread | None = None
         self._instance_open_worker: InstanceLoadWorker | None = None
+        self._formula_start_timer = QTimer(self)
+        self._formula_start_timer.setSingleShot(True)
+        self._formula_start_timer.timeout.connect(self._start_formula_hydration_if_needed)
         self._formula_hydration_thread: QThread | None = None
         self._formula_hydration_worker: FormulaHydrationWorker | None = None
         self._formula_hydration_key: tuple[Path, tuple[Path, ...]] | None = None
@@ -501,6 +504,7 @@ class MainWindow(QMainWindow):
 
     def _clear_browser_view_refs(self) -> None:
         """Drop references to Qt-owned browser widgets before replacing the central view."""
+        self._formula_start_timer.stop()
         self._document_generation += 1
         self._instance_audit.stop_run()
         self._show_validation_panel_action.setEnabled(False)
@@ -831,7 +835,7 @@ class MainWindow(QMainWindow):
         # A preview published while opening an instance is replaced by the
         # final instance DTS; start its rules only when that DTS is installed.
         if self._instance_open_thread is None:
-            self._start_formula_hydration_if_needed()
+            self._schedule_formula_hydration()
 
     def _on_instance_loaded_from_widget(self, instance, taxonomy: TaxonomyStructure) -> None:
         """Handle an instance+taxonomy loaded directly from the welcome screen."""
@@ -1185,7 +1189,7 @@ class MainWindow(QMainWindow):
         )
 
         self._setup_browser_layout()
-        self._start_formula_hydration_if_needed()
+        self._schedule_formula_hydration()
 
     def _select_first_taxonomy_table(self) -> None:
         if self._sidebar is not None and isValid(self._sidebar):
@@ -1466,9 +1470,22 @@ class MainWindow(QMainWindow):
 
         # Give Qt a chance to paint the workspace shell before the first table render starts.
         QTimer.singleShot(self._INITIAL_TABLE_RENDER_DELAY_MS, self._select_initial_instance_table)
+        self._schedule_formula_hydration()
+
+    def _schedule_formula_hydration(self) -> None:
+        taxonomy = self._current_taxonomy
+        if (
+            taxonomy is not None and taxonomy.tables
+            and taxonomy.deferred_linkbases and taxonomy.deferred_formula_plan is not None
+        ):
+            # Decoding cached rules competes with the first layout for the GIL.
+            # A failed layout or an empty table selection must not strand them.
+            self._formula_start_timer.start(1500)
+            return
         self._start_formula_hydration_if_needed()
 
     def _start_formula_hydration_if_needed(self) -> None:
+        self._formula_start_timer.stop()
         taxonomy = self._current_taxonomy
         if taxonomy is None:
             return
@@ -1567,6 +1584,7 @@ class MainWindow(QMainWindow):
         self._status.showMessage(f"Validation rule loading failed: {message}")
 
     def _cleanup_formula_hydration_thread(self, *, cancel: bool = False) -> None:
+        self._formula_start_timer.stop()
         worker = self._formula_hydration_worker
         if cancel and worker is not None:
             worker.cancel()
@@ -1707,6 +1725,8 @@ class MainWindow(QMainWindow):
                         f"{len(self._current_taxonomy.concepts)} concepts, {len(self._current_taxonomy.tables)} tables — {timing_text}"
                     )
             self._pending_initial_table_started_at = None
+        if self._formula_start_timer.remainingTime() > self._INITIAL_TABLE_RENDER_DELAY_MS:
+            self._formula_start_timer.start(self._INITIAL_TABLE_RENDER_DELAY_MS)
         self._instance_audit.layout_ready(layout)
         if self._pending_validation_navigation is not None:
             context_ref, finding = self._pending_validation_navigation
