@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { attachReportingFiles } from './attachReportingFiles';
 import { Taxonomy, TaxonomyData } from './types';
@@ -8,6 +8,10 @@ export function auditReporting(taxonomies: Taxonomy[]) {
   const active = taxonomies.filter(t => t.status === 'vigente');
   const activeFiles = new Set(active.flatMap(t => t.reportingFiles?.map(f => f.url) ?? []));
   const missing = [];
+  const contentReviews = [];
+  const supported = new Set<string>();
+  const linked = new Set<string>();
+  const confirmed = new Set<string>();
   const partial = [];
   const sharedWithActive = [];
   for (const t of taxonomies) {
@@ -15,6 +19,14 @@ export function auditReporting(taxonomies: Taxonomy[]) {
     if (!files.length) {
       missing.push({ name: t.name, status: t.status, source: t.sourceUrl });
       continue;
+    }
+    for (const f of files) {
+      for (const url of f.entryPointUrls ?? []) linked.add(url);
+      if (f.matchedStateCodes?.length) {
+        supported.add(f.url);
+        if (!f.contentReview) for (const url of f.entryPointUrls ?? []) confirmed.add(url);
+      }
+      if (f.contentReview) contentReviews.push({ name: t.name, url: f.url, reason: f.contentReview, edition: f.contentEdition });
     }
     if (t.reportingScope) {
       const covered = new Set(files.flatMap(f => f.entryPointUrls ?? []));
@@ -33,7 +45,10 @@ export function auditReporting(taxonomies: Taxonomy[]) {
     active: active.length,
     activeWithDocuments: active.filter(t => t.reportingFiles?.length).length,
     distinctDocuments: new Set(taxonomies.flatMap(t => t.reportingFiles?.map(f => f.url) ?? [])).size,
-    missing, partial, sharedWithActive,
+    linkedEntryPoints: linked.size,
+    entryPointsWithContentEvidence: confirmed.size,
+    documentsWithContentEvidence: supported.size,
+    missing, partial, sharedWithActive, contentReviews,
   };
 }
 
@@ -42,6 +57,8 @@ if (require.main === module) {
     join(__dirname, '..', 'data', 'taxonomies.json');
   const data: TaxonomyData = JSON.parse(readFileSync(path, 'utf8'));
   const before = auditReporting(data.taxonomies);
-  attachReportingFiles(data.taxonomies, data.reportingModules);
+  const cache = path.replace(/\.json$/i, '.reporting-content.json');
+  const index = cache !== path && existsSync(cache) ? JSON.parse(readFileSync(cache, 'utf8')) : undefined;
+  attachReportingFiles(data.taxonomies, data.reportingModules, index);
   console.log(JSON.stringify({ before, after: auditReporting(data.taxonomies) }, null, 2));
 }

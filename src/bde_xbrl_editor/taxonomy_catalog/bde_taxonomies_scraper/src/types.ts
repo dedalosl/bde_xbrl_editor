@@ -16,6 +16,9 @@ export interface ModuleFile extends FileResourceMetadata {
   fileType?: string;
   sourcePageUrl?: string;
   entryPointUrls?: string[];
+  matchedStateCodes?: string[];
+  contentEdition?: string;
+  contentReview?: 'edition' | 'ambiguous' | 'unmatched' | 'scope' | 'partial';
 }
 
 export interface Taxonomy {

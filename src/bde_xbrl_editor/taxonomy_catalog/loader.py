@@ -88,6 +88,9 @@ def _parse_module_file(raw: dict) -> ModuleFile:
         file_type=str(file_type) if file_type else None,
         source_page_url=raw.get("sourcePageUrl"),
         entry_point_urls=tuple(raw.get("entryPointUrls") or ()),
+        matched_state_codes=tuple(raw.get("matchedStateCodes") or ()),
+        content_review=raw.get("contentReview"),
+        content_edition=raw.get("contentEdition"),
         **_file_metadata(raw),
     )
 
@@ -207,6 +210,23 @@ def _apply_reporting_module_override(
         if code not in overrides:
             continue
         url = overrides[code]
+        if url is None and not code.startswith("id:"):
+            # A null override suppresses old title-based guesses. Keep only the
+            # scraper's explicit edition and state matches for this exact card.
+            edition = re.sub(r"[_ -]+", "-", re.sub(r"^(eba[_-]|es_)", "", code))
+            entry_urls = {ep.url for ep in taxonomy.entry_points}
+            files = tuple(
+                f for f in taxonomy.reporting_files
+                if f.content_edition == edition and f.matched_state_codes
+                and f.entry_point_urls and set(f.entry_point_urls) <= entry_urls
+                and f.source_page_url and f.source_page_url.startswith("https://www.bde.es/")
+                and f.url.startswith("https://www.bde.es/f/")
+            )
+            return replace(
+                taxonomy, reporting_files=files,
+                reporting_module_url=files[0].source_page_url if files else None,
+                has_reporting_file_updates=any(f.is_updated_since_last_check for f in files),
+            )
         matched = url and (taxonomy.reporting_module_url or "").rstrip("/") == url
         revisions = _reviewed_editions().get(code)
         if matched and not revisions:

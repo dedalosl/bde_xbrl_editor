@@ -329,16 +329,31 @@ class _TaxonomyCard(QFrame):
         if self._taxonomy.reporting_files:
             details_layout.addWidget(self._section_title("Documentos de reporting"))
             previous_page = None
+            page_names: dict[str, int] = {}
             for doc in self._taxonomy.reporting_files:
                 if multiple_pages and doc.source_page_url and doc.source_page_url != previous_page:
                     previous_page = doc.source_page_url
                     page = _reporting_documentation_url(self._taxonomy, previous_page)
                     if page:
                         names = " / ".join(url.rsplit("/", 1)[-1] for url in doc.entry_point_urls)
+                        title = names or "Página del BdE"
+                        page_names[title] = page_names.get(title, 0) + 1
+                        if page_names[title] > 1:
+                            title += f" ({page_names[title]})"
                         details_layout.addWidget(
-                            self._page_link(names or "Página del BdE", page), alignment=Qt.AlignmentFlag.AlignLeft
+                            self._page_link(title, page), alignment=Qt.AlignmentFlag.AlignLeft
                         )
-                details_layout.addWidget(self._resource_row(doc.label, doc.url, doc.is_updated_since_last_check))
+                label = doc.label
+                if doc.matched_state_codes and len(self._taxonomy.entry_points) > 1 and not multiple_pages:
+                    names = dict.fromkeys(url.rsplit("/", 1)[-1] for url in doc.entry_point_urls)
+                    label += " · " + ", ".join(names)
+                if doc.content_review == "edition" and doc.content_edition:
+                    label += f" · Revisar edición ({doc.content_edition})"
+                elif doc.content_review:
+                    label += " · Revisar correspondencia"
+                details_layout.addWidget(
+                    self._resource_row(label, doc.url, doc.is_updated_since_last_check, doc.matched_state_codes)
+                )
 
         for label, url in (
             ("Abrir página BDE", self._taxonomy.source_url),
@@ -404,13 +419,20 @@ class _TaxonomyCard(QFrame):
         layout.addWidget(load_btn)
         return row
 
-    def _resource_row(self, label: str, url: str, updated: bool) -> QWidget:
+    def _resource_row(
+        self, label: str, url: str, updated: bool, codes: tuple[str, ...] = ()
+    ) -> QWidget:
         row = QWidget()
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 2, 0, 2)
         lbl = QLabel(label)
         lbl.setWordWrap(True)
-        lbl.setToolTip(url)
+        hint = url
+        if codes:
+            hint += "\nEstados encontrados en el documento\n" + ", ".join(codes[:24])
+            if len(codes) > 24:
+                hint += f" y {len(codes) - 24} más"
+        lbl.setToolTip(hint)
         style = f"color: {theme.TEXT_MAIN}; font-size: 11px; background: transparent;"
         if updated:
             style = (

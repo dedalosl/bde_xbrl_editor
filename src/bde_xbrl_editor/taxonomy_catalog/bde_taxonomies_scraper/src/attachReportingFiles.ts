@@ -1,3 +1,4 @@
+import { applyReportingContent, bundledContent, ContentIndex } from './reportingContent';
 import { ModuleFile, ReportingModule, Taxonomy } from './types';
 
 // null suppresses a known unrelated match when the correct module is unavailable.
@@ -380,7 +381,7 @@ function findReportingModule(
   return bestModule;
 }
 
-export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingModule[]): void {
+export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingModule[], index: ContentIndex = bundledContent): void {
   const byPage = new Map(modules.map(module => [module.sourceUrl.replace(/\/+$/, ''), module]));
   for (const taxonomy of taxonomies) {
     const key = scopeKey(taxonomy);
@@ -398,4 +399,17 @@ export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingM
       (file) => file.isUpdatedSinceLastCheck
     );
   }
+  applyReportingContent(taxonomies, modules, t => {
+    const scope = t.reportingScope && scopes.get(t.reportingScope);
+    if (scope) {
+      // Do not infer extra files for pinned revisions or a lookalike card.
+      return scope.status !== t.status || !t.entryPoints.every(ep => entryPath(ep.url).startsWith(scope.xsdRoot))
+        || scope.pages.some(page => page.files.some(rule => rule.lastModified || rule.contentLength));
+    }
+    // A null override blocks fuzzy title matching. An explicitly identified
+    // edition with matching XSD locators can still recover a missing document.
+    return taxonomyKeys(t).some(key =>
+      !!reportingModuleOverrides.get(key) || Object.prototype.hasOwnProperty.call(reviewedEditionFiles, key)
+    );
+  }, index);
 }

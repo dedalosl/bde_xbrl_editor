@@ -33,6 +33,9 @@ class ModuleFile(FileResourceMetadata):
     file_type: str | None = None
     source_page_url: str | None = None
     entry_point_urls: tuple[str, ...] = ()
+    matched_state_codes: tuple[str, ...] = ()
+    content_review: str | None = None
+    content_edition: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

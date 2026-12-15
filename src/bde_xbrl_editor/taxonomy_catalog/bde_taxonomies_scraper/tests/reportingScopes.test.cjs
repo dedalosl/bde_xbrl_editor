@@ -24,8 +24,8 @@ test('COREP assigns all seven XSDs independently, including ALM and LCRDA', () =
   const pages = [...catalog.reportingModules].reverse();
   attachReportingFiles([item], pages);
   const files = item.reportingFiles;
-  assert.equal(new Set(urls(files)).size, 23);
-  assert.equal(new Set(files.map(f => f.sourcePageUrl)).size, 7);
+  assert.equal(new Set(urls(files)).size, 24);
+  assert.equal(new Set(files.map(f => f.sourcePageUrl)).size, 8);
   assert.deepEqual(new Set(files.flatMap(f => f.entryPointUrls)), new Set(urls(item.entryPoints)));
   assert.equal(files.filter(f => f.entryPointUrls[0].endsWith('/solv_alm.xsd')).length, 4);
   assert.equal(files.filter(f => f.entryPointUrls[0].endsWith('/solv_lcrda.xsd')).length, 4);
