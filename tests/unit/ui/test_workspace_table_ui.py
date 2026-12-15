@@ -1164,7 +1164,9 @@ def test_instance_view_can_add_dynamic_open_row(qtbot, monkeypatch) -> None:
     assert view._layout is not None
     labels = [row[0].label for row in view._layout.row_header.levels]
     assert labels[:3] == ["Dynamic section", "Member A row", "Member B row"]
-    assert labels[3] in {"Member C", "mem:MemberC"}
+    assert labels[3] == "Open row"
+    assert view._row_header._section_cells[3].rc_code == "999"
+    assert view._layout.body[3][0].open_key_member == member_c
     assert (
         "{http://example.com/mem}MemberC"
         in view._open_row_members_by_table[table.table_id][view._open_row_candidates[0]["signature"]]
@@ -1186,7 +1188,9 @@ def test_instance_view_shows_open_rows_already_present_in_file(qtbot) -> None:
     assert view._layout is not None
     labels = [row[0].label for row in view._layout.row_header.levels]
     assert labels[:3] == ["Dynamic section", "Member A row", "Member B row"]
-    assert labels[3] in {"Member C", "mem:MemberC"}
+    assert labels[3] == "Open row"
+    assert view._row_header._section_cells[3].rc_code == "999"
+    assert view._layout.body[3][0].open_key_member == member_c
 
 
 @pytest.mark.qt
@@ -1303,7 +1307,9 @@ def test_single_root_aspect_adds_typed_key_before_first_fact_column(qtbot) -> No
     assert fact.cell_kind == "fact"
     assert fact.coordinate.concept == concept
     assert fact.coordinate.typed_dimensions == {dimension: "Entidad A"}
-    assert view._layout.row_header.levels[1][0].rc_code == "999"
+    assert [
+        (cell.label, cell.rc_code) for cell in view._row_header._section_cells
+    ] == [("Open row", "999"), ("Open row", "999")]
 
 
 @pytest.mark.qt
@@ -1330,6 +1336,8 @@ def test_aspect_open_rows_preserve_free_text_keys_from_stored_rows(qtbot) -> Non
     assert view._layout.body[0][0].open_key_text == "Entidad A"
     assert view._layout.body[0][0].open_key_options == ()
     assert view._layout.body[0][1].open_key_member == member_c
+    header = view._row_header._section_cells[0]
+    assert (header.label, header.rc_code) == ("Open row", "999")
 
 
 @pytest.mark.qt
@@ -1431,7 +1439,8 @@ def test_editing_open_row_key_creates_dynamic_row_coordinates(qtbot) -> None:
     assert view._layout is not None
     labels = [row[0].label for row in view._layout.row_header.levels]
     assert labels[:3] == ["Dynamic section", "Member A row", "Member B row"]
-    assert labels[3] in {"Member C", "mem:MemberC"}
+    assert labels[3] == "Open row"
+    assert view._row_header._section_cells[3].rc_code == "999"
 
     dynamic_key_cell = view._layout.body[3][0]
     dynamic_fact_cell = view._layout.body[3][1]

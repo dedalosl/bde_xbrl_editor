@@ -823,19 +823,15 @@ def _append_open_rows_to_layout(
         insert_at = int(candidate["insert_after_row_index"]) + 1 + offset
         inserted = 0
         for member_clark, is_dynamic in dynamic_rows:
-            label = _OPEN_ROW_PLACEHOLDER_LABEL
             row_constraints = dict(candidate["base_constraints"])
             if member_clark is not None:
-                with contextlib.suppress(Exception):
-                    member_qname = QName.from_clark(member_clark)
-                    label = _display_qname(member_qname, taxonomy, ["es", "en"])
                 explicit_dims = dict(row_constraints.get("explicitDimension") or {})
                 explicit_dims[str(candidate["dimension_clark"])] = member_clark
                 row_constraints["explicitDimension"] = explicit_dims
 
             header_cell = HeaderCell(
-                label=label,
-                rc_code=_OPEN_ROW_PLACEHOLDER_RC_CODE if not is_dynamic else None,
+                label=_OPEN_ROW_PLACEHOLDER_LABEL,
+                rc_code=_OPEN_ROW_PLACEHOLDER_RC_CODE,
                 span=1,
                 level=int(candidate["level"]),
                 is_leaf=is_dynamic,
@@ -1172,7 +1168,6 @@ def _append_open_aspect_rows_to_layout(
         selected_dims: dict[QName, QName] = {}
         selected_typed_dims: dict[QName, str] = {}
         selected_typed_elements: dict[QName, QName] = {}
-        row_label = _OPEN_ROW_PLACEHOLDER_LABEL
         is_placeholder = True
         for candidate in aspect_dimensions:
             member_clark = row_map.get(str(candidate["dimension_clark"]))
@@ -1187,21 +1182,17 @@ def _append_open_aspect_rows_to_layout(
                 with contextlib.suppress(Exception):
                     member_qname = QName.from_clark(member_clark)
                     selected_dims[dim_qname] = member_qname
-                    if row_label == _OPEN_ROW_PLACEHOLDER_LABEL:
-                        row_label = _display_qname(member_qname, taxonomy, ["es", "en"])
                     is_placeholder = False
             else:
                 selected_typed_dims[dim_qname] = member_clark
                 selected_typed_elements[dim_qname] = _resolve_typed_dimension_element(taxonomy, dim_qname)
-                if row_label == _OPEN_ROW_PLACEHOLDER_LABEL:
-                    row_label = member_clark
                 is_placeholder = False
 
         row_levels.append(
             [
                 HeaderCell(
-                    label=row_label,
-                    rc_code=_OPEN_ROW_PLACEHOLDER_RC_CODE if is_placeholder else None,
+                    label=_OPEN_ROW_PLACEHOLDER_LABEL,
+                    rc_code=_OPEN_ROW_PLACEHOLDER_RC_CODE,
                     span=1,
                     level=0,
                     is_leaf=not is_placeholder,
