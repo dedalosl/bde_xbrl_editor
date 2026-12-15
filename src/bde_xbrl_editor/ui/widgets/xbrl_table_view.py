@@ -459,9 +459,10 @@ def _iter_open_aspect_row_dimensions(
     taxonomy: TaxonomyStructure,
 ) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
-    for child in root.children:
-        dimension_clark = child.aspect_constraints.get("dimensionAspect")
-        if child.node_type != "aspect" or not isinstance(dimension_clark, str):
+    # The PWD parser wraps multiple Y roots, but a single aspect is itself the root.
+    for node in root.children or (root,):
+        dimension_clark = node.aspect_constraints.get("dimensionAspect")
+        if node.node_type != "aspect" or not isinstance(dimension_clark, str):
             return []
         try:
             dim_qname = QName.from_clark(dimension_clark)
@@ -470,7 +471,7 @@ def _iter_open_aspect_row_dimensions(
 
         dim_model = taxonomy.dimensions.get(dim_qname)
         option_clarks: list[str] = []
-        raw_filters = child.aspect_constraints.get("explicitDimensionFilters")
+        raw_filters = node.aspect_constraints.get("explicitDimensionFilters")
         if isinstance(raw_filters, list):
             for raw_filter in raw_filters:
                 if not isinstance(raw_filter, dict):

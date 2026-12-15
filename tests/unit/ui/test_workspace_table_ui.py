@@ -1260,6 +1260,53 @@ def test_taxonomy_view_shows_placeholder_for_aspect_open_table(qtbot) -> None:
 
 
 @pytest.mark.qt
+def test_single_root_aspect_adds_typed_key_before_first_fact_column(qtbot) -> None:
+    dimension = QName.from_clark("{http://example.com/dim}LEC")
+    concept = QName.from_clark("{http://example.com/met}si288")
+    table = TableDefinitionPWD(
+        table_id="es_tFI_151-1",
+        label="FI 151-1",
+        extended_link_role="http://example.com/role/es_tFI_151-1",
+        x_breakdown=BreakdownNode(
+            node_type="rule",
+            is_abstract=True,
+            children=[
+                BreakdownNode(
+                    node_type="rule",
+                    label="Código LEI",
+                    rc_code="010",
+                    aspect_constraints={"concept": str(concept)},
+                )
+            ],
+        ),
+        y_breakdown=BreakdownNode(
+            node_type="aspect",
+            aspect_constraints={"dimensionAspect": str(dimension)},
+        ),
+    )
+    taxonomy = _taxonomy_with_tables(table)
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    view.set_table(table, taxonomy, _instance_for_open_rows())
+
+    layout = view._layout
+    assert [(row[0].label, row[0].rc_code) for row in layout.row_header.levels] == [("Open row", "999")]
+    assert [cell.rc_code for cell in layout.column_header.ordered_leaves] == [None, "010"]
+    key, placeholder = layout.body[0]
+    assert key.cell_kind == "open-key"
+    assert view._body_view.model().index(0, 0).data(OPEN_KEY_ROLE)["dimension"] == dimension
+    assert placeholder.cell_kind == "placeholder"
+
+    assert view._handle_open_key_edit(0, 0, "Entidad A")
+    key, fact = view._layout.body[0]
+    assert key.open_key_text == "Entidad A"
+    assert fact.cell_kind == "fact"
+    assert fact.coordinate.concept == concept
+    assert fact.coordinate.typed_dimensions == {dimension: "Entidad A"}
+    assert view._layout.row_header.levels[1][0].rc_code == "999"
+
+
+@pytest.mark.qt
 def test_aspect_open_rows_preserve_free_text_keys_from_stored_rows(qtbot) -> None:
     table = _mixed_open_aspect_table()
     taxonomy, typed_dim, explicit_dim, member_c = _taxonomy_with_mixed_open_row_dimensions(table)
