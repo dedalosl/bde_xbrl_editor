@@ -31,6 +31,11 @@ class ModuleFile(FileResourceMetadata):
     label: str = ""
     url: str = ""
     file_type: str | None = None
+    source_page_url: str | None = None
+    entry_point_urls: tuple[str, ...] = ()
+    matched_state_codes: tuple[str, ...] = ()
+    content_review: str | None = None
+    content_edition: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +57,7 @@ class Taxonomy:
     reporting_module_url: str | None = None
     has_entry_point_updates: bool = False
     has_reporting_file_updates: bool = False
+    reporting_scope: str | None = None
 
     @property
     def has_updates(self) -> bool:

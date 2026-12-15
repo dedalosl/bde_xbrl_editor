@@ -126,6 +126,36 @@ El scraper genera por defecto `~/.bde_xbrl_editor/taxonomies.json`. Tambien pued
 bde-xbrl-catalog-scrape --output /ruta/a/taxonomies.json
 ```
 
+### Documentación por estado y punto de entrada
+
+El editor compara los códigos de las hojas y celdas de los XLSX y de las primeras
+40 páginas de texto de cada PDF con los localizadores de tablas de los ficheros
+`-pre.xml`. Conserva los vínculos revisados y señala los conflictos de edición.
+Para vincular un documento sin asignar exige una edición explícita, una única
+ficha de la misma categoría y al menos un estado que identifique el XSD.
+Los XLS antiguos y los PDF escaneados sin texto quedan fuera del análisis.
+
+El scraper de escritorio reutiliza el índice incluido y comprueba los documentos
+nuevos o modificados en el BdE. Guarda el índice actualizado junto al catálogo
+en `taxonomies.reporting-content.json`. Si no puede comprobar la revisión de un
+fichero, mantiene las reglas anteriores. El comando de Node por sí solo usa el
+índice ya generado.
+
+Para incorporar nuevos XSD desde una caché descomprimida, ejecutar desde la raíz
+del proyecto con el entorno Python activo y las dependencias del scraper instaladas.
+
+```bash
+scraper=src/bde_xbrl_editor/taxonomy_catalog/bde_taxonomies_scraper
+python -m bde_xbrl_editor.taxonomy_catalog.reporting_content "$scraper/data/taxonomies.json" --cache ./cache --output "$scraper/data/reportingContent.json"
+cd "$scraper"
+npx --no-install ts-node src/enrichReporting.ts data/taxonomies.json data/reportingContent.json
+npm run audit:reporting
+```
+
+La auditoría cuenta las URL de entrada con documentos asignados y las que tienen
+evidencia en el contenido. Un enlace al nivel de ficha por sí solo no acredita
+que todos sus puntos de entrada tengan documentación.
+
 Flujo principal de uso:
 
 1. Abrir una taxonomia XBRL desde `File > Open Taxonomy`.

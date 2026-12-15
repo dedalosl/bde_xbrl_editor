@@ -7,6 +7,7 @@
     "test": "node -r ts-node/register/transpile-only --test tests/*.test.cjs",
     "scrape": "ts-node src/index.ts",
     "reprocess": "ts-node src/reprocess.ts",
+    "audit:reporting": "ts-node src/auditReporting.ts",
     "build": "tsc",
     "clean": "rm -rf dist data/taxonomies.json"
   },

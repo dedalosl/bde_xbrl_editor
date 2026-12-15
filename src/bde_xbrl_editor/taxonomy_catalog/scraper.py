@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+import logging
 import os
 import shutil
 import subprocess
@@ -361,6 +363,58 @@ def _runtime_scraper_root(root: str | Path | None) -> Path:
     return scraper_root
 
 
+def _refresh_reporting_content(
+    scraper_root: Path,
+    catalog_path: Path,
+    env: dict[str, str],
+    should_cancel: Callable[[], bool] | None,
+) -> None:
+    from .reporting_content import refresh_index, same_revision, save_index
+
+    bundled = scraper_root / "data" / "reportingContent.json"
+    script = scraper_root / "src" / "enrichReporting.ts"
+    if not bundled.exists() or not script.exists():
+        return
+    index = json.loads(bundled.read_text(encoding="utf-8"))
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    local = catalog_path.with_suffix(".reporting-content.json")
+    cached = dict(index)
+    if local.is_file():
+        try:
+            previous = json.loads(local.read_text(encoding="utf-8"))
+            if previous["entries"] == index["entries"]:
+                documents = dict(index["documents"])
+                for module in catalog["reportingModules"]:
+                    for file in module["files"]:
+                        url = file["url"]
+                        evidence = previous["documents"].get(url)
+                        if evidence and same_revision(file, evidence):
+                            documents[url] = evidence
+                cached["documents"] = documents
+        except (ValueError, KeyError, TypeError, AttributeError):
+            logging.getLogger(__name__).warning("Ignoring invalid reporting index %s", local)
+    updated = refresh_index(catalog, cached, should_cancel=should_cancel, limit=45)
+    if should_cancel and should_cancel():
+        raise TaxonomyCatalogScrapeError("BDE scraper was cancelled")
+    if updated == index:
+        return
+    save_index(local, updated)
+    _run_process(
+        [
+            _node_executable(scraper_root),
+            "node_modules/ts-node/dist/bin.js",
+            "src/enrichReporting.ts",
+            str(catalog_path.resolve()),
+            str(local.resolve()),
+        ],
+        cwd=scraper_root,
+        env=env,
+        timeout_seconds=30,
+        should_cancel=should_cancel,
+        action="BDE reporting document matching",
+    )
+
+
 def run_catalog_scrape(
     root: str | Path | None = None,
     *,
@@ -409,6 +463,12 @@ def run_catalog_scrape(
         raise TaxonomyCatalogScrapeError(
             f"BDE scraper finished but did not create {catalog_output_path}"
         )
+    try:
+        _refresh_reporting_content(scraper_root, catalog_output_path, env, should_cancel)
+    except (OSError, ValueError, KeyError, TaxonomyCatalogScrapeError):
+        if should_cancel and should_cancel():
+            raise
+        logging.getLogger(__name__).exception("Using the original catalog after indexing failed")
     return catalog_output_path
 
 

@@ -95,6 +95,35 @@ def test_load_catalog_missing_file(tmp_path: Path) -> None:
         load_catalog(tmp_path / "missing.json")
 
 
+def test_legacy_catalog_recovers_only_the_matching_historical_workbook() -> None:
+    from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
+    raw = json.loads(bundled_catalog_path().read_text(encoding="utf-8"))
+    row = next(t for t in raw["taxonomies"] if t.get("reportingScope") == "reservados_t_2022-03")
+    row.pop("reportingScope")
+    row["reportingFiles"] = [{"url": "https://www.bde.es/incorrect.xlsx"}]
+    legacy, = parse_catalog_document({"taxonomies": [row]}).taxonomies
+    workbook, = legacy.reporting_files
+    assert "marzo 2022" in workbook.label
+    assert workbook.entry_point_urls == tuple(ep.url for ep in legacy.entry_points)
+    assert "historico-circular" in workbook.source_page_url
+
+    row["entryPoints"] = [{"url": "https://www.bde.es/other/mod/fi_t12.xsd"}]
+    other, = parse_catalog_document({"taxonomies": [row]}).taxonomies
+    assert not other.reporting_files
+
+
+def test_empty_reviewed_result_does_not_restore_stale_files() -> None:
+    row = {
+        "name": "Remuneración (REM-4.2)",
+        "reportingScope": "rem-4.2",
+        "reportingFiles": [],
+    }
+    taxonomy, = parse_catalog_document({"taxonomies": [row]}).taxonomies
+    assert not taxonomy.reporting_files
+    assert taxonomy.reporting_module_url is None
+
+
 def test_repairs_ecm_finrep_documents_in_older_catalog() -> None:
     raw = {
         "taxonomies": [
@@ -141,3 +170,22 @@ def test_audited_reporting_overrides_repair_an_old_web_or_desktop_snapshot() -> 
     assert all("SEPA_IPR" in file.url for file in pay.reporting_files)
     assert not fp.reporting_files and fp.reporting_module_url is None
     assert not rem.reporting_files and rem.reporting_module_url is None
+
+
+def test_legacy_resolution_catalog_filters_shared_page_by_verified_revision() -> None:
+    from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
+    data = bundled_catalog_path().parent
+    rules = json.loads((data / "reportingEditionFiles.json").read_text(encoding="utf-8"))
+    pages = json.loads((data / "reportingModuleOverrides.json").read_text(encoding="utf-8"))
+    files = rules["resol-4.2"] + rules["resol-4.4"]
+    raw = {"taxonomies": [
+        {"name": f"Resolución ({key})", "reportingModuleUrl": pages[key], "reportingFiles": files}
+        for key in ("resol-4.2", "resol-4.4")
+    ]}
+    old, current = parse_catalog_document(raw).taxonomies
+    assert len(old.reporting_files) == 2
+    assert all(f.url.endswith(".pdf") for f in old.reporting_files)
+    assert [f.url for f in current.reporting_files] == [rules["resol-4.4"][0]["url"]]
+    files[-1]["lastModified"] = "invalid"
+    assert not parse_catalog_document(raw).taxonomies[1].reporting_files
