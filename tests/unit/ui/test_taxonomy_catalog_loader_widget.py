@@ -115,6 +115,23 @@ def bsi_taxonomy():
 
 
 @pytest.mark.qt
+def test_corep_documentation_links_open_the_correct_entry_point_pages(qtbot, monkeypatch) -> None:
+    catalog = load_catalog(bundled_catalog_path())
+    corep = next(t for t in catalog.taxonomies if t.reporting_scope == "eba_corep_4.2")
+    opened = []
+    monkeypatch.setattr("webbrowser.open", opened.append)
+    card = _TaxonomyCard(corep)
+    qtbot.addWidget(card)
+    buttons = {button.text(): button for button in card.findChildren(QPushButton)}
+    for ep in corep.entry_points:
+        buttons[ep.url.rsplit("/", 1)[-1]].click()
+    assert len(set(opened)) == 7
+    assert "informacion-ratio-apalancamiento" in opened[1]
+    assert "informacion-parametros-control-adicionales" in opened[2]
+    assert "Documentación de reporting" not in buttons
+
+
+@pytest.mark.qt
 def test_taxonomy_links_open_the_bde_fact_sheet_and_associated_documents(
     qtbot, monkeypatch, bsi_taxonomy,
 ) -> None:

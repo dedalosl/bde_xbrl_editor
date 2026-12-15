@@ -6,6 +6,7 @@ import json
 import os
 import re
 from dataclasses import replace
+from email.utils import parsedate_to_datetime
 from functools import cache
 from pathlib import Path
 
@@ -85,6 +86,8 @@ def _parse_module_file(raw: dict) -> ModuleFile:
         label=str(raw.get("label", "")),
         url=str(raw.get("url", "")),
         file_type=str(file_type) if file_type else None,
+        source_page_url=raw.get("sourcePageUrl"),
+        entry_point_urls=tuple(raw.get("entryPointUrls") or ()),
         **_file_metadata(raw),
     )
 
@@ -106,6 +109,7 @@ def _parse_taxonomy(raw: dict) -> Taxonomy:
         entry_points=entry_points,
         reporting_files=reporting_files,
         reporting_module_url=raw.get("reportingModuleUrl"),
+        reporting_scope=raw.get("reportingScope"),
         source_url=str(raw.get("sourceUrl", "")),
         scraped_at=str(raw.get("scrapedAt", "")),
         has_entry_point_updates=bool(raw.get("hasEntryPointUpdates", False)),
@@ -135,14 +139,47 @@ def _reporting_module_overrides() -> dict[str, str | None]:
 
 
 @cache
-def _bundled_reporting_modules() -> dict[str, ReportingModule]:
+def _bundled_document() -> dict:
     from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
 
-    raw = json.loads(bundled_catalog_path().read_text(encoding="utf-8"))
+    return json.loads(bundled_catalog_path().read_text(encoding="utf-8"))
+
+
+@cache
+def _bundled_reporting_modules() -> dict[str, ReportingModule]:
     return {
         module.source_url.rstrip("/"): module
-        for module in map(_parse_reporting_module, raw.get("reportingModules", []))
+        for module in map(_parse_reporting_module, _bundled_document().get("reportingModules", []))
     }
+
+
+@cache
+def _bundled_scopes() -> dict[str, Taxonomy]:
+    return {
+        row["reportingScope"]: _parse_taxonomy(row)
+        for row in _bundled_document()["taxonomies"] if row.get("reportingScope")
+    }
+
+
+@cache
+def _reviewed_editions() -> dict[str, dict[str, dict]]:
+    from bde_xbrl_editor.taxonomy_catalog.scraper import bundled_catalog_path
+
+    path = bundled_catalog_path().with_name("reportingEditionFiles.json")
+    return {
+        code: {file["url"]: file for file in files}
+        for code, files in json.loads(path.read_text(encoding="utf-8")).items()
+    }
+
+
+def _same_revision(file: ModuleFile, rule: dict | None) -> bool:
+    if not rule or file.content_length != rule.get("contentLength") or not file.last_modified:
+        return False
+    try:
+        delta = parsedate_to_datetime(file.last_modified) - parsedate_to_datetime(rule["lastModified"])
+        return abs(delta.total_seconds()) <= 2
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def _apply_reporting_module_override(
@@ -151,21 +188,42 @@ def _apply_reporting_module_override(
     overrides = _reporting_module_overrides()
     codes = re.findall(r"\(([a-z0-9_.-]+)\)", taxonomy.name.lower())
     for code in (f"id:{taxonomy.id}", *codes):
+        reviewed = _bundled_scopes().get(code)
+        if reviewed:
+            # A fresh scrape may deliberately have no matches after a revision change.
+            if taxonomy.reporting_scope == code:
+                return taxonomy
+            # Old catalogs used one winning page for the whole taxonomy. Only use
+            # reviewed links for the identical edition and set of entry points.
+            same_edition = taxonomy.status == reviewed.status and {
+                ep.url for ep in taxonomy.entry_points
+            } == {ep.url for ep in reviewed.entry_points}
+            files = reviewed.reporting_files if same_edition else ()
+            return replace(
+                taxonomy, reporting_scope=code, reporting_files=files,
+                reporting_module_url=reviewed.reporting_module_url if files else None,
+                has_reporting_file_updates=any(file.is_updated_since_last_check for file in files),
+            )
         if code not in overrides:
             continue
         url = overrides[code]
-        if url and (taxonomy.reporting_module_url or "").rstrip("/") == url:
+        matched = url and (taxonomy.reporting_module_url or "").rstrip("/") == url
+        revisions = _reviewed_editions().get(code)
+        if matched and not revisions:
             return taxonomy
 
         # Older catalogs can lack an official module that the current scraper visits.
-        module = None
-        if url:
-            module = modules_by_url.get(url) or _bundled_reporting_modules().get(url)
-        files = module.files if module else ()
+        if matched:
+            page, files = taxonomy.reporting_module_url, taxonomy.reporting_files
+        else:
+            module = (modules_by_url.get(url) or _bundled_reporting_modules().get(url)) if url else None
+            page, files = (module.source_url, module.files) if module else (None, ())
+        if revisions:
+            files = tuple(f for f in files if _same_revision(f, revisions.get(f.url)))
         return replace(
             taxonomy,
             reporting_files=files,
-            reporting_module_url=module.source_url if module and files else None,
+            reporting_module_url=page if files else None,
             has_reporting_file_updates=any(file.is_updated_since_last_check for file in files),
         )
     return taxonomy

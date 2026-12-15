@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Page } from 'playwright';
-import { reportingModuleOverrides, standaloneReportingFile } from './attachReportingFiles';
+import { reportingModuleOverrides, scopedPageUrls, standaloneReportingFile } from './attachReportingFiles';
 import {
   enrichFilesWithMetadata,
   FileMetadataHistory,
@@ -51,8 +51,7 @@ function normalizeUrl(href: string, baseUrl: string): string {
 }
 
 function isModuleCandidateUrl(url: string, indexRoot: string): boolean {
-  if (!url.startsWith(BDE_BASE_URL)) return false;
-  if (!url.includes(indexRoot)) return false;
+  if (!url.startsWith(BDE_BASE_URL + indexRoot + '/')) return false;
   if (url.includes('/taxonomias/')) return false;
   if (isDownloadableUrl(url)) return false;
   if (url.includes('descarga') || url.includes('archivo')) return false;
@@ -91,7 +90,7 @@ export async function discoverModulePageUrls(
         );
       }
 
-      await page.goto(normalized.endsWith('/') ? normalized : `${normalized}/`, {
+      await page.goto(navigationUrl(normalized), {
         waitUntil: PAGE_GOTO_WAIT_UNTIL,
         timeout: PAGE_GOTO_TIMEOUT_MS,
       });
@@ -174,6 +173,12 @@ export async function discoverModulePageUrls(
   return Array.from(moduleCandidates.values());
 }
 
+function navigationUrl(url: string): string {
+  const parsed = new URL(url);
+  if (!/\.html\/?$/i.test(parsed.pathname) && !parsed.pathname.endsWith('/')) parsed.pathname += '/';
+  return parsed.href;
+}
+
 export async function scrapeModuleDetail(
   page: Page,
   moduleUrl: string,
@@ -181,10 +186,7 @@ export async function scrapeModuleDetail(
   category: string
 ): Promise<ReportingModule | null> {
   try {
-    const navigationUrl = moduleUrl.endsWith('.html') || moduleUrl.endsWith('/')
-      ? moduleUrl
-      : `${moduleUrl}/`;
-    await page.goto(navigationUrl, {
+    await page.goto(navigationUrl(moduleUrl), {
       waitUntil: PAGE_GOTO_WAIT_UNTIL,
       timeout: PAGE_GOTO_TIMEOUT_MS,
     });
@@ -255,6 +257,7 @@ export async function scrapeModuleDetail(
     const files: ModuleFile[] = scraped.files.map((f) => ({
       label: f.label,
       url: f.url,
+      sourcePageUrl: scraped.sourceUrl,
       fileType: inferFileType(f.url, f.label),
     }));
 
@@ -314,6 +317,8 @@ export async function scrapeReportingModule(
   const ecmUrl = reportingModuleOverrides.get('es-be-ecm');
   if (!ecmUrl || canonical !== ecmUrl) {
     const module = await scrapeModuleDetail(page, moduleUrl, title, category);
+    if (module && scopedPageUrls.has(canonical) &&
+        normalizeUrl(module.sourceUrl, BDE_BASE_URL) !== canonical) return null;
     if (module && canonical === reportingModuleOverrides.get('ctp')) {
       // The portal also lists the consumer commission leaflet (norm 9), not part of CTP.
       module.files = module.files.filter(file => !/FormularioRemisionComisiones/i.test(file.url));
@@ -352,7 +357,7 @@ export async function scrapeReportingModules(
   const modules: ReportingModule[] = [];
   const seenUrls = new Set<string>();
   const seenIds = new Set<string>();
-  const overrideUrls = new Set(reportingModuleOverrides.values());
+  const overrideUrls = new Set([...reportingModuleOverrides.values(), ...scopedPageUrls]);
   let modulesProcessed = 0;
   let modulesTotalEstimate = 0;
 
@@ -361,7 +366,7 @@ export async function scrapeReportingModules(
     const discovered = await discoverModulePageUrls(page, url);
     const discoveredUrls = new Set(discovered.map((link) => normalizeUrl(link.url, url)));
     // Some official modules are linked from the index but live outside its URL subtree.
-    for (const moduleUrl of new Set(reportingModuleOverrides.values())) {
+    for (const moduleUrl of overrideUrls) {
       if (moduleUrl && !discoveredUrls.has(moduleUrl)) {
         discovered.push({ url: moduleUrl, text: moduleUrl });
       }
@@ -376,7 +381,7 @@ export async function scrapeReportingModules(
       const moduleUrl = normalizeUrl(module.sourceUrl, BDE_BASE_URL);
       if (seenUrls.has(moduleUrl)) continue;
       if (seenIds.has(module.id)) {
-        if (!overrideUrls.has(moduleUrl)) continue;
+        // Different sheets can have identical titles. Their URLs identify them.
         const suffix = createHash('sha256').update(moduleUrl).digest('hex').slice(0, 12);
         module.id += '_' + suffix;
       }

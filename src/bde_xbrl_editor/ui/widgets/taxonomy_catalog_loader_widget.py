@@ -103,9 +103,9 @@ _CARD_STATE_TAXONOMY = "taxonomy"
 _CARD_STATE_NEW = "new"
 
 
-def _reporting_documentation_url(taxonomy: Taxonomy) -> str | None:
+def _reporting_documentation_url(taxonomy: Taxonomy, page: str | None = None) -> str | None:
     """Return a distinct official reporting page from the catalog association."""
-    url = (taxonomy.reporting_module_url or "").strip()
+    url = (page or taxonomy.reporting_module_url or "").strip()
     if not url:
         return None
     try:
@@ -324,23 +324,29 @@ class _TaxonomyCard(QFrame):
             for ep in self._taxonomy.entry_points:
                 details_layout.addWidget(self._entry_point_row(ep))
 
+        pages = {doc.source_page_url for doc in self._taxonomy.reporting_files if doc.source_page_url}
+        multiple_pages = len(pages) > 1
         if self._taxonomy.reporting_files:
             details_layout.addWidget(self._section_title("Documentos de reporting"))
+            previous_page = None
             for doc in self._taxonomy.reporting_files:
+                if multiple_pages and doc.source_page_url and doc.source_page_url != previous_page:
+                    previous_page = doc.source_page_url
+                    page = _reporting_documentation_url(self._taxonomy, previous_page)
+                    if page:
+                        names = " / ".join(url.rsplit("/", 1)[-1] for url in doc.entry_point_urls)
+                        details_layout.addWidget(
+                            self._page_link(names or "Página del BdE", page), alignment=Qt.AlignmentFlag.AlignLeft
+                        )
                 details_layout.addWidget(self._resource_row(doc.label, doc.url, doc.is_updated_since_last_check))
 
         for label, url in (
             ("Abrir página BDE", self._taxonomy.source_url),
-            ("Documentación de reporting", _reporting_documentation_url(self._taxonomy)),
+            ("Documentación de reporting", None if multiple_pages else _reporting_documentation_url(self._taxonomy)),
         ):
             if not url:
                 continue
-            link_btn = QPushButton(label)
-            link_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            link_btn.setToolTip(url)
-            link_btn.clicked.connect(lambda _checked=False, target=url: webbrowser.open(target))
-            link_btn.setStyleSheet(self._link_btn_style())
-            details_layout.addWidget(link_btn, alignment=Qt.AlignmentFlag.AlignLeft)
+            details_layout.addWidget(self._page_link(label, url), alignment=Qt.AlignmentFlag.AlignLeft)
 
         self._details.setVisible(False)
         root.addWidget(self._details)
@@ -362,6 +368,14 @@ class _TaxonomyCard(QFrame):
             f" letter-spacing: 0.06em; background: transparent;"
         )
         return lbl
+
+    def _page_link(self, label: str, url: str) -> QPushButton:
+        button = QPushButton(label)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setToolTip(url)
+        button.clicked.connect(lambda _checked=False: webbrowser.open(url))
+        button.setStyleSheet(self._link_btn_style())
+        return button
 
     def _entry_point_row(self, ep: EntryPoint) -> QWidget:
         row = QWidget()
@@ -395,6 +409,7 @@ class _TaxonomyCard(QFrame):
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 2, 0, 2)
         lbl = QLabel(label)
+        lbl.setWordWrap(True)
         lbl.setToolTip(url)
         style = f"color: {theme.TEXT_MAIN}; font-size: 11px; background: transparent;"
         if updated:

@@ -14,6 +14,8 @@ export interface ModuleFile extends FileResourceMetadata {
   label: string;
   url: string;
   fileType?: string;
+  sourcePageUrl?: string;
+  entryPointUrls?: string[];
 }
 
 export interface Taxonomy {
@@ -30,6 +32,7 @@ export interface Taxonomy {
   entryPoints: EntryPoint[];
   reportingFiles?: ModuleFile[];
   reportingModuleUrl?: string;
+  reportingScope?: string;
   sourceUrl: string;
   scrapedAt: string;
   hasEntryPointUpdates?: boolean;

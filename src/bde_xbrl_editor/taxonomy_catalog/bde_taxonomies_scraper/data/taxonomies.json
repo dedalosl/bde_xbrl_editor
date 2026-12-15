@@ -2,7 +2,7 @@
   "metadata": {
     "lastRun": "2026-10-23T14:48:02.374Z",
     "totalCount": 73,
-    "reportingModuleCount": 88,
+    "reportingModuleCount": 91,
     "taxonomiesWithUpdates": 0,
     "entryPointsWithUpdates": 0,
     "filesWithUpdates": 0
@@ -114,26 +114,74 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Impreso (I1.a) (12 KB)",
+          "label": "IND_TIP: Correlaciones y cuadres (386 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Tipos_interes_Cuadres.pdf",
+          "fileType": "pdf",
+          "lastModified": "Mon, 15 Jan 2024 10:36:44 GMT",
+          "contentLength": 396006,
+          "etag": "\"60ae6-60ef9970db07c\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/ind_tip.xsd"
+          ]
+        },
+        {
+          "label": "IND_TIP: Impreso (I1.a) (12 KB)",
           "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I1.a.xlsx",
           "fileType": "excel",
           "lastModified": "Mon, 21 Dec 2020 22:32:39 GMT",
           "contentLength": 12494,
           "etag": "\"30ce-5b701091f967b\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i1-2173__tipos__37f716aecc71281.html/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/ind_tip.xsd"
+          ]
         },
         {
-          "label": "Impreso (I1.b) (11 KB)",
+          "label": "IND_TIP: Impreso (I1.b) (11 KB)",
           "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I1.b.xlsx",
           "fileType": "excel",
           "lastModified": "Mon, 21 Dec 2020 22:35:10 GMT",
           "contentLength": 12031,
           "etag": "\"2eff-5b70112253be9\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i1-2173__tipos__37f716aecc71281.html/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/ind_tip.xsd"
+          ]
+        },
+        {
+          "label": "IND_TIP: Impreso (I2.a) (16 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I2.a.xlsx",
+          "fileType": "excel",
+          "lastModified": "Mon, 21 Dec 2020 22:34:27 GMT",
+          "contentLength": 16715,
+          "etag": "\"414b-5b7010f8e4e00\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i2-2175__tipos__cef716aecc71281.html/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/ind_tip.xsd"
+          ]
+        },
+        {
+          "label": "IND_TIP: Impreso (I2.b) (12 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I2.b.xlsx",
+          "fileType": "excel",
+          "lastModified": "Mon, 21 Dec 2020 22:33:44 GMT",
+          "contentLength": 12973,
+          "etag": "\"32ad-5b7010d0721a5\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i2-2175__tipos__cef716aecc71281.html/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/ind_tip.xsd"
+          ]
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i1-2173__tipos__37f716aecc71281.html/",
-      "hasReportingFileUpdates": false
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/",
+      "hasReportingFileUpdates": false,
+      "reportingScope": "es-be-mir-dic-2014"
     },
     {
       "id": "informaci_n_sobre_la_s_ptima_ampliaci_n_del_plazo_de_suspensi_n_de_la_segunda_moratoria_de_pr_stamos_a_afectados_por_los_movimientos_s_smicos_y_erupciones_volc_nicas_en_la_isla_de_la_palma_mp9_rdl_20_2021",
@@ -257,44 +305,75 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (143 KB)",
+          "label": "SOLV_RMBM: Relación y frecuencia de los estados a reportar (88 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMBM.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 14 Nov 2023 16:31:05 GMT",
+          "contentLength": 90627,
+          "etag": "\"16203-60a1f50316459\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmbm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMDV: Relación y frecuencia de los estados a reportar (143 KB)",
           "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_a_reportar.pdf",
           "fileType": "pdf",
           "lastModified": "Mon, 30 Sep 2024 14:42:16 GMT",
           "contentLength": 147301,
           "etag": "\"23f65-623573617af12\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-de-espana-eba_gl_2023_08-impresos-y-documentos-relacionados/solv_rmdvinformacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmdv.xsd"
+          ]
         },
         {
-          "label": "Información a remitir (91 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_a_remitir_Remuneracion_SOLV_RMDV.xlsx",
-          "fileType": "excel",
-          "lastModified": "Fri, 08 Nov 2024 18:36:02 GMT",
-          "contentLength": 93627,
-          "etag": "\"16dbb-6266b05ddb8ff\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación RC (240 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMDV_RC.pdf",
+          "label": "SOLV_RMGAP: Relación y frecuencia de los estados a reportar (81 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMGAP.pdf",
           "fileType": "pdf",
-          "lastModified": "Fri, 08 Nov 2024 18:36:01 GMT",
-          "contentLength": 245900,
-          "etag": "\"3c08c-6266b05d54ca8\"",
-          "isUpdatedSinceLastCheck": false
+          "lastModified": "Tue, 14 Nov 2023 15:26:05 GMT",
+          "contentLength": 83117,
+          "etag": "\"144ad-60a1e67b35669\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmgap-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmgap.xsd"
+          ]
         },
         {
-          "label": "Correlaciones y cuadres. Codificación FIN (241 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMDV_FIN.pdf",
+          "label": "SOLV_RMHE / SOLV_RMHEI: Relación y frecuencia de los estados a reportar (85 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMHE.pdf",
           "fileType": "pdf",
-          "lastModified": "Fri, 08 Nov 2024 18:36:01 GMT",
-          "contentLength": 247425,
-          "etag": "\"3c681-6266b05d6e6d4\"",
-          "isUpdatedSinceLastCheck": false
+          "lastModified": "Tue, 14 Nov 2023 16:32:14 GMT",
+          "contentLength": 87438,
+          "etag": "\"1558e-60a1f54446654\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmhe.xsd",
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmhei.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMHR: Relación y frecuencia de los estados a reportar (80 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMHR.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 14 Nov 2023 15:45:27 GMT",
+          "contentLength": 82000,
+          "etag": "\"14050-60a1eacfaefb1\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhr-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/solv_rmhr.xsd"
+          ]
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-de-espana-eba_gl_2023_08-impresos-y-documentos-relacionados/solv_rmdvinformacion/",
-      "hasReportingFileUpdates": false
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion/",
+      "hasReportingFileUpdates": false,
+      "reportingScope": "rem-4.2"
     },
     {
       "id": "finrep_informaci_n_sobre_la_supervisi_n_de_entidades_finrep_4_2",
@@ -681,35 +760,308 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (4 MB)",
+          "label": "SOLV_III: Relación y frecuencia de los estados a reportar (4 MB)",
           "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_fondos_propios/Informacion_sobre_fondos_propios_y_requisitos_de_fondos_propios.pdf",
           "fileType": "pdf",
           "lastModified": "Fri, 23 Jan 2026 12:44:02 GMT",
           "contentLength": 4349629,
           "etag": "\"425ebd-6490d83086a21\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-fondos-propios-requisitos/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_iii.xsd"
+          ]
         },
         {
-          "label": "Información a remitir (2 MB)",
+          "label": "SOLV_III: Información a remitir (2 MB)",
           "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_fondos_propios/Informacion_sobre_fondos_propios_Informacion_a_remitir.xlsx",
           "fileType": "excel",
           "lastModified": "Fri, 23 Jan 2026 12:44:02 GMT",
           "contentLength": 2790030,
           "etag": "\"2a928e-6490d83090e33\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-fondos-propios-requisitos/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_iii.xsd"
+          ]
         },
         {
-          "label": "Correlaciones y cuadres (3 MB)",
+          "label": "SOLV_III: Correlaciones y cuadres (3 MB)",
           "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_III_correlaciones_y_cuadres.xlsx",
           "fileType": "excel",
           "lastModified": "Fri, 17 Apr 2026 13:43:18 GMT",
           "contentLength": 4045388,
           "etag": "\"3dba4c-64fa821a9b85d\"",
-          "isUpdatedSinceLastCheck": false
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-fondos-propios-requisitos/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_iii.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LR: Relación y frecuencia de los estados a reportar (558 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/Plantillas_de_Ratio_de_Apalancamiento.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 13 Jun 2025 12:40:11 GMT",
+          "contentLength": 571805,
+          "etag": "\"8b99d-6377358cfd1d2\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-ratio-apalancamiento/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LR: Información a remitir (80 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/Ratio_de_Apalancamiento_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:21:07 GMT",
+          "contentLength": 82837,
+          "etag": "\"14395-6490c5a82d3f2\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-ratio-apalancamiento/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LR: Correlaciones y cuadres (107 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/SOLV_LR_correlaciones_y_cuadres.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 16 Apr 2026 14:40:16 GMT",
+          "contentLength": 110447,
+          "etag": "\"1af6f-64f94cf8b89d4\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-ratio-apalancamiento/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_ALM: Relación y frecuencia de los estados a reportar (87 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Plantillas_de_Parametros_control_liquidez.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 28 May 2021 20:00:28 GMT",
+          "contentLength": 89858,
+          "etag": "\"15f02-5c36953ca2ad8\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-parametros-control-adicionales-efectos-informacion-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_alm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_ALM: Información a remitir (1 MB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:20:20 GMT",
+          "contentLength": 1454701,
+          "etag": "\"16326d-6490c57b5bc91\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-parametros-control-adicionales-efectos-informacion-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_alm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_ALM: Correlaciones y cuadres. Codificación RC (4 MB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez_Codificacion_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 06 Feb 2026 13:47:14 GMT",
+          "contentLength": 4846295,
+          "etag": "\"49f2d7-64a2806d64961\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-parametros-control-adicionales-efectos-informacion-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_alm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_ALM: Correlaciones y cuadres. Codificación FIN (6 MB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez__Codificacion_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 06 Feb 2026 13:47:14 GMT",
+          "contentLength": 7223486,
+          "etag": "\"6e38be-64a2806d6c106\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-parametros-control-adicionales-efectos-informacion-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_alm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_GGEE: Relación y frecuencia de los estados a reportar (84 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_grandes_exposiciones/Plantillas_de_Grandes_Exposiciones.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 27 May 2021 20:00:06 GMT",
+          "contentLength": 86523,
+          "etag": "\"151fb-5c355349eee15\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-grandes-exposiciones-riesgo-concentracion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_ggee.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_GGEE: Información a remitir (35 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_grandes_exposiciones/Grandes_Exposiciones_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:24:25 GMT",
+          "contentLength": 35863,
+          "etag": "\"8c17-6490c6651a35c\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-grandes-exposiciones-riesgo-concentracion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_ggee.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_GGEE: Correlaciones y cuadres (84 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_GGEE_corelaciones_y_cuadres.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 16 Apr 2026 14:36:34 GMT",
+          "contentLength": 86671,
+          "etag": "\"1528f-64f94c25b98b0\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-grandes-exposiciones-riesgo-concentracion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_ggee.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_FRTB: Relación y frecuencia de los estados a reportar (82 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Requisitos_especificos_de_informacion_por_riesgo_de_mercado.pdf",
+          "fileType": "pdf",
+          "lastModified": "Thu, 17 Jun 2021 15:49:39 GMT",
+          "contentLength": 84205,
+          "etag": "\"148ed-5c4f827a3d7e5\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-los-requisitos-especificos-de-presentacion-de-informacion-por-riesgo-de-mercado.html/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_frtb.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_FRTB: nformación a remitir (35 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Informacion_a_remitir_sobre_Informacion_por_Riesgo_de_mercado.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:23:28 GMT",
+          "contentLength": 36081,
+          "etag": "\"8cf1-6490c62f0a0d3\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-los-requisitos-especificos-de-presentacion-de-informacion-por-riesgo-de-mercado.html/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_frtb.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_FRTB: Correlaciones y cuadres (74 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_FRTB_correlaciones_y_cuadres.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 16 Apr 2026 14:35:40 GMT",
+          "contentLength": 75981,
+          "etag": "\"128cd-64f94bf1d750f\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-los-requisitos-especificos-de-presentacion-de-informacion-por-riesgo-de-mercado.html/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_frtb.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LCRDA: Relación y frecuencia de los estados a reportar (82 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Plantillas_Ratio_Cobertura_Liquidez.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 28 May 2021 20:00:30 GMT",
+          "contentLength": 84432,
+          "etag": "\"149d0-5c36953eb56eb\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-ratio-cobertura-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lcrda.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LCRDA: Información a remitir (849 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Ratio_de_Cobertura_de_liquidez_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:22:41 GMT",
+          "contentLength": 870054,
+          "etag": "\"d46a6-6490c601b10d5\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-ratio-cobertura-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lcrda.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LCRDA: Correlaciones y cuadres. Codificación RC (3 MB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Correlaciones_LCRDA_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 06 Feb 2026 13:46:01 GMT",
+          "contentLength": 3309627,
+          "etag": "\"32803b-64a2802857e4a\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-ratio-cobertura-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lcrda.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_LCRDA: Correlaciones y cuadres. Codificación FIN (3 MB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Correlaciones_LCRDA_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 06 Feb 2026 13:46:01 GMT",
+          "contentLength": 3308016,
+          "etag": "\"3279f0-64a280284de20\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-ratio-cobertura-liquidez/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_lcrda.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_NSFR: Relación y frecuencia de los estados a reportar (82 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/Plantillas_Financiacion_Estable_Neta.pdf",
+          "fileType": "pdf",
+          "lastModified": "Fri, 28 May 2021 20:00:17 GMT",
+          "contentLength": 83999,
+          "etag": "\"1481f-5c3695329c8d0\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-financiacion-estable-neta/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_nsfr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_NSFR: Información a remitir (396 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/Plantillas_Financiacion_Estable_Neta_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 23 Jan 2026 11:21:54 GMT",
+          "contentLength": 405952,
+          "etag": "\"631c0-6490c5d4f11d1\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-financiacion-estable-neta/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_nsfr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_NSFR: Correlaciones y cuadres (483 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/SOLV_NSFR_correlaciones_y_cuadres.xlsx",
+          "fileType": "excel",
+          "lastModified": "Fri, 17 Apr 2026 09:54:53 GMT",
+          "contentLength": 495105,
+          "etag": "\"78e01-64fa4f0cc093a\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-financiacion-estable-neta/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/solv_nsfr.xsd"
+          ]
         }
       ],
       "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-fondos-propios-requisitos/",
-      "hasReportingFileUpdates": false
+      "hasReportingFileUpdates": false,
+      "reportingScope": "eba_corep_4.2"
     },
     {
       "id": "informaci_n_sobre_moratorias_de_pr_stamos_a_afectados_por_la_dana_en_diferentes_municipios_md_rdl_6_2024",
@@ -1974,8 +2326,40 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/vigentes/proveedores-servicios-pago/taxonomia_tasas_6e589daaff71281.html",
       "scrapedAt": "2026-10-23T14:47:31.325Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [],
-      "hasReportingFileUpdates": false
+      "reportingFiles": [
+        {
+          "label": "Información a remitir (41 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+          "contentLength": 42012,
+          "etag": "\"a41c-5b7023da962b3\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Definición de los datos (28 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Definicion_de_datos.xlsx",
+          "fileType": "excel",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:59:11 GMT",
+          "contentLength": 29645,
+          "etag": "\"73cd-5b7023e924417\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Correlaciones y cuadres (179 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_cuadres_relaciones_estados_TID.pdf",
+          "fileType": "pdf",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+          "contentLength": 183815,
+          "etag": "\"2ce07-5b7023da8070b\"",
+          "isUpdatedSinceLastCheck": false
+        }
+      ],
+      "hasReportingFileUpdates": false,
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/"
     },
     {
       "id": "informaci_n_financiera_de_las_sociedades_de_garant_a_rec_proca_be_sgr_2017_12",
@@ -2149,8 +2533,29 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/vigentes/sociedades-de-tasacion-y-establecimientos-de-cambio-de-moneda/informacion-sobre-la-estructura-de-capital-tasadoras-y-establecimientos-compra-venta-moneda-extranjera-ec_tas_ecm_2024-12.html",
       "scrapedAt": "2026-10-23T14:47:34.046Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [],
-      "hasReportingFileUpdates": false
+      "reportingFiles": [
+        {
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Informacion_a_remitir.xlsx",
+          "label": "Información a remitir (28 KB)",
+          "fileType": "excel",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/sociedades-tasacion/informacion-estructura-capital/estado_ix_infor_307716aecc71281.html",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ec/circ_tas_ecm/2024-12-01/mod/ec_tas_ecm.xsd"
+          ]
+        },
+        {
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Cuadres.pdf",
+          "label": "Correlaciones y cuadres (162 KB)",
+          "fileType": "pdf",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/sociedades-tasacion/informacion-estructura-capital/estado_ix_infor_307716aecc71281.html",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ec/circ_tas_ecm/2024-12-01/mod/ec_tas_ecm.xsd"
+          ]
+        }
+      ],
+      "hasReportingFileUpdates": false,
+      "reportingScope": "ec_tas_ecm_2024-12",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/sociedades-tasacion/informacion-estructura-capital/estado_ix_infor_307716aecc71281.html"
     },
     {
       "id": "informaci_n_financiera_de_las_sociedades_de_tasaci_n_es_be_tas_2014",
@@ -3749,8 +4154,115 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/no-vigentes/entidades-de-creditos-establecimientos/informacion-relativa-a-la-remuneracion-del-personal-%5Bdirectrices-eba-gl-2022-06-en-virtud-de-la-directiva-2013-36-ue---directrices-eba-gl-2022-08-en-virtud-de-la-en-virtud-de-la-directiva-2013-36-ue-y-la-directiva--ue--2019-2034%5D--rem_3-2-2-.html",
       "scrapedAt": "2026-10-23T14:47:41.921Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [],
-      "hasReportingFileUpdates": false
+      "reportingFiles": [
+        {
+          "label": "SOLV_RMBM: Correlaciones y cuadres. Codificación RC (682 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMBM_Codificacion_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:03:20 GMT",
+          "contentLength": 699209,
+          "etag": "\"aab49-618f747c4a31c\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmbm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMBM: Correlaciones y cuadres. Codificación FIN (689 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMBM_Codificacion_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:03:20 GMT",
+          "contentLength": 705668,
+          "etag": "\"ac484-618f747c5293c\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmbm.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMGAP: Correlaciones y cuadres. Codificación RC (595 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMGAP_Codificacion_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:04:20 GMT",
+          "contentLength": 609436,
+          "etag": "\"94c9c-618f74b5fb34a\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmgap-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmgap.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMGAP: Correlaciones y cuadres. Codificación FIN (595 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMGAP_Codificacion_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:04:20 GMT",
+          "contentLength": 609575,
+          "etag": "\"94d27-618f74b601144\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmgap-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmgap.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMHE: Correlaciones y cuadres. Codificación RC (413 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
+          "contentLength": 423871,
+          "etag": "\"677bf-618f74eef678e\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmhe.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMHE: Correlaciones y cuadres. Codificación FIN (649 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
+          "contentLength": 665525,
+          "etag": "\"a27b5-618f74eeed734\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmhe.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMHR: Correlaciones y cuadres. Codificación RC (449 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHR_Codificacion_RC.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:06:28 GMT",
+          "contentLength": 460199,
+          "etag": "\"705a7-618f752f69bc3\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhr-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmhr.xsd"
+          ]
+        },
+        {
+          "label": "SOLV_RMHR: Correlaciones y cuadres. Codificación FIN (449 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHR_Codificacion_FIN.pdf",
+          "fileType": "pdf",
+          "lastModified": "Tue, 21 May 2024 14:06:28 GMT",
+          "contentLength": 460624,
+          "etag": "\"70750-618f752f6fd6c\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhr-informacion/",
+          "entryPointUrls": [
+            "http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmhr.xsd"
+          ]
+        }
+      ],
+      "hasReportingFileUpdates": false,
+      "reportingScope": "rem_3.2.2",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion/"
     },
     {
       "id": "informaci_n_relativa_al_nuevo_c_digo_de_buenas_pr_cticas_para_deudores_hipotecarios_en_riesgo_de_vulnerabilidad_cbp2_rdl_19_2022",
@@ -3943,26 +4455,22 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_FINREP_FI_1_FI_45_Informacion_a_remitir.xlsx",
+          "label": "Estados FINREP individual FI 1 a FI 45 De junio 2021 a febrero 2026 (971 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_FINREP_FI_1_FI_45_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Tue, 17 Mar 2026 13:56:41 GMT",
-          "contentLength": 1086008,
-          "etag": "\"109238-64d38b47c564c\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres (2 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/FI_Reservados_individuales_FINREP_FI_1_FI_45_Cuadres.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 06 Jul 2026 12:56:37 GMT",
-          "contentLength": 2462581,
-          "etag": "\"259375-655f0ce040ce5\"",
-          "isUpdatedSinceLastCheck": false
+          "lastModified": "Thu, 05 Feb 2026 13:47:13 GMT",
+          "contentLength": 994953,
+          "etag": "\"f2e89-64a13e8ef5240\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/finrep_ind/circ-4-2017/2021-06-01/mod/finrep_ind.xsd"
+          ]
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/informacion-al-banco-espana/estados-reservados-individuales-finrep/",
-      "hasReportingFileUpdates": false
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/",
+      "hasReportingFileUpdates": false,
+      "reportingScope": "finrep_ind_2021-06"
     },
     {
       "id": "informaci_n_para_el_banco_de_espa_a_estados_financieros_reservados_mensuales_reservados_m_2022_01",
@@ -4006,35 +4514,24 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Información a remitir (478 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_mensuales_Informacion_a_remitir_.xlsx",
+          "label": "Estados financieros FI individuales reservados mensuales De enero 2022 a febrero 2026 (465 KB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_mensuales_Informacion_a_remitir.xlsx",
           "fileType": "excel",
-          "lastModified": "Fri, 13 Mar 2026 09:38:31 GMT",
-          "contentLength": 489716,
-          "etag": "\"778f4-64ce4a1d5f9eb\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_mensuales_FI_100_FI_105_Cuadres.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 06 Jul 2026 12:58:09 GMT",
-          "contentLength": 2081042,
-          "etag": "\"1fc112-655f0d387c55d\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Plantillas (208 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_mensuales_FI_100_FI_105_Plantillas.xlsx",
-          "fileType": "excel",
-          "lastModified": "Fri, 13 Mar 2026 09:38:31 GMT",
-          "contentLength": 213076,
-          "etag": "\"34054-64ce4a1d65f7c\"",
-          "isUpdatedSinceLastCheck": false
+          "lastModified": "Thu, 05 Feb 2026 13:47:13 GMT",
+          "contentLength": 476615,
+          "etag": "\"745c7-64a13e8f228da\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_m/circ-4-2017/2022-01-01/mod/fi_m1.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_m/circ-4-2017/2022-01-01/mod/fi_m2.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_m/circ-4-2017/2022-01-01/mod/fi_m5.xsd"
+          ]
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/informacion-al-banco-espana/estados-indivuduales-reservados-mensuales/",
-      "hasReportingFileUpdates": false
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/",
+      "hasReportingFileUpdates": false,
+      "reportingScope": "reservados_m_2022_01"
     },
     {
       "id": "informaci_n_para_el_banco_de_espa_a_estados_financieros_reservados_trimestrales_reservados_t_2022_03",
@@ -4140,8 +4637,34 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/no-vigentes/entidades-de-creditos-establecimientos/informacion-para-el-banco-de-espana---estados-financieros-reservados-trimestrales--reservados_t_2022-03-.html",
       "scrapedAt": "2026-10-23T14:47:44.934Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [],
-      "hasReportingFileUpdates": false
+      "reportingFiles": [
+        {
+          "label": "Estados financieros FI individuales reservados trimestrales De marzo 2022 a diciembre de 2025 (1 MB)",
+          "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_Trimestrales_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "lastModified": "Thu, 05 Feb 2026 13:47:12 GMT",
+          "contentLength": 1262203,
+          "etag": "\"13427b-64a13e8e6e6ef\"",
+          "isUpdatedSinceLastCheck": false,
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/",
+          "entryPointUrls": [
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t1.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t2.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t3.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t4.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t5.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t6.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t7.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t8.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t10.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t11.xsd",
+            "https://www.bde.es/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/fi_t12.xsd"
+          ]
+        }
+      ],
+      "hasReportingFileUpdates": false,
+      "reportingScope": "reservados_t_2022-03",
+      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes/"
     },
     {
       "id": "finrep_informaci_n_sobre_la_supervisi_n_de_entidades_finrep_3_0",
@@ -4387,45 +4910,7 @@
       "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/taxonomias/no-vigentes/entidades-credito/informacion-a-efectos-de-los-planes-de-resolucion-%5Breglamento-ue-n%C2%BA-2018-1624%5D--eba_res_3-2-1-.html",
       "scrapedAt": "2026-10-23T14:47:49.152Z",
       "hasEntryPointUpdates": false,
-      "reportingFiles": [
-        {
-          "label": "Relación de los estados a reportar (77 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/Informacion_sobre_planes_de_resolucion_requerimientos.pdf",
-          "fileType": "pdf",
-          "lastModified": "Thu, 05 Feb 2026 14:47:22 GMT",
-          "contentLength": 79641,
-          "etag": "\"13719-64a14c012ed52\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Información a remitir (502 KB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Informacion_a_remitir.xlsx",
-          "fileType": "excel",
-          "lastModified": "Mon, 22 Dec 2025 15:07:00 GMT",
-          "contentLength": 514707,
-          "etag": "\"7da93-6468bc77118d7\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación RC (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT",
-          "contentLength": 1590725,
-          "etag": "\"1845c5-64dabcdce45b4\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación FIN (1 MB)",
-          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/resolucion/ficheros/RESOL_Cuadres_y_relaciones_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Mon, 23 Mar 2026 07:15:47 GMT",
-          "contentLength": 1961296,
-          "etag": "\"1ded50-64dabcdceb6fd\"",
-          "isUpdatedSinceLastCheck": false
-        }
-      ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/resolucion/resolucion-eba.html/",
+      "reportingFiles": [],
       "hasReportingFileUpdates": false
     },
     {
@@ -4757,43 +5242,16 @@
       "hasEntryPointUpdates": false,
       "reportingFiles": [
         {
-          "label": "Relación y frecuencia de los estados a reportar (85 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMHE.pdf",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/remuneracion/Circular_2_2016/Correlaciones_REM_FIN.pdf",
+          "label": "Correlaciones y cuadres FIN · REM 3.0.1",
           "fileType": "pdf",
-          "lastModified": "Tue, 14 Nov 2023 16:32:14 GMT",
-          "contentLength": 87438,
-          "etag": "\"1558e-60a1f54446654\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Información a remitir (92 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_a_remitir_Remuneracion_SOLV_RMHE.xlsx",
-          "fileType": "excel",
-          "lastModified": "Tue, 14 Nov 2023 16:32:14 GMT",
-          "contentLength": 94555,
-          "etag": "\"1715b-60a1f5440d21d\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación RC (413 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
-          "contentLength": 423871,
-          "etag": "\"677bf-618f74eef678e\"",
-          "isUpdatedSinceLastCheck": false
-        },
-        {
-          "label": "Correlaciones y cuadres. Codificación FIN (649 KB)",
-          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf",
-          "fileType": "pdf",
-          "lastModified": "Tue, 21 May 2024 14:05:20 GMT",
-          "contentLength": 665525,
-          "etag": "\"a27b5-618f74eeed734\"",
+          "lastModified": "Mon, 06 Jun 2022 06:55:50 GMT",
+          "contentLength": 955460,
+          "etag": "\"e9444-5e0c1f661d686\"",
           "isUpdatedSinceLastCheck": false
         }
       ],
-      "reportingModuleUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion/",
+      "reportingModuleUrl": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/remuneracion/Circular_2_2016/Correlaciones_REM_FIN.pdf",
       "hasReportingFileUpdates": false
     },
     {
@@ -11368,6 +11826,96 @@
         }
       ],
       "scrapedAt": "2026-12-05T10:44:55.762Z",
+      "hasUpdates": false
+    },
+    {
+      "id": "informaci_n_al_banco_de_espa_a_circular_1_2015_actualizada_a_la_circular_1_2016_impresos_y_documentos_relacionados",
+      "name": "Información al Banco de España (Circular 1/2015 actualizada a la Circular 1/2016): impresos y documentos relacionados",
+      "category": "Entidades de crédito",
+      "section": "Proveedores de servicios de pago",
+      "files": [
+        {
+          "label": "Comunicación de actividad objeto de declaración (95 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Informacion_publica/comunicacion_actividad_objeto_de_declaracion.pdf",
+          "fileType": "pdf",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 22:31:29 GMT",
+          "contentLength": 97833,
+          "etag": "\"17e29-5b70104ef7e51\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Información a remitir (41 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Informacion_a_remitir.xlsx",
+          "fileType": "excel",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+          "contentLength": 42012,
+          "etag": "\"a41c-5b7023da962b3\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Definición de los datos (28 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_TID_Definicion_de_datos.xlsx",
+          "fileType": "excel",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:59:11 GMT",
+          "contentLength": 29645,
+          "etag": "\"73cd-5b7023e924417\"",
+          "isUpdatedSinceLastCheck": false
+        },
+        {
+          "label": "Correlaciones y cuadres (179 KB)",
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/servicios_de_pago/ficheros/20160200_cuadres_relaciones_estados_TID.pdf",
+          "fileType": "pdf",
+          "sourcePageUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+          "lastModified": "Mon, 21 Dec 2020 23:58:55 GMT",
+          "contentLength": 183815,
+          "etag": "\"2ce07-5b7023da8070b\"",
+          "isUpdatedSinceLastCheck": false
+        }
+      ],
+      "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/proveedores-servicios-pago/tasas-de-descuento/informacion-al-banco-espana/",
+      "scrapedAt": "2026-12-11T09:59:38.168Z",
+      "hasUpdates": false
+    },
+    {
+      "id": "reporting_document_rem_3_0_1",
+      "name": "Correlaciones y cuadres FIN · REM 3.0.1",
+      "category": "Entidades de crédito",
+      "sourceUrl": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/remuneracion/Circular_2_2016/Correlaciones_REM_FIN.pdf",
+      "files": [
+        {
+          "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/remuneracion/Circular_2_2016/Correlaciones_REM_FIN.pdf",
+          "label": "Correlaciones y cuadres FIN · REM 3.0.1",
+          "fileType": "pdf",
+          "lastModified": "Mon, 06 Jun 2022 06:55:50 GMT",
+          "contentLength": 955460,
+          "etag": "\"e9444-5e0c1f661d686\"",
+          "isUpdatedSinceLastCheck": false
+        }
+      ],
+      "scrapedAt": "2026-12-11T09:59:38.728Z",
+      "hasUpdates": false
+    },
+    {
+      "id": "estado_ix_informacion_sobre_la_estructura_de_capital",
+      "name": "Estado IX Información sobre la estructura de capital",
+      "category": "Sociedades de tasación",
+      "sourceUrl": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/sociedades-tasacion/informacion-estructura-capital/estado_ix_infor_307716aecc71281.html",
+      "files": [
+        {
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Informacion_a_remitir.xlsx",
+          "label": "Información a remitir (28 KB)",
+          "fileType": "excel"
+        },
+        {
+          "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Cuadres.pdf",
+          "label": "Correlaciones y cuadres (162 KB)",
+          "fileType": "pdf"
+        }
+      ],
+      "scrapedAt": "2026-12-15T10:01:54Z",
       "hasUpdates": false
     }
   ],

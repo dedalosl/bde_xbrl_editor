@@ -1,0 +1,417 @@
+{
+  "eba_corep_4.2": {
+    "status": "vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/ebacrr_corep/4.2/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-fondos-propios-requisitos",
+        "entryPoints": [
+          "solv_iii"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_fondos_propios/Informacion_sobre_fondos_propios_y_requisitos_de_fondos_propios.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_fondos_propios/Informacion_sobre_fondos_propios_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_III_correlaciones_y_cuadres.xlsx"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-ratio-apalancamiento",
+        "entryPoints": [
+          "solv_lr"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/Plantillas_de_Ratio_de_Apalancamiento.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/Ratio_de_Apalancamiento_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/informacion_del_ratio/SOLV_LR_correlaciones_y_cuadres.xlsx"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-parametros-control-adicionales-efectos-informacion-liquidez",
+        "entryPoints": [
+          "solv_alm"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Plantillas_de_Parametros_control_liquidez.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez_Codificacion_RC.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_parametros/Ficheros/Parametros_control_liquidez__Codificacion_FIN.pdf"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-grandes-exposiciones-riesgo-concentracion",
+        "entryPoints": [
+          "solv_ggee"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_grandes_exposiciones/Plantillas_de_Grandes_Exposiciones.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_sobre_grandes_exposiciones/Grandes_Exposiciones_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_GGEE_corelaciones_y_cuadres.xlsx"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-los-requisitos-especificos-de-presentacion-de-informacion-por-riesgo-de-mercado.html",
+        "entryPoints": [
+          "solv_frtb"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Requisitos_especificos_de_informacion_por_riesgo_de_mercado.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/Informacion_a_remitir_sobre_Informacion_por_Riesgo_de_mercado.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/ficheros/es/SOLV_FRTB_correlaciones_y_cuadres.xlsx"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-ratio-cobertura-liquidez",
+        "entryPoints": [
+          "solv_lcrda"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Plantillas_Ratio_Cobertura_Liquidez.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Ratio_de_Cobertura_de_liquidez_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Correlaciones_LCRDA_RC.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_cobertura/Ficheros/Correlaciones_LCRDA_FIN.pdf"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/informacion-sobre-supervision-entidades/informacion-sobre-financiacion-estable-neta",
+        "entryPoints": [
+          "solv_nsfr"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/Plantillas_Financiacion_Estable_Neta.pdf"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/Plantillas_Financiacion_Estable_Neta_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_supervision/inf_financiacion_est/SOLV_NSFR_correlaciones_y_cuadres.xlsx"
+          }
+        ]
+      }
+    ]
+  },
+  "rem-4.2": {
+    "status": "vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/ebacrr_rem/4.2/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion",
+        "entryPoints": [
+          "solv_rmbm"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMBM.pdf",
+            "contentLength": 90627,
+            "lastModified": "Tue, 14 Nov 2023 16:31:05 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-de-espana-eba_gl_2023_08-impresos-y-documentos-relacionados/solv_rmdvinformacion",
+        "entryPoints": [
+          "solv_rmdv"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_a_reportar.pdf",
+            "contentLength": 147301,
+            "lastModified": "Mon, 30 Sep 2024 14:42:16 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmgap-informacion",
+        "entryPoints": [
+          "solv_rmgap"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMGAP.pdf",
+            "contentLength": 83117,
+            "lastModified": "Tue, 14 Nov 2023 15:26:05 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion",
+        "entryPoints": [
+          "solv_rmhe",
+          "solv_rmhei"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMHE.pdf",
+            "contentLength": 87438,
+            "lastModified": "Tue, 14 Nov 2023 16:32:14 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhr-informacion",
+        "entryPoints": [
+          "solv_rmhr"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Relacion_y_frecuencia_de_los_estados_de_Remuneracion_SOLV_RMHR.pdf",
+            "contentLength": 82000,
+            "lastModified": "Tue, 14 Nov 2023 15:45:27 GMT"
+          }
+        ]
+      }
+    ]
+  },
+  "rem_3.2.2": {
+    "status": "no-vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmbm-informacion",
+        "entryPoints": [
+          "solv_rmbm"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMBM_Codificacion_RC.pdf",
+            "contentLength": 699209,
+            "lastModified": "Tue, 21 May 2024 14:03:20 GMT"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMBM_Codificacion_FIN.pdf",
+            "contentLength": 705668,
+            "lastModified": "Tue, 21 May 2024 14:03:20 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmgap-informacion",
+        "entryPoints": [
+          "solv_rmgap"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMGAP_Codificacion_RC.pdf",
+            "contentLength": 609436,
+            "lastModified": "Tue, 21 May 2024 14:04:20 GMT"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMGAP_Codificacion_FIN.pdf",
+            "contentLength": 609575,
+            "lastModified": "Tue, 21 May 2024 14:04:20 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhe-informacion",
+        "entryPoints": [
+          "solv_rmhe"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_RC.pdf",
+            "contentLength": 423871,
+            "lastModified": "Tue, 21 May 2024 14:05:20 GMT"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHE_Codificacion_FIN.pdf",
+            "contentLength": 665525,
+            "lastModified": "Tue, 21 May 2024 14:05:20 GMT"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/remuneracion/informacion-al-banco-c2/solv-rmhr-informacion",
+        "entryPoints": [
+          "solv_rmhr"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHR_Codificacion_RC.pdf",
+            "contentLength": 460199,
+            "lastModified": "Tue, 21 May 2024 14:06:28 GMT"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Correlaciones_Remuneracion_SOLV_RMHR_Codificacion_FIN.pdf",
+            "contentLength": 460624,
+            "lastModified": "Tue, 21 May 2024 14:06:28 GMT"
+          }
+        ]
+      }
+    ]
+  },
+  "es-be-mir-dic-2014": {
+    "status": "vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/mir/2014/2014-12-01/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos",
+        "entryPoints": [
+          "ind_tip"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Tipos_interes_Cuadres.pdf"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i1-2173__tipos__37f716aecc71281.html",
+        "entryPoints": [
+          "ind_tip"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I1.a.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I1.b.xlsx"
+          }
+        ]
+      },
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-para-bce/informacion-tipos-interes-ifm/impresos-y-documentos/i2-2175__tipos__cef716aecc71281.html",
+        "entryPoints": [
+          "ind_tip"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I2.a.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbde/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/inf_bce/inf_tipos/ficheros/Estado_I2.b.xlsx"
+          }
+        ]
+      }
+    ]
+  },
+  "ec_tas_ecm_2024-12": {
+    "status": "vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/ec/circ_tas_ecm/2024-12-01/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/sociedades-tasacion/informacion-estructura-capital/estado_ix_infor_307716aecc71281.html",
+        "entryPoints": [
+          "ec_tas_ecm"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Informacion_a_remitir.xlsx"
+          },
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuHorizontal/entidades-profesionales/supervision/Informacion_financiera_remitir/ECAP_Cuadres.pdf"
+          }
+        ]
+      }
+    ]
+  },
+  "finrep_ind_2021-06": {
+    "status": "no-vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/finrep_ind/circ-4-2017/2021-06-01/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes",
+        "entryPoints": [
+          "finrep_ind"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_FINREP_FI_1_FI_45_Informacion_a_remitir.xlsx",
+            "contentLength": 994953,
+            "lastModified": "Thu, 05 Feb 2026 13:47:13 GMT"
+          }
+        ]
+      }
+    ]
+  },
+  "reservados_m_2022_01": {
+    "status": "no-vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/reserv_m/circ-4-2017/2022-01-01/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes",
+        "entryPoints": [
+          "fi_m1",
+          "fi_m2",
+          "fi_m5"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_mensuales_Informacion_a_remitir.xlsx",
+            "contentLength": 476615,
+            "lastModified": "Thu, 05 Feb 2026 13:47:13 GMT"
+          }
+        ]
+      }
+    ]
+  },
+  "reservados_t_2022-03": {
+    "status": "no-vigente",
+    "xsdRoot": "/es/fr/xbrl/fws/reserv_t/circ-4-2017/2022-03-01/mod/",
+    "pages": [
+      {
+        "url": "https://www.bde.es/wbe/es/punto-informacion/contenidos/informacion-financiera-a-remitir-entidades-supervisadas/entidades-credito/informacion-periodica-entidades-credito/contabilidad/historico-circular-4-2017-impresos-no-vigentes",
+        "entryPoints": [
+          "fi_t1",
+          "fi_t2",
+          "fi_t3",
+          "fi_t4",
+          "fi_t5",
+          "fi_t6",
+          "fi_t7",
+          "fi_t8",
+          "fi_t10",
+          "fi_t11",
+          "fi_t12"
+        ],
+        "files": [
+          {
+            "url": "https://www.bde.es/f/webbe/INF/MenuVertical/Supervision/Normativa_y_criterios/informacion/contabilidad/informacion_4_2017/FI_Reservados_individuales_Trimestrales_Informacion_a_remitir.xlsx",
+            "contentLength": 1262203,
+            "lastModified": "Thu, 05 Feb 2026 13:47:12 GMT"
+          }
+        ]
+      }
+    ]
+  }
+}

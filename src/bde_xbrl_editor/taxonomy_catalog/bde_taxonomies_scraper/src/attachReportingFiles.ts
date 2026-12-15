@@ -1,4 +1,4 @@
-import { ReportingModule, Taxonomy } from './types';
+import { ModuleFile, ReportingModule, Taxonomy } from './types';
 
 // null suppresses a known unrelated match when the correct module is unavailable.
 export const reportingModuleOverrides = new Map<string, string | null>(
@@ -7,6 +7,83 @@ export const reportingModuleOverrides = new Map<string, string | null>(
 
 type ReviewedFile = { url: string; contentLength: number; lastModified: string; labelPrefix?: string; standaloneLabel?: string };
 const reviewedEditionFiles: Record<string, ReviewedFile[]> = require('../data/reportingEditionFiles.json');
+
+type DocumentRule = { url: string; contentLength?: number; lastModified?: string };
+type ReportingScope = {
+  status: Taxonomy['status'];
+  xsdRoot: string;
+  pages: { url: string; entryPoints: string[]; files: DocumentRule[] }[];
+};
+const scopes = new Map<string, ReportingScope>(Object.entries(require('../data/reportingScopes.json')));
+export const scopedPageUrls = new Set(
+  [...scopes.values()].flatMap(scope => scope.pages.map(page => page.url))
+);
+
+function entryPath(url: string): string {
+  try {
+    const parsed = new URL(url);
+    if (['https://www.bde.es', 'http://www.bde.es'].includes(parsed.origin)) return parsed.pathname;
+  } catch {
+    // Missing or malformed entry points are not evidence of an edition.
+  }
+  return '';
+}
+
+function scopeKey(taxonomy: Taxonomy): string | undefined {
+  const keys = taxonomyKeys(taxonomy);
+  const named = keys.find(key => scopes.has(key));
+  if (named || keys.some(key => reportingModuleOverrides.has(key))) return named;
+  // The BdE can rename a card. Require all its XSDs to identify one reviewed
+  // edition, never just a shared basename such as solv_lr.xsd.
+  const paths = taxonomy.entryPoints.map(ep => entryPath(ep.url));
+  if (!paths.length) return undefined;
+  const candidates = [...scopes].filter(([, scope]) =>
+    paths.every(path => path.startsWith(scope.xsdRoot))
+  );
+  return candidates.length === 1 ? candidates[0][0] : undefined;
+}
+
+function matchesRevision(file: ModuleFile, rule: DocumentRule): boolean {
+  if (rule.contentLength === undefined && rule.lastModified === undefined) return true;
+  return file.contentLength === rule.contentLength && !!file.lastModified && !!rule.lastModified &&
+    Math.abs(Date.parse(file.lastModified) - Date.parse(rule.lastModified)) <= 2000;
+}
+
+// One edition can use several pages, and one page can contain several editions.
+// Both the XSD and the download must belong to the same reviewed scope.
+function scopedFiles(
+  taxonomy: Taxonomy, scope: ReportingScope, byPage: Map<string, ReportingModule>
+): ModuleFile[] {
+  if (taxonomy.status !== scope.status) return [];
+  const entries = new Map<string, string>();
+  for (const ep of taxonomy.entryPoints) {
+    const path = entryPath(ep.url);
+    if (!path.startsWith(scope.xsdRoot)) continue;
+    const code = path.slice(scope.xsdRoot.length).match(/^([\w-]+)\.xsd$/i)?.[1];
+    if (code) entries.set(code.toLowerCase(), ep.url);
+  }
+  const files = new Map<string, ModuleFile>();
+  for (const page of scope.pages) {
+    const module = byPage.get(page.url);
+    const codes = page.entryPoints.filter(code => entries.has(code));
+    if (!module || !codes.length) continue;
+    const entryPointUrls = codes.map(code => entries.get(code)!);
+    for (const rule of page.files) {
+      const file = module.files.find(item => item.url === rule.url);
+      if (!file || !matchesRevision(file, rule)) continue;
+      const previous = files.get(file.url);
+      if (previous) {
+        previous.entryPointUrls = [...new Set([...previous.entryPointUrls!, ...entryPointUrls])];
+        continue;
+      }
+      const prefix = scope.pages.length > 1 ? codes.join(' / ').toUpperCase() + ': ' : '';
+      files.set(file.url, {
+        ...file, label: prefix + file.label, sourcePageUrl: module.sourceUrl, entryPointUrls,
+      });
+    }
+  }
+  return [...files.values()];
+}
 
 // Only edition-pinned direct documents may bypass HTML module discovery.
 const standaloneReportingFiles = new Map(
@@ -51,9 +128,7 @@ function filesForEdition(taxonomy: Taxonomy, module: ReportingModule): Reporting
     const expected = reviewed.get(file.url);
     // URLs can be reused for a different edition. If the published revision
     // changes or metadata cannot be verified, require a fresh review.
-    if (!expected || file.contentLength !== expected.contentLength ||
-        !file.lastModified ||
-        !(Math.abs(Date.parse(file.lastModified) - Date.parse(expected.lastModified)) <= 2000)) {
+    if (!expected || !matchesRevision(file, expected)) {
       return [];
     }
     return [expected.labelPrefix ? { ...file, label: `${expected.labelPrefix}: ${file.label}` } : file];
@@ -191,7 +266,9 @@ function statusCompatible(taxonomy: Taxonomy, module: ReportingModule): boolean 
 }
 
 function matchScore(taxonomy: Taxonomy, module: ReportingModule): number {
-  if (standaloneReportingFile(module.sourceUrl)) return 0;
+  // A page verified for specific XSDs must not leak into unrelated cards via title matches.
+  if (standaloneReportingFile(module.sourceUrl) ||
+      scopedPageUrls.has(module.sourceUrl.replace(/\/+$/, ''))) return 0;
   if (!statusCompatible(taxonomy, module) || !reportingFamilyCompatible(taxonomy, module)) return 0;
 
   const tokens = extractTaxonomyTokens(taxonomy);
@@ -304,10 +381,19 @@ function findReportingModule(
 }
 
 export function attachReportingFiles(taxonomies: Taxonomy[], modules: ReportingModule[]): void {
+  const byPage = new Map(modules.map(module => [module.sourceUrl.replace(/\/+$/, ''), module]));
   for (const taxonomy of taxonomies) {
-    const module = findReportingModule(taxonomy, modules);
-    taxonomy.reportingFiles = module ? filesForEdition(taxonomy, module) : [];
-    taxonomy.reportingModuleUrl = taxonomy.reportingFiles.length ? module?.sourceUrl : undefined;
+    const key = scopeKey(taxonomy);
+    if (key) {
+      taxonomy.reportingScope = key;
+      taxonomy.reportingFiles = scopedFiles(taxonomy, scopes.get(key)!, byPage);
+      taxonomy.reportingModuleUrl = taxonomy.reportingFiles[0]?.sourcePageUrl;
+    } else {
+      delete taxonomy.reportingScope;
+      const module = findReportingModule(taxonomy, modules);
+      taxonomy.reportingFiles = module ? filesForEdition(taxonomy, module) : [];
+      taxonomy.reportingModuleUrl = taxonomy.reportingFiles.length ? module?.sourceUrl : undefined;
+    }
     taxonomy.hasReportingFileUpdates = taxonomy.reportingFiles.some(
       (file) => file.isUpdatedSinceLastCheck
     );

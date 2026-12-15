@@ -22,10 +22,12 @@ const solvency = {
   name:'Solvencia y adecuación de capital de los establecimientos financieros de crédito',
   files:[{url:'https://www.bde.es/capital.pdf'}],
 };
+const remScope = require('../data/reportingScopes.json')['rem_3.2.2'];
+const rmhe = remScope.pages.find(page => page.entryPoints.includes('solv_rmhe'));
 const remuneration = {
-  sourceUrl: reportingModuleOverrides.get('rem_3.2.2'),
+  sourceUrl: rmhe.url,
   name:'Remuneración de las personas con alta remuneración',
-  files:[...documents('rem_3.2.2'), {url:'https://www.bde.es/unversioned.xlsx'}],
+  files:[...rmhe.files.map(file=>({...file,label:'Cuadres'})), {url:'https://www.bde.es/unversioned.xlsx'}],
 };
 
 test('RESOL editions get only documents naming that edition, never SEPA', () => {
@@ -43,10 +45,12 @@ test('historic REM 3.0.1 and EBA RES 3.2.1 do not inherit modern or unrelated fi
   assert.deepEqual(cases.map(t=>t.reportingFiles),[[],[]]);
 });
 
-test('REM 3.2.2 only receives the confirmed SOLV_RMHE PDF scopes', () => {
+test('REM 3.2.2 only receives the confirmed PDFs when only SOLV_RMHE is available', () => {
   const item=tax('Remuneración (REM_3.2.2)','rem');
+  item.status = 'no-vigente';
+  item.entryPoints = [{url:'http://www.bde.es/es/fr/xbrl/fws/ebacrr_rem/gl-2022-06/2022-09-30/mod/solv_rmhe.xsd'}];
   attachReportingFiles([item],[solvency,remuneration]);
-  assert.deepEqual(item.reportingFiles.map(f=>f.url),documents('rem_3.2.2').map(f=>f.url));
+  assert.deepEqual(item.reportingFiles.map(f=>f.url),rmhe.files.map(f=>f.url));
   assert.ok(item.reportingFiles.every(f=>f.label.startsWith('SOLV_RMHE: ')));
 });
 
