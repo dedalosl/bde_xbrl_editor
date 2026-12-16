@@ -23,6 +23,7 @@ class ZAxisOption:
     member_qname: QName
     label: str
     is_used: bool = False
+    tooltip: str = ""
 
 
 @dataclass(frozen=True)
@@ -174,12 +175,11 @@ class ZAxisSelector(QWidget):
                             _USED_OPTION_COLOR if option.is_used else _MUTED_OPTION_COLOR,
                             Qt.ItemDataRole.ForegroundRole,
                         )
-                        if qname.namespace:
-                            combo.setItemData(
-                                index,
-                                _qname_tooltip(option.member_qname),
-                                Qt.ItemDataRole.ToolTipRole,
-                            )
+                        option_tooltip = option.tooltip or (
+                            _qname_tooltip(option.member_qname) if qname.namespace else ""
+                        )
+                        if option_tooltip:
+                            combo.setItemData(index, option_tooltip, Qt.ItemDataRole.ToolTipRole)
                     if selection is not None:
                         combo.setCurrentIndex(combo.findData(selection))
                     tooltip = dimension.label
@@ -187,8 +187,8 @@ class ZAxisSelector(QWidget):
                         tooltip += "\n" + _qname_tooltip(qname)
                     if selection is not None:
                         tooltip += "\n→ " + combo.currentText()
-                        if qname.namespace:
-                            tooltip += "\n" + _qname_tooltip(selection)
+                        if selected_tooltip := combo.currentData(Qt.ItemDataRole.ToolTipRole):
+                            tooltip += "\n" + selected_tooltip
                     combo.setToolTip(tooltip)
                     self._label_by_dimension[qname].setToolTip(tooltip)
                     combo.setEnabled(combo.count() > 1)
