@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import ssl
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -24,6 +25,8 @@ from bde_xbrl_editor.taxonomy.seven_zip import (
 from bde_xbrl_editor.taxonomy.zip_cache import (
     MAX_MEMBER_BYTES,
     PACKAGE_HOSTS,
+    _derived_archive,
+    _managed_archive_path,
     _safe_relative,
     expected_package_schema,
     expected_schema_path,
@@ -32,7 +35,13 @@ from bde_xbrl_editor.taxonomy.zip_cache import (
     safe_member,
 )
 from bde_xbrl_editor.taxonomy_catalog.models import ModuleFile, TaxonomyCatalogData
+from bde_xbrl_editor.taxonomy_catalog.package_history import (
+    archive_manifest,
+    prepare_history,
+    seven_zip_manifest,
+)
 
+_LOGGER = logging.getLogger(__name__)
 _MAX_PACKAGE = 10 * 1024**3
 _CHUNK = 1024**2
 _SYNC_LOCK = Lock()
@@ -92,6 +101,7 @@ def _download(
         raise ValueError("URL de paquete del BdE no reconocida.")
     temporary: Path | None = None
     derived: Path | None = None
+    history_part: Path | None = None
     try:
         report(f"Descargando del BdE: {target.name}…")
         with NamedTemporaryFile(dir=target.parent, suffix=".archive.part", delete=False) as out:
@@ -137,13 +147,52 @@ def _download(
             _validate_zip(temporary, target.name, should_cancel)
         if should_cancel():
             raise InterruptedError("Descarga cancelada.")
+        previous_path = target
+        if not target.is_file() and target.parent == managed_zip_dir():
+            previous_path = _managed_archive_path(target.name)
+        previous = None
+        baseline = "missing"
+        if previous_path.is_file():
+            report(f"Comparando paquetes: {target.name}…")
+            baseline = "unreadable"
+            try:
+                state = previous_path.stat()
+                if is_seven_zip(previous_path):
+                    # Prefer the index; fall back to metadata without inflating the old 7z.
+                    index = _derived_archive(previous_path.resolve(), state.st_size, state.st_mtime_ns)
+                    previous = (
+                        archive_manifest(index, should_cancel) if index.is_file()
+                        else seven_zip_manifest(previous_path, should_cancel)
+                    )
+                else:
+                    previous = archive_manifest(previous_path, should_cancel)
+                baseline = "available"
+            except InterruptedError:
+                raise
+            except (OSError, ValueError, BadZipFile):
+                pass
+        current = archive_manifest(derived or temporary, should_cancel)
+        history_part, history_path = prepare_history(
+            target.parent, target.name, previous, current, baseline_status=baseline,
+            url=url, etag=metadata.etag, last_modified=metadata.last_modified,
+        )
+        if should_cancel():
+            raise InterruptedError("Actualización cancelada.")
         install_managed_archive(temporary, target, derived)
+        try:
+            history_part.replace(history_path)
+        except OSError:
+            # The archive has already been installed: callers must invalidate
+            # their in-memory taxonomy cache even if the history cannot publish.
+            _LOGGER.exception("Paquete instalado; no se pudo guardar el historial de %s", target.name)
         return metadata
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
         if derived is not None:
             derived.unlink(missing_ok=True)
+        if history_part is not None:
+            history_part.unlink(missing_ok=True)
 
 
 def _validate_zip(path: Path, package: str, should_cancel: Callable[[], bool]) -> None:

@@ -339,3 +339,54 @@ def test_archive_directory_without_existing_folder_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr("bde_xbrl_editor.taxonomy.zip_cache.first_existing_cache_root", lambda: None)
     assert managed_zip_dir() == tmp_path / ".bde_xbrl_editor" / "taxonomy-zips"
+
+
+def test_package_history_compares_across_formats_and_survives_updates(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    path = tmp_path / "es-bde.zip"
+    old = {
+        "www.bde.es/es/fr/xbrl/main/tax.xsd": "<old/>",
+        "www.bde.es/es/fr/xbrl/main/old.xml": "<gone/>",
+    }
+    new = {
+        "www.bde.es/es/fr/xbrl/main/tax.xsd": "<new/>",
+        "www.bde.es/es/fr/xbrl/main/tables.xml": "<table/>",
+    }
+    path.write_bytes(_archive(old))
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.side_effect = [
+            _Response(_seven_zip(new)),
+            _Response(_archive(dict(reversed(list(new.items()))))),
+            _Response(b"invalid archive"),
+        ]
+        for previous, current in (("a", "b"), ("b", "c")):
+            assert sync_changed_packages(_data(previous), _data(current)).installed == (path.name,)
+        assert sync_changed_packages(_data("c"), _data("d")).failed
+    reports = sorted((tmp_path / "package-history").glob("*.json"))
+    assert len(reports) == 2
+    first, second = [json.loads(p.read_text()) for p in reports]
+    assert first["changes"] == {
+        "added": ["www.bde.es/es/fr/xbrl/main/tables.xml"],
+        "modified": ["www.bde.es/es/fr/xbrl/main/tax.xsd"],
+        "removed": ["www.bde.es/es/fr/xbrl/main/old.xml"],
+    }
+    assert second["changes"] == {"added": [], "modified": [], "removed": []}
+    assert first["after"] == second["before"] == second["after"]
+    assert not list((tmp_path / "package-history").glob("*.part"))
+
+
+def test_package_history_compares_older_7z_without_an_index(tmp_path, monkeypatch):
+    import json
+
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    path = tmp_path / "es-bde.zip"
+    name = "www.bde.es/es/fr/xbrl/main/tax.xsd"
+    path.write_bytes(_seven_zip({name: "<old/>"}))
+    assert not (tmp_path / ".archive-index-v1").exists()
+    with patch("bde_xbrl_editor.taxonomy_catalog.package_sync.build_opener") as opener:
+        opener.return_value.open.return_value = _Response(_archive({name: "<new/>"}))
+        assert sync_changed_packages(_data("a"), _data("b")).installed == (path.name,)
+    [report] = (tmp_path / "package-history").glob("*.json")
+    assert json.loads(report.read_text())["changes"]["modified"] == [name]
