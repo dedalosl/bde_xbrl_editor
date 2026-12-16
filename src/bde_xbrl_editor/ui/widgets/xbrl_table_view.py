@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QApplication,
     QCheckBox,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QInputDialog,
@@ -384,6 +385,7 @@ def _rows_from_instance_facts(
     instance: XbrlInstance | None,
     taxonomy: TaxonomyStructure,
     z_constraints: dict[QName, QName],
+    typed_z_values: dict[QName, str] | None = None,
 ) -> list[str]:
     if instance is None:
         return []
@@ -435,7 +437,15 @@ def _rows_from_instance_facts(
         context = instance.contexts.get(fact.context_ref)
         if context is None:
             continue
-        dims = _normalize_dims(dict(getattr(context, "dimensions", {}) or {}))
+        if typed_z_values and any(
+            _context_typed_dimension_text(context, dim) != value
+            for dim, value in typed_z_values.items()
+        ):
+            continue
+        dims = _normalize_dims({
+            dim: member for dim, member in (getattr(context, "dimensions", {}) or {}).items()
+            if dim not in (typed_z_values or {})
+        })
         if any(dims.get(dim) != member for dim, member in normalized_z_constraints.items()):
             continue
         if any(dims.get(dim) != member for dim, member in normalized_base_dims.items()):
@@ -512,6 +522,9 @@ def _rows_from_instance_aspect_dimensions(
     if instance is None or not aspect_dimensions:
         return []
 
+    typed_member = layout.active_z_member if layout.typed_z_dimensions else None
+    if typed_member is not None and not typed_member.typed_values:
+        return []
     x_concepts = {
         cell.coordinate.concept
         for row in layout.body
@@ -525,6 +538,11 @@ def _rows_from_instance_aspect_dimensions(
             continue
         context = instance.contexts.get(fact.context_ref)
         if context is None:
+            continue
+        if typed_member is not None and any(
+            _context_typed_dimension_text(context, dim) != value
+            for dim, value in typed_member.typed_values.items()
+        ):
             continue
         dims = dict(getattr(context, "dimensions", {}) or {})
         row_members: list[str] = []
@@ -725,6 +743,7 @@ def _open_row_member_options(
     instance: XbrlInstance | None,
     z_constraints: dict[QName, QName],
     open_row_members: dict[tuple[object, ...], list[str]],
+    typed_z_values: dict[QName, str] | None = None,
     current_member_clark: str | None = None,
 ) -> tuple[QName, ...]:
     dimension_clark = candidate.get("dimension_clark")
@@ -752,6 +771,7 @@ def _open_row_member_options(
             instance=instance,
             taxonomy=taxonomy,
             z_constraints=z_constraints,
+            typed_z_values=typed_z_values,
         )
     )
     used_members.update(open_row_members.get(signature, []))
@@ -800,13 +820,16 @@ def _append_open_rows_to_layout(
         fact_mapper = FactMapper(taxonomy)
 
     row_open_keys: dict[int, tuple[tuple[object, ...], str | None]] = {}
+    typed_member = layout.active_z_member if layout.typed_z_dimensions else None
+    typed_values = typed_member.typed_values if typed_member else None
 
     for candidate in candidates:
         member_clarks = list(_rows_from_instance_facts(
             candidate,
-            instance=instance,
+            instance=None if typed_member is not None and not typed_values else instance,
             taxonomy=taxonomy,
             z_constraints=layout.active_z_constraints,
+            typed_z_values=typed_values,
         ))
         member_clarks.extend(open_row_members.get(candidate["signature"], []))
         deduped_members: list[str] = []
@@ -862,6 +885,7 @@ def _append_open_rows_to_layout(
                         col_cell.accumulated_aspect_constraints,
                         layout.active_z_constraints,
                         taxonomy,
+                        typed_z_member=typed_member,
                     )
                     cell = BodyCell(
                         row_index=insert_at + inserted,
@@ -975,6 +999,7 @@ def _append_open_rows_to_layout(
                         taxonomy=taxonomy,
                         instance=instance,
                         z_constraints=layout.active_z_constraints,
+                        typed_z_values=typed_values,
                         open_row_members=open_row_members,
                         current_member_clark=member_clark if isinstance(member_clark, str) else None,
                     )
@@ -999,6 +1024,7 @@ def _append_open_rows_to_layout(
                         taxonomy=taxonomy,
                         instance=instance,
                         z_constraints=layout.active_z_constraints,
+                        typed_z_values=typed_values,
                         open_row_members=open_row_members,
                     )
                     key_cells.append(
@@ -1075,6 +1101,7 @@ def _append_open_rows_to_layout(
         body=body_rows,
         active_z_constraints=dict(layout.active_z_constraints),
         table_extended_link_role=layout_elr,
+        typed_z_dimensions=layout.typed_z_dimensions,
     ), inserted_candidates
 
 
@@ -1254,9 +1281,10 @@ def _append_open_aspect_rows_to_layout(
                 col_cell.accumulated_aspect_constraints,
                 layout.active_z_constraints,
                 taxonomy,
+                typed_z_member=layout.active_z_member if layout.typed_z_dimensions else None,
             )
-            coord.typed_dimensions = dict(selected_typed_dims)
-            coord.typed_dimension_elements = dict(selected_typed_elements)
+            coord.typed_dimensions.update(selected_typed_dims)
+            coord.typed_dimension_elements.update(selected_typed_elements)
             if is_placeholder:
                 row_cells.append(
                     BodyCell(
@@ -1308,6 +1336,7 @@ def _append_open_aspect_rows_to_layout(
             body=body_rows,
             active_z_constraints=dict(layout.active_z_constraints),
             table_extended_link_role=layout_elr,
+            typed_z_dimensions=layout.typed_z_dimensions,
         ),
         aspect_dimensions,
         True,
@@ -1924,7 +1953,7 @@ class XbrlTableView(QFrame):
         self._outer_layout.addWidget(self._error_banner)
 
         # Z-axis selector placeholder
-        self._z_selector: ZAxisSelector | None = None
+        self._z_selector: QWidget | None = None
 
         # Body QTableView
         self._body_view = QTableView(self)
@@ -1986,7 +2015,8 @@ class XbrlTableView(QFrame):
         layout = self._layout
         if (layout is None or layout.table_id != target.table_id or target.row is None or target.column is None
                 or (target.z_constraints or {}) != layout.active_z_constraints
-                or (not target.z_constraints and target.z_index != layout.active_z_index)):
+                or ((layout.typed_z_dimensions or not target.z_constraints)
+                    and target.z_index != layout.active_z_index)):
             return False
         row, column = target.row, target.column
         if row >= len(layout.body) or column >= len(layout.body[row]):
@@ -2271,6 +2301,7 @@ class XbrlTableView(QFrame):
             and self._layout is not None
             and self._layout.table_id == self._table.table_id
             and not self._active_z_constraints
+            and not self._layout.typed_z_dimensions
             and not _collect_z_dimension_candidates(self._table, self._taxonomy, self._layout)
             and not _layout_has_open_key_columns(self._layout)
         ):
@@ -2284,7 +2315,11 @@ class XbrlTableView(QFrame):
                     z_constraints=self._active_z_constraints or None,
                     language_preference=self._language_preference,
                 )
-            except (TableLayoutError, ZIndexOutOfRangeError):
+            except ZIndexOutOfRangeError:
+                if self._layout is not None and self._layout.typed_z_dimensions:
+                    self.request_table(self._table, self._taxonomy, instance)
+                return
+            except TableLayoutError:
                 return
         self._install_layout(layout)
 
@@ -2547,21 +2582,22 @@ class XbrlTableView(QFrame):
         # Update Z-axis selector
         self._clear_z_selector()
 
-        selector_dimensions, valid_combinations, legacy_map = _build_z_axis_selector_state(
-            self._table,
-            self._taxonomy,
-            layout,
-            self._instance,
-            self._language_preference,
-        )
-        self._legacy_z_index_map = legacy_map
-        if selector_dimensions:
-            self._z_selector = ZAxisSelector(
-                selector_dimensions,
-                valid_combinations=valid_combinations,
-                parent=self,
+        if layout.typed_z_dimensions and self._taxonomy is not None:
+            self._z_selector = self._build_typed_z_selector(layout, self._taxonomy)
+        else:
+            selector_dimensions, valid_combinations, legacy_map = _build_z_axis_selector_state(
+                self._table,
+                self._taxonomy,
+                layout,
+                self._instance,
+                self._language_preference,
             )
-            self._z_selector.z_selection_changed.connect(self._on_z_selector_changed)
+            self._legacy_z_index_map = legacy_map
+            if selector_dimensions:
+                selector = ZAxisSelector(selector_dimensions, valid_combinations, parent=self)
+                selector.z_selection_changed.connect(self._on_z_selector_changed)
+                self._z_selector = selector
+        if self._z_selector is not None:
             self._outer_layout.insertWidget(1, self._z_selector)
 
         # Update body model
@@ -2606,6 +2642,55 @@ class XbrlTableView(QFrame):
             self._body_view.clicked.connect(self._emit_cell_selection)
             self._cell_selection_connected = True
         self.layout_ready.emit(layout)
+
+    def _build_typed_z_selector(
+        self, layout: ComputedTableLayout, taxonomy: TaxonomyStructure,
+    ) -> QWidget:
+        selector = QWidget(self)
+        row = QHBoxLayout(selector)
+        row.setContentsMargins(16, 8, 16, 8)
+        labels = [
+            _display_qname(dim, taxonomy, self._language_preference)
+            for dim in layout.typed_z_dimensions
+        ]
+        combo = QComboBox(selector)
+        combo.setObjectName("typedZAxisSelector")
+        combo.setAccessibleName(" / ".join(labels))
+        label = CompactLabel(" / ".join(labels), selector)
+        label.setBuddy(combo)
+        tooltip = "\n".join(f"{name}: {_qname_to_clark(dim)}"
+                            for name, dim in zip(labels, layout.typed_z_dimensions, strict=True))
+        label.setToolTip(tooltip)
+        combo.setToolTip(tooltip)
+        for option in layout.z_members:
+            if not option.typed_values:
+                continue
+            combo.addItem(option.label, option.index)
+            option_tip = "\n".join(
+                f"{_qname_to_clark(dim)} = {value}"
+                for dim, value in option.typed_values.items()
+            )
+            combo.setItemData(combo.count() - 1, option_tip, Qt.ItemDataRole.ToolTipRole)
+        if combo.count():
+            combo.setCurrentIndex(combo.findData(layout.active_z_index))
+
+            def change(_index: int) -> None:
+                index = combo.currentData()
+                if index is not None:
+                    self.set_z_index(index)
+                    self.z_index_changed.emit(index)
+
+            combo.currentIndexChanged.connect(change)
+            current = combo.currentData(Qt.ItemDataRole.ToolTipRole)
+            if current:
+                combo.setToolTip(f"{tooltip}\n{current}")
+        else:
+            combo.addItem("Sin valores en la instancia" if self._language_preference[:1] == ["es"]
+                          else "No values in the instance")
+        combo.setEnabled(combo.count() > 1)
+        row.addWidget(label)
+        row.addWidget(combo, 1)
+        return selector
 
     def _on_z_selector_changed(self, assignments: dict[QName, QName]) -> None:
         if set(assignments) == {_LEGACY_Z_DIMENSION}:

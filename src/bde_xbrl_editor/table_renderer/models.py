@@ -86,6 +86,8 @@ class ZMemberOption:
     index: int
     label: str
     dimension_constraints: dict[QName, QName] = field(default_factory=dict)
+    typed_values: dict[QName, str] = field(default_factory=dict)
+    typed_elements: dict[QName, QName] = field(default_factory=dict)
 
 
 @dataclass
@@ -112,3 +114,10 @@ class ComputedTableLayout:
     body: list[list[BodyCell]]  # body[row][col]
     active_z_constraints: dict[QName, QName] = field(default_factory=dict)
     table_extended_link_role: str = ""
+    typed_z_dimensions: tuple[QName, ...] = ()
+
+    @property
+    def active_z_member(self) -> ZMemberOption | None:
+        if 0 <= self.active_z_index < len(self.z_members):
+            return self.z_members[self.active_z_index]
+        return None
