@@ -329,6 +329,18 @@ def _iter_open_row_candidates(
         if not node.is_abstract or not node.children:
             return
 
+        fixed_rows = [
+            leaf for leaf in _iter_breakdown_nodes(node)
+            if not leaf.children and not leaf.is_abstract
+        ]
+        if fixed_rows and all(
+            leaf.node_type == "rule" and (leaf.rc_code or leaf.fin_code) for leaf in fixed_rows
+        ):
+            # A hierarchy of individually coded rows is a fixed breakdown.
+            # A shared metric and a varying member do not make those rows open.
+            # Declared aspect-based rows are handled separately.
+            return
+
         leaf_constraints = _collect_descendant_leaf_constraints(node, inherited_constraints)
         if len(leaf_constraints) < 2:
             return
