@@ -337,6 +337,8 @@ class TableBodyModel(QAbstractTableModel):
             return cell.fact_value
 
         if role == CELL_CODE_ROLE:
+            if cell.cell_kind == "placeholder" and cell.coordinate.concept is not None and not cell.is_excluded:
+                return cell.cell_code
             if cell.cell_kind == "fact" and cell.is_applicable and not cell.is_excluded:
                 return cell.cell_code
             return None

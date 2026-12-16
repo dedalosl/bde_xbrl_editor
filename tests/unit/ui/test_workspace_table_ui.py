@@ -1309,6 +1309,7 @@ def test_single_root_aspect_adds_typed_key_before_first_fact_column(qtbot) -> No
                     node_type="rule",
                     label="Código LEI",
                     rc_code="010",
+                    fin_code="100",
                     aspect_constraints={"concept": str(concept)},
                 )
             ],
@@ -1330,11 +1331,15 @@ def test_single_root_aspect_adds_typed_key_before_first_fact_column(qtbot) -> No
     assert key.cell_kind == "open-key"
     assert view._body_view.model().index(0, 0).data(OPEN_KEY_ROLE)["dimension"] == dimension
     assert placeholder.cell_kind == "placeholder"
+    assert placeholder.cell_code == "0100"
+    assert key.cell_code is None
+    assert not placeholder.is_applicable
 
     assert view._handle_open_key_edit(0, 0, "Entidad A")
     key, fact = view._layout.body[0]
     assert key.open_key_text == "Entidad A"
     assert fact.cell_kind == "fact"
+    assert fact.cell_code is None
     assert fact.coordinate.concept == concept
     assert fact.coordinate.typed_dimensions == {dimension: "Entidad A"}
     assert view._layout.row_header.levels[1][0].rc_code == "999"
