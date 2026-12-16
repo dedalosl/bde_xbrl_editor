@@ -233,4 +233,4 @@ def test_opening_legacy_instance_warns_without_altering_facts(qtbot, monkeypatch
     model = TableBodyModel(layout)
     index = model.index(0, 0)
     assert index.data() == "99" and index.data(CELL_CODE_ROLE) is None
-    assert "Not reportable" in index.data(Qt.ItemDataRole.ToolTipRole)
+    assert "No declarable" in index.data(Qt.ItemDataRole.ToolTipRole)
