@@ -8,7 +8,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from lxml import etree
-from PySide6.QtCore import QEvent, QItemSelectionModel, QPoint, Qt, QThread, QTimer, Signal, Slot
+from PySide6.QtCore import (
+    QEvent,
+    QItemSelectionModel,
+    QModelIndex,
+    QPoint,
+    Qt,
+    QThread,
+    QTimer,
+    Signal,
+    Slot,
+)
 from PySide6.QtGui import QHelpEvent
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
@@ -49,7 +59,11 @@ from bde_xbrl_editor.ui.widgets.cell_edit_delegate import CellEditDelegate
 from bde_xbrl_editor.ui.widgets.column_header import MultiLevelColumnHeader
 from bde_xbrl_editor.ui.widgets.compact_label import CompactLabel
 from bde_xbrl_editor.ui.widgets.row_header import MultiLevelRowHeader
-from bde_xbrl_editor.ui.widgets.table_body_model import TableBodyModel
+from bde_xbrl_editor.ui.widgets.table_body_model import (
+    TableBodyModel,
+    cell_metadata_mode,
+    copy_cell_metadata,
+)
 from bde_xbrl_editor.ui.widgets.z_axis_selector import (
     ZAxisDimension,
     ZAxisOption,
@@ -1715,6 +1729,8 @@ def _build_z_axis_selector_state(
 class _CellInfoTooltipPopup(QWidget):
     """Small scrollable popup for rich cell metadata."""
 
+    mode_changed = Signal(bool)
+
     _MAX_WIDTH = 620
     _MAX_HEIGHT = 420
 
@@ -1751,9 +1767,21 @@ class _CellInfoTooltipPopup(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self._browser = QTextBrowser(self)
         self._browser.setOpenExternalLinks(False)
+        self._browser.setOpenLinks(False)
+        self._browser.anchorClicked.connect(self._activate_link)
         self._browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         layout.addWidget(self._browser)
+
+    def _activate_link(self, url) -> None:
+        mode = cell_metadata_mode(url)
+        if mode is None:
+            copy_cell_metadata(url)
+        else:
+            self.mode_changed.emit(mode)
+
+    def update_html(self, html: str) -> None:
+        self._browser.setHtml(html)
 
     def show_html(self, html: str, global_pos: QPoint) -> None:
         self._browser.setHtml(html)
@@ -1946,6 +1974,9 @@ class XbrlTableView(QFrame):
         )
         self._body_view.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
         self._cell_info_tooltip = _CellInfoTooltipPopup(self._body_view)
+        self._cell_info_tooltip.mode_changed.connect(self.set_cell_info_qnames)
+        self._cell_info_index = QModelIndex()
+        self._cell_info_qnames = False
         self._body_view.viewport().installEventFilter(self)
         self._outer_layout.addWidget(self._body_view, stretch=1)
 
@@ -1961,6 +1992,7 @@ class XbrlTableView(QFrame):
                 index = self._body_view.indexAt(event.pos())
                 tooltip = index.data(Qt.ItemDataRole.ToolTipRole) if index.isValid() else None
                 if isinstance(tooltip, str) and tooltip:
+                    self._cell_info_index = index
                     self.cell_info_changed.emit(tooltip)
                     QToolTip.hideText()
                     self._cell_info_tooltip.show_html(tooltip, event.globalPos())
@@ -1978,8 +2010,23 @@ class XbrlTableView(QFrame):
 
     def _emit_cell_selection(self, index) -> None:
         self.cell_selected.emit(index.row(), index.column())
+        self._cell_info_index = index
         tooltip = index.data(Qt.ItemDataRole.ToolTipRole) if index.isValid() else None
         self.cell_info_changed.emit(tooltip if isinstance(tooltip, str) else "")
+
+    def set_cell_info_qnames(self, show_qnames: bool) -> None:
+        self._cell_info_qnames = show_qnames
+        model = self._body_view.model()
+        if not isinstance(model, TableBodyModel):
+            return
+        model.show_cell_qnames = show_qnames
+        index = self._cell_info_index
+        if index.isValid():
+            html = index.data(Qt.ItemDataRole.ToolTipRole)
+            if isinstance(html, str):
+                self.cell_info_changed.emit(html)
+                if self._cell_info_tooltip.isVisible():
+                    self._cell_info_tooltip.update_html(html)
 
     def select_audit_cell(self, target) -> bool:
         """Focus a report address only if the coordinate still identifies the same cell."""
@@ -2518,6 +2565,8 @@ class XbrlTableView(QFrame):
 
     def _replace_body_model(self, model: TableBodyModel) -> None:
         previous = self._body_view.model()
+        self._cell_info_index = QModelIndex()
+        model.show_cell_qnames = self._cell_info_qnames
         self._body_view.setModel(model)
         if not isinstance(previous, TableBodyModel) or previous.parent() is not self:
             return

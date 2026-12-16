@@ -5,9 +5,10 @@ from __future__ import annotations
 import contextlib
 from html import escape
 from typing import Any
+from urllib.parse import quote, unquote
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QGuiApplication
 
 from bde_xbrl_editor.table_renderer.models import ComputedTableLayout
 from bde_xbrl_editor.ui import theme
@@ -137,14 +138,73 @@ def _html_section(title: str, rows: list[str]) -> str:
     )
 
 
-def _html_dimension_item(dimension_label: str, member_html: str, technical_detail: str) -> str:
+def _copy_link(text: str, label: str = "⧉") -> str:
     return (
-        f"<div style='border-top:1px solid {theme.BORDER}; padding:7px 0 8px;'>"
-        f"<div style='color:{theme.TEXT_MUTED}; font-weight:600; margin-bottom:3px;'>"
-        f"{escape(dimension_label)}</div>"
-        f"<div style='color:{theme.TEXT_MAIN}; margin-bottom:2px;'>{member_html}</div>"
-        f"<div style='color:{theme.TEXT_SUBTLE}; font-size:11px;'>{escape(technical_detail)}</div>"
-        "</div>"
+        f"<a href='bde-copy:{quote(text, safe='')}' "
+        f"style='color:{theme.ACCENT}; text-decoration:none;'>"
+        f"{escape(label)}</a>"
+    )
+
+
+def copy_cell_metadata(url: Any) -> None:
+    """Handle only our clipboard links; never open links from rich text."""
+    if url.scheme() != "bde-copy":
+        return
+    encoded = bytes(url.toEncoded()).decode("ascii").removeprefix("bde-copy:")
+    QGuiApplication.clipboard().setText(unquote(encoded))
+
+
+def cell_metadata_mode(url: Any) -> bool | None:
+    if url.scheme() != "bde-mode":
+        return None
+    if url.path() == "qname":
+        return True
+    if url.path() == "label":
+        return False
+    return None
+
+
+def _mode_switch(show_qnames: bool, spanish: bool) -> str:
+    controls = []
+    for mode, title, active in (
+        ("label", "Etiquetas" if spanish else "Labels", not show_qnames),
+        ("qname", "QName", show_qnames),
+    ):
+        if active:
+            controls.append(f"<b style='color:{theme.ACCENT};'>{title}</b>")
+        else:
+            controls.append(f"<a href='bde-mode:{mode}' style='color:{theme.TEXT_MUTED};'>{title}</a>")
+    return "<p style='margin:5px 0 7px;'>" + " &nbsp;|&nbsp; ".join(controls) + "</p>"
+
+
+def _technical_qname(qname: Any, *, full: bool = False) -> str:
+    local = getattr(qname, "local_name", None) or str(qname)
+    prefix = getattr(qname, "prefix", None)
+    if full:
+        namespace, marker, name = _qname_to_clark(qname).rpartition("}")
+        markup = f"{escape(namespace + marker)}<b>{escape(name)}</b>"
+    else:
+        markup = escape(f"{prefix}:{local}" if prefix else local)
+    return (
+        f"<span style='color:{theme.TEXT_SUBTLE}; font-size:11px; font-family:monospace;'>"
+        f"{markup}</span>"
+    )
+
+
+def _display_name(label: str, qname: Any, show_qnames: bool, *, bold: bool = False) -> str:
+    if show_qnames:
+        value = _technical_qname(qname, full=True)
+    else:
+        text = escape(label)
+        value = f"<b>{text}</b>" if bold else text
+    return f"{value} &nbsp;{_copy_link(_qname_to_clark(qname))}"
+
+
+def _html_dimension_item(dimension_html: str, member_html: str) -> str:
+    return (
+        f"<p style='margin:5px 0 1px; color:{theme.TEXT_MAIN};'>{dimension_html}</p>"
+        f"<p style='margin:0 0 6px 12px; color:{theme.TEXT_MAIN};'>"
+        f"<span style='color:{theme.TEXT_MUTED};'>↳</span> {member_html}</p>"
     )
 
 
@@ -159,32 +219,31 @@ def _html_block_section(title: str, blocks: list[str]) -> str:
     )
 
 
-def _html_open_dimension_item(taxonomy: Any, item: Any) -> str:
+def _html_open_dimension_item(
+    taxonomy: Any, item: Any, languages: list[str], show_qnames: bool,
+) -> str:
     if not isinstance(item, dict):
         return ""
     dim = item.get("dimension")
     if dim is None:
         return ""
-    dim_label = _resolve_label(taxonomy, dim)
+    dim = _display_name(_resolve_label(taxonomy, dim, languages), dim, show_qnames, bold=True)
     options = tuple(item.get("options") or ())
     if item.get("typed"):
         return _html_dimension_item(
-            dim_label,
-            f"<span style='color:{theme.TEXT_MUTED};'>Typed value entered by the user</span>",
-            _qname_to_clark(dim),
+            dim,
+            escape("Valor tipado sin asignar" if languages[0] == "es" else "Unassigned typed value"),
         )
     if not options:
         return _html_dimension_item(
-            dim_label,
-            f"<span style='color:{theme.TEXT_MUTED};'>No available values</span>",
-            _qname_to_clark(dim),
+            dim,
+            escape("Sin valores disponibles" if languages[0] == "es" else "No available values"),
         )
     option_lines = []
     for option in options[:_MAX_TOOLTIP_OPTIONS]:
         option_lines.append(
             "<div style='margin:1px 0;'>"
-            f"<b>{escape(_resolve_label(taxonomy, option))}</b>"
-            f"<span style='color:{theme.TEXT_SUBTLE};'> {escape(_qname_to_clark(option))}</span>"
+            f"{_display_name(_resolve_label(taxonomy, option, languages), option, show_qnames)}"
             "</div>"
         )
     remaining = len(options) - len(option_lines)
@@ -192,7 +251,7 @@ def _html_open_dimension_item(taxonomy: Any, item: Any) -> str:
         option_lines.append(
             f"<div style='color:{theme.TEXT_MUTED}; margin-top:3px;'>+ {remaining} more values</div>"
         )
-    return _html_dimension_item(dim_label, "".join(option_lines), _qname_to_clark(dim))
+    return _html_dimension_item(dim, "".join(option_lines))
 
 
 class TableBodyModel(QAbstractTableModel):
@@ -210,6 +269,7 @@ class TableBodyModel(QAbstractTableModel):
         self._formatter: Any = None  # set by XbrlTableView when taxonomy is available
         self._taxonomy: Any = None
         self._open_key_handler: Any = None
+        self.show_cell_qnames = False
 
     def set_formatter(self, formatter: Any, taxonomy: Any) -> None:
         """Inject FactFormatter for DisplayRole formatting."""
@@ -317,10 +377,19 @@ class TableBodyModel(QAbstractTableModel):
             return int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
         if role == Qt.ItemDataRole.ToolTipRole:
+            spanish = self._language_preference[:1] == ["es"]
+            show_qnames = self.show_cell_qnames
+
+            def label_for(es: str, en: str) -> str:
+                return es if spanish else en
+
             open_dimension_rows = [
-                row
+                block
                 for item in cell.open_dimension_info
-                if (row := _html_open_dimension_item(self._taxonomy, item))
+                if isinstance(item, dict)
+                and item.get("dimension") not in cell.coordinate.explicit_dimensions
+                and item.get("dimension") not in cell.coordinate.typed_dimensions
+                and (block := _html_open_dimension_item(self._taxonomy, item, self._language_preference, show_qnames))
             ]
             if cell.cell_kind == "open-key":
                 rows = []
@@ -330,8 +399,7 @@ class TableBodyModel(QAbstractTableModel):
                         _html_row(
                             "Dimension",
                             (
-                                f"<b>{escape(dim_label)}</b><br>"
-                                f"<span style='color:{theme.TEXT_SUBTLE};'>{escape(_qname_to_clark(cell.open_key_dimension))}</span>"
+                                _display_name(dim_label, cell.open_key_dimension, show_qnames, bold=True)
                             ),
                         )
                     )
@@ -341,8 +409,7 @@ class TableBodyModel(QAbstractTableModel):
                         _html_row(
                             "Selected member",
                             (
-                                f"<b>{escape(mem_label)}</b><br>"
-                                f"<span style='color:{theme.TEXT_SUBTLE};'>{escape(_qname_to_clark(cell.open_key_member))}</span>"
+                                _display_name(mem_label, cell.open_key_member, show_qnames, bold=True)
                             ),
                         )
                     )
@@ -371,12 +438,15 @@ class TableBodyModel(QAbstractTableModel):
                     f"<div style='background:{theme.SURFACE_BG}; color:{theme.TEXT_MAIN}; "
                     f"border:1px solid {theme.BORDER}; padding:8px; min-width:280px;'>"
                     f"<div style='font-size:13px; font-weight:700; margin-bottom:4px;'>Open Row Key</div>"
-                    f"{_html_section('Selection', rows)}"
+                    f"{_mode_switch(show_qnames, spanish)}"
+                    f"{_html_section(label_for('Selección', 'Selection'), rows)}"
                     f"{_html_block_section('Open Dimensions', open_dimension_rows)}"
                     "</div></qt>"
                 )
             coord = cell.coordinate
             concept_rows = []
+            copy_lines: list[str] = []
+            metric_meta: list[str] = []
             if coord.concept is not None:
                 label = ""
                 if self._taxonomy is not None:
@@ -390,21 +460,17 @@ class TableBodyModel(QAbstractTableModel):
                         data_type = getattr(concept_def, "data_type", None)
                         period_type = getattr(concept_def, "period_type", None)
                         balance = getattr(concept_def, "balance", None)
+                copy_lines.append(f"{label_for('Métrica', 'Metric')}: {_qname_to_clark(coord.concept)}")
                 concept_rows.append(
-                    _html_row(
-                        "Metric",
-                        (
-                            f"<b>{escape(label or str(coord.concept))}</b><br>"
-                            f"<span style='color:{theme.TEXT_SUBTLE};'>{escape(_qname_to_clark(coord.concept))}</span>"
-                        ),
-                    )
+                    f"<p style='margin:2px 0 3px;'>"
+                    f"{_display_name(label or str(coord.concept), coord.concept, show_qnames, bold=True)}</p>"
                 )
                 if data_type:
-                    concept_rows.append(_html_row("Data type", escape(_qname_to_clark(data_type))))
+                    metric_meta.append(_technical_qname(data_type, full=show_qnames))
                 if period_type:
-                    concept_rows.append(_html_row("Period type", escape(str(period_type))))
+                    metric_meta.append(escape({"instant": "Instante", "duration": "Duración"}.get(period_type, period_type) if spanish else period_type))
                 if balance:
-                    concept_rows.append(_html_row("Balance", escape(str(balance))))
+                    metric_meta.append(escape({"debit": "Debe", "credit": "Haber"}.get(balance, balance) if spanish else balance))
 
             dimension_rows = []
             if coord.explicit_dimensions:
@@ -413,23 +479,26 @@ class TableBodyModel(QAbstractTableModel):
                     mem_label = _resolve_label(self._taxonomy, mem, self._language_preference)
                     dimension_rows.append(
                         _html_dimension_item(
-                            dim_label,
-                            f"<b>{escape(mem_label)}</b>",
-                            f"{_qname_to_clark(dim)} = {_qname_to_clark(mem)}",
+                            _display_name(dim_label, dim, show_qnames, bold=True),
+                            _display_name(mem_label, mem, show_qnames),
                         )
                     )
+                    copy_lines.append(f"{_qname_to_clark(dim)} = {_qname_to_clark(mem)}")
             if coord.typed_dimensions:
                 for dim, value in coord.typed_dimensions.items():
                     dim_label = _resolve_label(self._taxonomy, dim, self._language_preference)
                     typed_element = (coord.typed_dimension_elements or {}).get(dim)
-                    detail = f"{_qname_to_clark(dim)}"
+                    shown = f"<b>{escape(str(value))}</b> · {label_for('Valor tipado', 'Typed value')}"
+                    copied = f"{_qname_to_clark(dim)} = {value}"
                     if typed_element is not None:
-                        detail += f" = {_qname_to_clark(typed_element)}"
-                    dimension_rows.append(
-                        _html_dimension_item(dim_label, escape(str(value)), detail)
-                    )
-            if not dimension_rows:
-                dimension_rows.extend(open_dimension_rows)
+                        if show_qnames:
+                            shown += f" &nbsp;{_technical_qname(typed_element, full=True)}"
+                        copied += f" ({_qname_to_clark(typed_element)})"
+                    dimension_rows.append(_html_dimension_item(
+                        _display_name(dim_label, dim, show_qnames, bold=True), shown,
+                    ))
+                    copy_lines.append(copied)
+            dimension_rows.extend(open_dimension_rows)
 
             allowed_rows = []
             if cell.fact_options:
@@ -440,16 +509,10 @@ class TableBodyModel(QAbstractTableModel):
                     qname = _parse_option_qname(option_text, self._taxonomy)
                     if qname is not None:
                         label = _resolve_label(self._taxonomy, qname, self._language_preference)
-                        detail = _qname_to_clark(qname)
+                        option_html = _display_name(label, qname, show_qnames)
                     else:
-                        label = _display_raw_option(option_text)
-                        detail = option_text
-                    option_items.append(
-                        "<div style='margin:1px 0;'>"
-                        f"<b>{escape(label)}</b>"
-                        f"<span style='color:{theme.TEXT_SUBTLE};'> {escape(detail)}</span>"
-                        "</div>"
-                    )
+                        option_html = escape(option_text if show_qnames else _display_raw_option(option_text))
+                    option_items.append(f"<div style='margin:1px 0;'>{option_html}</div>")
                 remaining = len(cell.fact_options) - len(visible_options)
                 if remaining > 0:
                     option_items.append(
@@ -460,26 +523,41 @@ class TableBodyModel(QAbstractTableModel):
 
             context_rows = []
             if cell.dimensional_issue:
-                context_rows.append(_html_row("Not reportable", escape(cell.dimensional_issue)))
+                context_rows.append(_html_row(label_for("No declarable", "Not reportable"), escape(cell.dimensional_issue)))
             if coord.period_override is not None:
-                context_rows.append(_html_row("Period", escape(str(coord.period_override))))
+                context_rows.append(_html_row(label_for("Periodo", "Period"), escape(str(coord.period_override))))
 
             sections = "".join(
                 [
-                    _html_section("Concept", concept_rows),
-                    _html_block_section("Dimensions", dimension_rows),
-                    _html_section("Allowed Values", allowed_rows),
-                    _html_section("Context", context_rows),
+                    _html_block_section(label_for("Métrica", "Metric"), concept_rows),
+                    (f"<p style='color:{theme.TEXT_SUBTLE}; font-size:11px;'>"
+                     + " · ".join(metric_meta) + "</p>") if metric_meta else "",
+                    _html_block_section(label_for("Dimensiones", "Dimensions"), dimension_rows),
+                    _html_section(label_for("Valores admitidos", "Allowed Values"), allowed_rows),
+                    _html_section(label_for("Contexto", "Context"), context_rows),
                 ]
             )
             if not sections:
                 return None
+            row_levels = self._layout.row_header.levels
+            col_levels = self._layout.column_header.ordered_leaves
+            row_code = row_levels[row][0].rc_code if row < len(row_levels) and row_levels[row] else None
+            col_code = col_levels[col].rc_code if col < len(col_levels) else None
+            address = " · ".join(
+                f"{name} {code}" for name, code in (
+                    (label_for("Fila", "Row"), row_code), (label_for("Columna", "Column"), col_code),
+                ) if code
+            )
+            heading = label_for("Casilla", "Cell") + f" {cell.cell_code}" if (
+                cell.cell_code and cell.is_applicable and not cell.is_excluded
+            ) else label_for("Detalle de casilla", "Cell details")
+            copy_all = _copy_link("\n".join(copy_lines), label_for("⧉ Copiar", "⧉ Copy")) if copy_lines else ""
             return (
                 "<qt>"
-                f"<div style='background:{theme.SURFACE_BG}; color:{theme.TEXT_MAIN}; "
-                f"border:1px solid {theme.BORDER}; padding:9px; min-width:360px; max-width:680px;'>"
-                f"<div style='font-size:13px; font-weight:700; margin-bottom:4px;'>Cell Information</div>"
-                f"{sections}"
+                f"<div style='background:{theme.SURFACE_BG}; color:{theme.TEXT_MAIN};'>"
+                f"<p style='margin:0 0 3px; font-size:13px;'><b>{escape(heading)}</b> &nbsp;{copy_all}</p>"
+                f"<p style='margin:0; color:{theme.TEXT_MUTED};'>{escape(address)}</p>"
+                f"{_mode_switch(show_qnames, spanish)}{sections}"
                 "</div></qt>"
             )
 

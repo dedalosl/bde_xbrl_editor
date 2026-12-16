@@ -883,6 +883,7 @@ class MainWindow(QMainWindow):
         self._connect_document_signal(self._table_view.layout_ready, self._table_view, "_on_table_layout_ready")
         self._connect_document_signal(self._table_view.instance_changed, self._table_view, "_on_changes_made")
         self._table_view.cell_info_changed.connect(self._on_cell_info_changed)
+        self._sidebar.cell_info_mode_changed.connect(self._table_view.set_cell_info_qnames)
 
         splitter = QSplitter(self)
         splitter.addWidget(self._sidebar)
@@ -1412,6 +1413,9 @@ class MainWindow(QMainWindow):
         self._connect_document_signal(self._sidebar.table_selected, self._sidebar, "_on_table_selected")
         self._connect_document_signal(self._sidebar.width_changed, self._sidebar, "_on_sidebar_width_changed")
         self._sidebar.set_instance(instance, self._current_taxonomy, self._editor)
+        self._table_view.set_language_preference(self._current_language_preference())
+        self._table_view.cell_info_changed.connect(self._on_cell_info_changed)
+        self._sidebar.cell_info_mode_changed.connect(self._table_view.set_cell_info_qnames)
         self._table_view.set_editing_enabled(enable_editing)
         self._sidebar.set_instance_editing_enabled(self._table_view.editing_enabled)
 

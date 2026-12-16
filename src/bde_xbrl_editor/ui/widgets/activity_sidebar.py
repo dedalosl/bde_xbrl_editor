@@ -38,6 +38,7 @@ from bde_xbrl_editor.taxonomy.models import (
     ValueAssertionDefinition,
 )
 from bde_xbrl_editor.ui import theme
+from bde_xbrl_editor.ui.widgets.table_body_model import cell_metadata_mode, copy_cell_metadata
 from bde_xbrl_editor.validation.formula.details import (
     build_formula_display_details,
     format_assertion_expression,
@@ -357,8 +358,39 @@ class _DtsFilesPanel(QWidget):
 # Panel: Tables
 # ---------------------------------------------------------------------------
 
+class _CellMetadataBrowser(QTextBrowser):
+    mode_changed = Signal(bool)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setOpenExternalLinks(False)
+        self.setOpenLinks(False)
+        self.anchorClicked.connect(self._activate_link)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setStyleSheet(
+            f"QTextBrowser {{ border: none; background: {theme.SURFACE_BG}; color: {theme.TEXT_MAIN}; }}"
+        )
+        self.set_metadata(None)
+
+    def _activate_link(self, url) -> None:
+        mode = cell_metadata_mode(url)
+        if mode is None:
+            copy_cell_metadata(url)
+        else:
+            self.mode_changed.emit(mode)
+
+    def set_metadata(self, html: str | None) -> None:
+        self.setHtml(html or (
+            f"<div style='color:{theme.TEXT_SUBTLE}; padding:8px;'>"
+            "Selecciona una casilla para ver sus detalles.</div>"
+        ))
+
+
 class _TablesPanel(QWidget):
     table_selected = Signal(object)  # TableDefinitionPWD
+
+    cell_info_mode_changed = Signal(bool)
 
     def __init__(self, taxonomy: TaxonomyStructure, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -390,18 +422,10 @@ class _TablesPanel(QWidget):
         info_section = _CollapsibleSection("Taxonomy info", info_widget, expanded=False)
         layout.addWidget(info_section)
 
-        self._cell_info_browser = QTextBrowser()
-        self._cell_info_browser.setOpenExternalLinks(False)
-        self._cell_info_browser.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._cell_info_browser.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        self._cell_info_browser.setHtml(
-            f"<div style='color:{theme.TEXT_SUBTLE}; padding:8px;'>Select a table cell to inspect its metadata.</div>"
-        )
-        self._cell_info_browser.setStyleSheet(
-            f"QTextBrowser {{ border: none; background: {theme.SURFACE_BG}; color: {theme.TEXT_MAIN}; }}"
-        )
+        self._cell_info_browser = _CellMetadataBrowser()
+        self._cell_info_browser.mode_changed.connect(self.cell_info_mode_changed)
         cell_info_section = _CollapsibleSection(
-            "Cell info",
+            "Detalle de casilla",
             self._cell_info_browser,
             expanded=False,
             body_stretch=1,
@@ -446,12 +470,7 @@ class _TablesPanel(QWidget):
                 self._list.setCurrentItem(item)
 
     def set_cell_info_html(self, html: str | None) -> None:
-        if html:
-            self._cell_info_browser.setHtml(html)
-        else:
-            self._cell_info_browser.setHtml(
-                f"<div style='color:{theme.TEXT_SUBTLE}; padding:8px;'>Select a table cell to inspect its metadata.</div>"
-            )
+        self._cell_info_browser.set_metadata(html)
 
     @staticmethod
     def _build_info_widget(meta: object, taxonomy: TaxonomyStructure) -> QWidget:
@@ -820,6 +839,8 @@ class _InstancePanel(QWidget):
 
     table_selected = Signal(object)  # TableDefinitionPWD
 
+    cell_info_mode_changed = Signal(bool)
+
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._instance = None
@@ -907,6 +928,12 @@ class _InstancePanel(QWidget):
             "Tables", tables_body, expanded=True
         )
         layout.addWidget(self._tables_section, stretch=1)
+        self._cell_info_browser = _CellMetadataBrowser()
+        self._cell_info_browser.mode_changed.connect(self.cell_info_mode_changed)
+        layout.addWidget(
+            _CollapsibleSection("Detalle de casilla", self._cell_info_browser, expanded=False, body_stretch=1),
+            stretch=1,
+        )
 
         self._table_map: dict[str, object] = {}
         self._table_entries: list[tuple[object, bool]] = []
@@ -914,6 +941,9 @@ class _InstancePanel(QWidget):
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    def set_cell_info_html(self, html: str | None) -> None:
+        self._cell_info_browser.set_metadata(html)
 
     def populate(self, instance: object, taxonomy: object) -> None:
         """Fill the panel with data from *instance* and *taxonomy*."""
@@ -1276,6 +1306,8 @@ class ActivitySidebar(QWidget):
     width_changed = Signal(int)
     validation_workspace_changed = Signal(bool)
 
+    cell_info_mode_changed = Signal(bool)
+
     def __init__(
         self,
         taxonomy: TaxonomyStructure,
@@ -1355,10 +1387,12 @@ class ActivitySidebar(QWidget):
         self._tables_panel = _TablesPanel(taxonomy) if 1 in self._visible_indexes else None
         if self._tables_panel is not None:
             self._tables_panel.table_selected.connect(self.table_selected)
+            self._tables_panel.cell_info_mode_changed.connect(self.cell_info_mode_changed)
 
         self._instance_panel = _InstancePanel() if 3 in self._visible_indexes else None
         if self._instance_panel is not None:
             self._instance_panel.table_selected.connect(self.table_selected)
+            self._instance_panel.cell_info_mode_changed.connect(self.cell_info_mode_changed)
 
         taxonomy_widget = _TaxonomyPanel(taxonomy) if 0 in self._visible_indexes else QWidget()
         tables_widget = self._tables_panel or QWidget()
@@ -1561,6 +1595,8 @@ class ActivitySidebar(QWidget):
     def set_cell_info_html(self, html: str | None) -> None:
         if self._tables_panel is not None:
             self._tables_panel.set_cell_info_html(html)
+        if self._instance_panel is not None:
+            self._instance_panel.set_cell_info_html(html)
 
     def refresh_instance_panel(
         self,
