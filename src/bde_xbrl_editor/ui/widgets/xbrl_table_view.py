@@ -1312,6 +1312,18 @@ def _append_open_aspect_rows_to_layout(
             coord.typed_dimensions.update(selected_typed_dims)
             coord.typed_dimension_elements.update(selected_typed_elements)
             if is_placeholder:
+                # The BdE's aspect-row template has no row fin-code.
+                # Its data cells use the declared column fin-code, not the 999 header.
+                fin_code = col_cell.fin_code or ""
+                template_code = (
+                    fin_code.zfill(4)
+                    if coord.concept is not None
+                    and 1 <= len(fin_code) <= 4
+                    and fin_code.isascii()
+                    and fin_code.isdecimal()
+                    and int(fin_code) > 0
+                    else None
+                )
                 row_cells.append(
                     BodyCell(
                         row_index=row_idx,
@@ -1319,6 +1331,7 @@ def _append_open_aspect_rows_to_layout(
                         coordinate=coord,
                         is_applicable=False,
                         cell_kind="placeholder",
+                        cell_code=template_code,
                         open_dimension_info=open_dimension_info,
                     )
                 )
