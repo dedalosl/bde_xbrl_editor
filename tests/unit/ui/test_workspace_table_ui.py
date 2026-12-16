@@ -941,6 +941,56 @@ def test_xbrl_table_view_uses_editing_switch_instead_of_passive_mode_pills(qtbot
 
 
 @pytest.mark.qt
+@pytest.mark.parametrize("numbered", [True, False])
+def test_z_selector_groups_only_numbered_compound_slices(qtbot, numbered) -> None:
+    dim_a = "{http://example.com/dim}CPS"
+    dim_b = "{http://example.com/dim}CPZ"
+    first = "{http://example.com/mem}First"
+    second = "{http://example.com/mem}Second"
+    detail = "{http://example.com/mem}Detail"
+    table = replace(
+        _table("grouped", "Grouped views"),
+        z_breakdowns=(BreakdownNode(node_type="rule", is_abstract=True, children=[
+            BreakdownNode(
+                node_type="rule",
+                rc_code="001" if numbered else None,
+                label="First cut",
+                aspect_constraints={"explicitDimension": {dim_a: first, dim_b: detail}},
+            ),
+            BreakdownNode(
+                node_type="rule",
+                rc_code="002" if numbered else None,
+                label="Second cut",
+                aspect_constraints={"explicitDimension": {dim_a: second, dim_b: first}},
+            ),
+        ]),),
+    )
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    view.set_table(table, _taxonomy_with_tables(table))
+    combos = view._z_selector.findChildren(QComboBox)
+    if not numbered:
+        assert len(combos) == 2
+        return
+
+    assert len(combos) == 1
+    combo = combos[0]
+    assert [combo.itemText(i) for i in range(combo.count())] == [
+        "001 · First cut", "002 · Second cut",
+    ]
+    assert combo.itemData(1, Qt.ItemDataRole.ToolTipRole) == (
+        f"{dim_a} → {second}\n{dim_b} → {first}"
+    )
+    combo.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: view._layout is not None and view._layout.active_z_index == 1)
+    assert view._layout.active_z_constraints == {
+        QName.from_clark(dim_a): QName.from_clark(second),
+        QName.from_clark(dim_b): QName.from_clark(first),
+    }
+    assert f"{dim_a} → {second}" in view._z_selector.findChild(QComboBox).toolTip()
+
+
+@pytest.mark.qt
 @pytest.mark.parametrize("background", [False, True])
 def test_xbrl_table_view_shows_allowed_z_axis_members_in_selector_for_single_view_table(
     qtbot, background,

@@ -43,6 +43,7 @@ from bde_xbrl_editor.table_renderer.errors import TableLayoutError, ZIndexOutOfR
 from bde_xbrl_editor.table_renderer.layout_engine import (
     TableLayoutEngine,
     _build_coordinate,
+    _extract_z_members,
     assess_cell_dimensions,
 )
 from bde_xbrl_editor.table_renderer.models import (
@@ -1629,6 +1630,26 @@ def _allowed_members_for_dimension(
     return members
 
 
+def _coded_z_slice_codes(table: TableDefinitionPWD) -> tuple[str, ...]:
+    """Recognise a single flat BdE breakdown of numbered, compound slices."""
+    if len(table.z_breakdowns) != 1:
+        return ()
+    root = table.z_breakdowns[0]
+    if root.node_type != "rule" or len(root.children) < 2:
+        return ()
+    codes: list[str] = []
+    for node in root.children:
+        code = node.rc_code
+        if (
+            node.children or node.is_abstract or node.node_type != "rule"
+            or not code or not code.isascii() or not code.isdigit()
+            or len(node.aspect_constraints.get("explicitDimension") or {}) < 2
+        ):
+            return ()
+        codes.append(code)
+    return tuple(codes) if len(set(codes)) == len(codes) else ()
+
+
 def _derive_initial_z_constraints(
     table: TableDefinitionPWD,
     taxonomy: TaxonomyStructure,
@@ -1668,16 +1689,37 @@ def _derive_initial_z_constraints(
         if chosen_member is not None:
             selected[dim_qname] = chosen_member
 
+    if _coded_z_slice_codes(table):
+        options = layout.z_members if layout else _extract_z_members(
+            table.z_breakdowns, taxonomy, ["es", "en"],
+        )
+        # Instance facts can favour individual members from different slices.
+        # Always open a real numbered slice, giving persisted choices priority.
+        if options:
+            best = max(
+                options,
+                key=lambda option: (
+                    sum(option.dimension_constraints.get(dim) == member
+                        for dim, member in preferred_assignments.items()),
+                    sum(option.dimension_constraints.get(dim) == member
+                        for dim, member in selected.items()),
+                ),
+            )
+            return dict(best.dimension_constraints)
+
     return selected
 
 
 def _legacy_z_selector_state(
     layout: ComputedTableLayout,
+    codes: tuple[str, ...] = (),
+    *,
+    view_label: str = "View",
 ) -> tuple[list[ZAxisDimension], list[dict[QName, QName]], dict[QName, int]]:
     options: list[ZAxisOption] = []
     member_to_index: dict[QName, int] = {}
 
-    for option in layout.z_members:
+    for position, option in enumerate(layout.z_members):
         option_qname = QName(
             namespace=_LEGACY_Z_DIMENSION.namespace,
             local_name=f"view_{option.index}",
@@ -1687,8 +1729,12 @@ def _legacy_z_selector_state(
         options.append(
             ZAxisOption(
                 member_qname=option_qname,
-                label=option.label,
+                label=f"{codes[position]} · {option.label}" if codes else option.label,
                 is_used=option.index == layout.active_z_index,
+                tooltip="\n".join(
+                    f"{_qname_to_clark(dim)} → {_qname_to_clark(member)}"
+                    for dim, member in option.dimension_constraints.items()
+                ) if codes else "",
             )
         )
 
@@ -1700,7 +1746,7 @@ def _legacy_z_selector_state(
     return [
         ZAxisDimension(
             dimension_qname=_LEGACY_Z_DIMENSION,
-            label="View",
+            label=view_label,
             options=tuple(options),
             selected_member=selected_member,
         )
@@ -1716,6 +1762,12 @@ def _build_z_axis_selector_state(
 ) -> tuple[list[ZAxisDimension], list[dict[QName, QName]], dict[QName, int]]:
     if table is None or taxonomy is None:
         return [], [], {}
+
+    codes = _coded_z_slice_codes(table)
+    if codes and len(codes) == len(layout.z_members):
+        return _legacy_z_selector_state(
+            layout, codes, view_label="Eje Z" if (language_preference or ["es"])[0] == "es" else "Z axis",
+        )
 
     dimension_candidates = _collect_z_dimension_candidates(table, taxonomy, layout)
     if not dimension_candidates:
@@ -2785,6 +2837,11 @@ class XbrlTableView(QFrame):
             index = self._legacy_z_index_map.get(selected_member)
             if index is None:
                 return
+            layout, table = self._layout, self._table
+            if layout is not None and table is not None:
+                chosen = next((option for option in layout.z_members if option.index == index), None)
+                if chosen is not None and _coded_z_slice_codes(table):
+                    self._persist_instance_z_constraints(chosen.dimension_constraints)
             self.set_z_index(index)
             self.z_index_changed.emit(index)
             return
