@@ -1576,6 +1576,17 @@ def _allowed_members_for_dimension(
     layout: ComputedTableLayout | None,
     filtered_members: dict[QName, list[QName]],
 ) -> list[QName]:
+    if layout is not None and any(
+        isinstance(relation := node.aspect_constraints.get("dimensionRelationship"), dict)
+        and relation.get("dimension") == f"{{{dim_qname.namespace}}}{dim_qname.local_name}"
+        for root in table.z_breakdowns for node in _iter_breakdown_nodes(root)
+    ):
+        # Domain-wide values may belong to a different role than the one the
+        # table specifies. Keep the order and membership of the rendered cuts.
+        return list(dict.fromkeys(
+            member for option in layout.z_members
+            if (member := option.dimension_constraints.get(dim_qname)) is not None
+        ))
     if filtered_members.get(dim_qname):
         return list(filtered_members[dim_qname])
 

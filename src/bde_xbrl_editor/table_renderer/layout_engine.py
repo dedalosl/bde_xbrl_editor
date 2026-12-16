@@ -17,6 +17,7 @@ from bde_xbrl_editor.table_renderer.models import (
     HeaderGrid,
     ZMemberOption,
 )
+from bde_xbrl_editor.table_renderer.z_relationships import ZRelationshipResolver
 from bde_xbrl_editor.taxonomy.constants import (
     ARCROLE_DIMENSION_DOMAIN,
     ARCROLE_DOMAIN_MEMBER,
@@ -394,48 +395,84 @@ def _extract_z_members(
     z_breakdowns: tuple[BreakdownNode, ...],
     taxonomy: TaxonomyStructure,
     language_preference: list[str],
+    cancelled: Callable[[], bool] | None = None,
 ) -> list[ZMemberOption]:
-    """Extract Z-axis member options from z_breakdowns."""
+    """Resolve member choices; separate relationship breakdowns coexist on Z."""
     if not z_breakdowns:
         return [ZMemberOption(index=0, label="Default", dimension_constraints={})]
 
-    options: list[ZMemberOption] = []
-    idx = 0
+    resolver = ZRelationshipResolver(taxonomy, cancelled)
+    axes: list[list[tuple[str, dict[QName, QName]]]] = []
+    has_relationship = False
 
-    def _collect(node: BreakdownNode, parent_constraints: dict) -> None:
-        nonlocal idx
-        accumulated = _accumulate_constraints(parent_constraints, node.aspect_constraints)
-        if not node.children:
-            label = _get_label(node, taxonomy, language_preference) or f"Z-member {idx}"
-            dim_constraints: dict[QName, QName] = {}
-            # Extract dimension constraints from accumulated aspect_constraints
-            dims = accumulated.get(_EXPLICIT_DIM_KEY)
-            if dims and isinstance(dims, dict):
-                for dim_clark, mem_clark in dims.items():
-                    with contextlib.suppress(Exception):
-                        dim_constraints[QName.from_clark(str(dim_clark))] = QName.from_clark(
-                            str(mem_clark)
-                        )
-            options.append(
-                ZMemberOption(index=idx, label=label, dimension_constraints=dim_constraints)
-            )
-            idx += 1
-        else:
+    def collect(node: BreakdownNode, parent: dict, choices: list) -> None:
+        nonlocal has_relationship
+        accumulated = _accumulate_constraints(parent, node.aspect_constraints)
+        relationship = (
+            node.aspect_constraints.get("dimensionRelationship")
+            if node.node_type == "dimensionRelationship" else None
+        )
+        if relationship:
+            has_relationship = True
+            for member in resolver.members(relationship):
+                member_name = f"{{{member.namespace}}}{member.local_name}"
+                updated = _accumulate_constraints(accumulated, {
+                    _EXPLICIT_DIM_KEY: {relationship["dimension"]: member_name},
+                })
+                if node.children:
+                    for child in node.children:
+                        collect(child, updated, choices)
+                else:
+                    label = taxonomy.labels.resolve(member, language_preference=language_preference)
+                    append_choice(label or member.local_name, updated, choices)
+        elif node.children:
             for child in node.children:
-                _collect(child, accumulated)
-
-    for z_root in z_breakdowns:
-        root_accumulated = dict(z_root.aspect_constraints)
-        if z_root.children:
-            for child in z_root.children:
-                _collect(child, root_accumulated)
+                collect(child, accumulated, choices)
         else:
-            _collect(z_root, {})
+            append_choice(_get_label(node, taxonomy, language_preference), accumulated, choices)
 
-    if not options:
-        options = [ZMemberOption(index=0, label="Default", dimension_constraints={})]
+    def append_choice(label: str, aspects: dict, choices: list) -> None:
+        dims: dict[QName, QName] = {}
+        for dim_clark, member_clark in (aspects.get(_EXPLICIT_DIM_KEY) or {}).items():
+            with contextlib.suppress(ValueError):
+                dims[QName.from_clark(str(dim_clark))] = QName.from_clark(str(member_clark))
+        choices.append((label, dims))
 
-    return options
+    for root in z_breakdowns:
+        axis: list[tuple[str, dict[QName, QName]]] = []
+        collect(root, {}, axis)
+        axes.append(axis)
+
+    if not has_relationship:
+        choices = [choice for axis in axes for choice in axis]
+    else:
+        choices = [("", {})]
+        for axis in axes:
+            combined = []
+            seen: set[frozenset[tuple[QName, QName]]] = set()
+            for left_label, left in choices:
+                if cancelled is not None and cancelled():
+                    raise CancelledError
+                for right_label, right in axis:
+                    if any(dim in left and left[dim] != value for dim, value in right.items()):
+                        continue
+                    dimensions = left | right
+                    key = frozenset(dimensions.items())
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    if len(seen) > 50_000:
+                        raise ValueError("Too many combinations on the relationship-based Z-axis.")
+                    label = " · ".join(filter(None, (left_label, right_label)))
+                    combined.append((label, dimensions))
+            choices = combined
+        if not choices:
+            raise ValueError("No matching members found for the Z-axis dimension relationships.")
+
+    return [
+        ZMemberOption(index=i, label=label or f"Z-member {i}", dimension_constraints=dims)
+        for i, (label, dims) in enumerate(choices)
+    ] or [ZMemberOption(index=0, label="Default", dimension_constraints={})]
 
 
 def _axis_nodes(roots: tuple[BreakdownNode, ...]):
@@ -791,6 +828,7 @@ class TableLayoutEngine:
     ) -> None:
         self._taxonomy = taxonomy
         self._fact_mapper = None
+        self._z_cache: tuple[TableDefinitionPWD, tuple[str, ...], tuple[ZMemberOption, ...]] | None = None
         self.dimension_checker = CellDimensionChecker(taxonomy)
         self._report_dimensions = report_dimensions(instance_for_dimensions)
 
@@ -816,7 +854,13 @@ class TableLayoutEngine:
 
         try:
             # Build Z-axis members
-            z_members = _extract_z_members(table.z_breakdowns, self._taxonomy, lang_pref)
+            cached = self._z_cache
+            languages = tuple(lang_pref)
+            if cached is not None and cached[0] is table and cached[1] == languages:
+                z_members = list(cached[2])
+            else:
+                z_members = _extract_z_members(table.z_breakdowns, self._taxonomy, lang_pref, cancelled)
+                self._z_cache = (table, languages, tuple(z_members))
 
             typed_aspects = _typed_z_aspects(table, self._taxonomy)
             if typed_aspects:
@@ -838,14 +882,31 @@ class TableLayoutEngine:
                 active_index = z_index
             else:
                 active_constraints = dict(z_constraints)
-                active_index = next(
-                    (
-                        idx
-                        for idx, opt in enumerate(z_members)
-                        if opt.dimension_constraints == active_constraints
-                    ),
-                    0,
-                )
+                if any(node.aspect_constraints.get("dimensionRelationship")
+                       for node in _axis_nodes(table.z_breakdowns)):
+                    # A programmatic choice may set just one of several axes.
+                    # Complete it with a real slice rather than dropping the others.
+                    axes = {dim for option in z_members for dim in option.dimension_constraints}
+                    requested = {dim: val for dim, val in active_constraints.items() if dim in axes}
+                    match = next(
+                        (option for option in z_members
+                         if all(option.dimension_constraints.get(dim) == val
+                                for dim, val in requested.items())),
+                        None,
+                    )
+                    if match is None:
+                        raise ValueError("Selected members are not in the Z-axis hierarchy.")
+                    active_index = match.index
+                    active_constraints.update(match.dimension_constraints)
+                else:
+                    active_index = next(
+                        (
+                            idx
+                            for idx, opt in enumerate(z_members)
+                            if opt.dimension_constraints == active_constraints
+                        ),
+                        0,
+                    )
 
             # Build X-axis (column) and Y-axis (row) header grids
             col_header = _build_axis_grid(table.x_breakdown, self._taxonomy, lang_pref)

@@ -211,6 +211,38 @@ def _build_breakdown_node(
                 if dim_clark:
                     aspect_constraints["typedDimension"] = dim_clark
 
+    if node_type == "dimensionRelationship":
+        def literals(name: str) -> list[etree._Element]:
+            return [child for child in el if _is_table_ns_tag(child.tag, frozenset({name}))]
+
+        def literal(name: str) -> str:
+            return next(((child.text or "").strip() for child in literals(name)), "")
+
+        sources = [
+            qname for source in literals("relationshipSource")
+            if (qname := _prefix_to_clark(source.text or "", source.nsmap))
+        ]
+        role = literal("linkrole")
+        axis = literal("formulaAxis") or "descendant-or-self"
+        depth = literal("generations") or "0"
+        dimension = next((
+            qname for child in literals("dimension")
+            if (qname := _prefix_to_clark(child.text or "", child.nsmap))
+        ), None)
+        has_expression = any(
+            _is_table_ns_tag(child.tag, frozenset({
+                "relationshipSourceExpression", "linkroleExpression",
+                "formulaAxisExpression", "generationsExpression",
+            }))
+            for child in el
+        )
+        if (dimension and sources and role and not has_expression and depth.isdecimal()
+                and axis in {"child", "child-or-self", "descendant", "descendant-or-self"}):
+            aspect_constraints["dimensionRelationship"] = {
+                "dimension": dimension, "sources": sources, "linkrole": role,
+                "axis": axis, "generations": int(depth),
+            }
+
     if explicit_dims:
         aspect_constraints["explicitDimension"] = explicit_dims
     if xlink_label in filter_map:
