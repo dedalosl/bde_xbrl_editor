@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6", reason="PySide6 not available - UI tests skipped")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QTableView
+from PySide6.QtWidgets import QComboBox, QTableView
 
 from bde_xbrl_editor.instance.constants import BDE_DIM_NS
 from bde_xbrl_editor.instance.context_builder import build_dimensional_context
@@ -37,6 +38,7 @@ from bde_xbrl_editor.table_renderer.models import (
 from bde_xbrl_editor.taxonomy.constants import ARCROLE_DOMAIN_MEMBER
 from bde_xbrl_editor.taxonomy.models import (
     BreakdownNode,
+    Concept,
     DefinitionArc,
     DimensionModel,
     DomainMember,
@@ -1678,3 +1680,64 @@ def test_navigation_cancels_running_prefetch_without_displaying_it(qtbot, monkey
     finally:
         release.set()
         view.shutdown_background_tasks()
+
+@pytest.mark.qt
+def test_typed_z_axis_keeps_entity_facts_in_their_own_views(qtbot):
+    from bde_xbrl_editor.ui.instance_audit import audit_fact_placement
+
+    cca = QName("http://www.bde.es/xbrl/dict/dim", "CCA")
+    domain = QName("http://www.bde.es/xbrl/dict/typ", "CC")
+    concept = QName("urn:test:metrics", "Balance")
+    other_concept = QName("urn:test:metrics", "Other")
+    table = replace(
+        _table("es_tuem10", "UEM 10"),
+        x_breakdown=BreakdownNode(node_type="rule", label="Importe",
+                                 aspect_constraints={"concept": str(concept)}),
+        z_breakdowns=(BreakdownNode(node_type="aspect",
+                                   aspect_constraints={"dimensionAspect": str(cca)}),),
+    )
+    tax = replace(
+        _taxonomy_with_tables(table),
+        concepts={cca: Concept(cca, QName("urn:test", "string"), "instant",
+                               typed_domain_ref="typ.xsd#CC", typed_domain_element=domain)},
+        labels=_LabelResolverStub({cca: "Código de entidad intermediada"}),
+    )
+    entity = ReportingEntity(identifier="Test", scheme="urn:test")
+    period = ReportingPeriod(period_type="instant", instant_date=date(2026, 3, 31))
+    contexts = [
+        build_dimensional_context(entity, period, {}, typed_dimensions={cca: code},
+                                  typed_dimension_elements={cca: domain})
+        for code in ("0001", "0082", "9999")
+    ]
+    instance = XbrlInstance(
+        Path("tax.xsd"), "tax.xsd", entity, period,
+        contexts={ctx.context_id: ctx for ctx in contexts},
+        facts=[Fact(metric, ctx.context_id, None, value) for metric, ctx, value in zip(
+            (concept, concept, other_concept), contexts, ("111", "222", "333"), strict=True,
+        )],
+    )
+    instance.mark_saved(Path("test.xbrl"))
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    view.set_table(table, tax, instance)
+    assert view._layout.body[0][0].fact_value == "111"
+    combo = view.findChild(QComboBox, "typedZAxisSelector")
+    assert [combo.itemText(i) for i in range(combo.count())] == ["0001", "0082"]
+    assert combo.accessibleName() == "Código de entidad intermediada"
+    assert "{http://www.bde.es/xbrl/dict/dim}CCA" in combo.toolTip()
+    combo.setCurrentIndex(1)
+    qtbot.waitUntil(lambda: view._layout is not None and view._layout.active_z_index == 1, timeout=5000)
+    cell = view._layout.body[0][0]
+    assert cell.fact_value == "222"
+    assert cell.coordinate.typed_dimensions == {cca: "0082"}
+    assert cell.coordinate.typed_dimension_elements == {cca: domain}
+    assert cell.coordinate.explicit_dimensions == {}
+    assert not instance.has_unsaved_changes
+    audit = audit_fact_placement(instance, tax, lambda: False, lambda _: None)
+    assert [row.actual for row in audit.rows] == ["333"]
+    view.set_table(table, tax, replace(instance, facts=[instance.facts[-1]]))
+    assert view._layout.body[0][0].is_excluded
+    assert view._layout.body[0][0].fact_value is None
+    empty_selector = view._z_selector.findChild(QComboBox, "typedZAxisSelector")
+    assert not empty_selector.isEnabled()
+    view.shutdown_background_tasks()

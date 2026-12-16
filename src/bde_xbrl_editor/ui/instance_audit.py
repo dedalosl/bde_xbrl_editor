@@ -103,7 +103,9 @@ def scan_layouts(
         try:
             initial = {} if declared_slices else _derive_initial_z_constraints(table, taxonomy, instance)
             first = engine.compute(table, instance, z_constraints=initial or None, language_preference=language)
-            if declared_slices:
+            if first.typed_z_dimensions:
+                views = ((option.index, None) for option in first.z_members)
+            elif declared_slices:
                 views = _declared_views(first, _instance_z_assignments_for_table(table, instance))
             else:
                 dimensions, _, legacy = _build_z_axis_selector_state(table, taxonomy, first, instance, language)
@@ -123,7 +125,10 @@ def scan_layouts(
             for index, constraints in views:
                 if cancel():
                     return
-                key = frozenset((constraints or {}).items()) if constraints or declared_slices else index
+                key = (
+                    index if first.typed_z_dimensions or not (constraints or declared_slices)
+                    else frozenset((constraints or {}).items())
+                )
                 if key in seen:
                     continue
                 if len(seen) == _MAX_VIEWS:

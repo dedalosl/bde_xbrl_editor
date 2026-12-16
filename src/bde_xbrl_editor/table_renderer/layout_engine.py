@@ -438,6 +438,75 @@ def _extract_z_members(
     return options
 
 
+def _axis_nodes(roots: tuple[BreakdownNode, ...]):
+    for node in roots:
+        if node is None:
+            continue
+        yield node
+        yield from _axis_nodes(tuple(node.children))
+
+
+def _typed_z_aspects(
+    table: TableDefinitionPWD, taxonomy: TaxonomyStructure,
+) -> dict[QName, QName | None]:
+    """Only aspect nodes explicitly assigned to Z can introduce typed slices."""
+    domains: dict[QName, QName | None] = {}
+    for node in _axis_nodes(table.z_breakdowns):
+        raw = node.aspect_constraints.get("dimensionAspect")
+        if node.node_type != "aspect" or not isinstance(raw, str):
+            continue
+        dimension = QName.from_clark(raw)
+        concept = taxonomy.concepts.get(dimension)
+        if concept is not None and concept.typed_domain_ref:
+            domains[dimension] = concept.typed_domain_element
+    return domains
+
+
+def _typed_z_members(
+    static: list[ZMemberOption], domains: dict[QName, QName | None],
+    table: TableDefinitionPWD, instance: XbrlInstance | None,
+    taxonomy: TaxonomyStructure, cancelled: Callable[[], bool] | None,
+) -> list[ZMemberOption]:
+    if not domains or instance is None:
+        return static
+
+    concepts = {
+        QName.from_clark(raw)
+        for node in _axis_nodes((table.x_breakdown, table.y_breakdown))
+        if isinstance(raw := node.aspect_constraints.get(_CONCEPT_KEY), str)
+    }
+    options: list[ZMemberOption] = []
+    seen: set[tuple[int, tuple[str, ...]]] = set()
+    context_ids = dict.fromkeys(f.context_ref for f in instance.facts if f.concept in concepts)
+    for context_id in context_ids:
+        if cancelled is not None and cancelled():
+            raise CancelledError
+        context = instance.contexts.get(context_id)
+        if context is None:
+            continue
+        values = {dim: context.typed_dimensions.get(dim, "").strip() for dim in domains}
+        if not all(values.values()):
+            continue
+        elements = {
+            dim: element for dim, declared in domains.items()
+            if (element := declared or context.typed_dimension_elements.get(dim)) is not None
+        }
+        for option in static:
+            dims = _strip_default_member_dimensions(option.dimension_constraints, taxonomy)
+            if any(context.dimensions.get(dim) != member for dim, member in dims.items()):
+                continue
+            key = (option.index, tuple(values.values()))
+            if key in seen:
+                continue
+            seen.add(key)
+            label = " / ".join(values.values())
+            if option.dimension_constraints:
+                label = f"{label} · {option.label}"
+            options.append(ZMemberOption(len(options), label, option.dimension_constraints, values, elements))
+    # Keep a browsable, empty template when there are no reported values.
+    return options or static
+
+
 def _get_leaf_constraints(header_grid: HeaderGrid) -> list[dict[str, str]]:
     """Return a list of aspect_constraints dicts for each leaf node (in order)."""
     if not header_grid.levels:
@@ -474,6 +543,8 @@ def _build_coordinate(
     col_constraints: dict[str, str],
     z_constraints: dict[QName, QName],
     taxonomy: TaxonomyStructure,
+    *,
+    typed_z_member: ZMemberOption | None = None,
 ) -> CellCoordinate:
     """Merge aspect constraints from X-leaf + Y-leaf + Z-member into a CellCoordinate."""
     concept: QName | None = None
@@ -515,6 +586,8 @@ def _build_coordinate(
     return CellCoordinate(
         concept=concept,
         explicit_dimensions=_strip_default_member_dimensions(explicit_dims, taxonomy),
+        typed_dimensions=dict(typed_z_member.typed_values) if typed_z_member else {},
+        typed_dimension_elements=dict(typed_z_member.typed_elements) if typed_z_member else {},
     )
 
 
@@ -647,6 +720,8 @@ def _build_body(
     taxonomy: TaxonomyStructure,
     table_elr: str = "",
     *,
+    typed_z_member: ZMemberOption | None = None,
+    missing_typed_z: bool = False,
     checker: CellDimensionChecker | None = None,
     report: dict[QName, QName] | None = None,
     cancelled: Callable[[], bool] | None = None,
@@ -682,6 +757,7 @@ def _build_body(
                     col_cell.accumulated_aspect_constraints,
                     z_constraints,
                     taxonomy,
+                    typed_z_member=typed_z_member,
                 )
                 cell_code = _compute_cell_code(row_cell.fin_code, col_cell.fin_code)
                 cell = BodyCell(
@@ -690,6 +766,11 @@ def _build_body(
                     coordinate=coord,
                     cell_code=cell_code,
                 )
+                if missing_typed_z:
+                    cell.is_excluded = True
+                    cell.dimensional_issue = "No typed Z-axis value is selected."
+                    row_cells.append(cell)
+                    continue
                 decision = (
                     assess_cell_dimensions(cell, checker, table_elr, report or {})
                     if checker is not None else ""
@@ -737,8 +818,15 @@ class TableLayoutEngine:
             # Build Z-axis members
             z_members = _extract_z_members(table.z_breakdowns, self._taxonomy, lang_pref)
 
-            # Validate z_index when explicit z_constraints are not provided.
-            if z_constraints is None:
+            typed_aspects = _typed_z_aspects(table, self._taxonomy)
+            if typed_aspects:
+                z_members = _typed_z_members(
+                    z_members, typed_aspects, table, instance, self._taxonomy, cancelled,
+                )
+
+            # Typed choices already represent a complete view, including its
+            # explicit slice. Explicit-only tables keep their original API.
+            if z_constraints is None or typed_aspects:
                 if z_index < 0 or z_index >= len(z_members):
                     raise ZIndexOutOfRangeError(
                         table_id=table.table_id,
@@ -767,6 +855,8 @@ class TableLayoutEngine:
             body = _build_body(
                 row_header, col_header, active_constraints, self._taxonomy,
                 table_elr=table.extended_link_role,
+                typed_z_member=z_members[active_index] if typed_aspects else None,
+                missing_typed_z=bool(typed_aspects and not z_members[active_index].typed_values),
                 checker=self.dimension_checker,
                 cancelled=cancelled,
                 max_cells=max_cells,
@@ -774,7 +864,7 @@ class TableLayoutEngine:
             )
 
             # Optionally wire fact values
-            if instance is not None:
+            if instance is not None and (not typed_aspects or z_members[active_index].typed_values):
                 if self._fact_mapper is None:
                     from bde_xbrl_editor.table_renderer.fact_mapper import (
                         FactMapper,  # noqa: PLC0415
@@ -817,6 +907,7 @@ class TableLayoutEngine:
             active_z_constraints=active_constraints,
             body=body,
             table_extended_link_role=table.extended_link_role or "",
+            typed_z_dimensions=tuple(typed_aspects),
         )
 
     def populate_facts(
