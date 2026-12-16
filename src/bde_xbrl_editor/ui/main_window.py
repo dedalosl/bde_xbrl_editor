@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import json
 import time
 import weakref
 from dataclasses import dataclass, replace
@@ -26,6 +27,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QSplitter,
     QStackedWidget,
@@ -44,6 +46,8 @@ from bde_xbrl_editor.performance import (
     format_stage_timings,
 )
 from bde_xbrl_editor.taxonomy import TaxonomyCache, TaxonomyLoader, TaxonomyStructure
+from bde_xbrl_editor.taxonomy.zip_cache import managed_zip_dir
+from bde_xbrl_editor.taxonomy_catalog.package_history import HISTORY_DIR, format_history
 from bde_xbrl_editor.ui import theme
 from bde_xbrl_editor.ui.instance_audit import audit_fact_placement
 from bde_xbrl_editor.ui.loading import (
@@ -474,6 +478,8 @@ class MainWindow(QMainWindow):
         settings_menu = menu_bar.addMenu("&Settings")
         display_settings_action = settings_menu.addAction("Display and Loader Settings…")
         display_settings_action.triggered.connect(self._on_display_settings)
+        package_history_action = settings_menu.addAction("Historial de paquetes del BdE…")
+        package_history_action.triggered.connect(self._show_package_history)
 
         # Validation menu
         validation_menu = menu_bar.addMenu("&Validation")
@@ -665,6 +671,10 @@ class MainWindow(QMainWindow):
         self._package_updates_button.clicked.connect(self._confirm_package_updates)
         self._status.addPermanentWidget(self._package_updates_button)
         self._package_updates_button.hide()
+        self._package_changes_button = QPushButton("Ver qué ha cambiado…")
+        self._package_changes_button.clicked.connect(self._show_package_history)
+        self._status.addPermanentWidget(self._package_changes_button)
+        self._package_changes_button.hide()
         self._status.showMessage("No taxonomy loaded")
 
     def _on_loader_status_message(self, message: str) -> None:
@@ -728,6 +738,57 @@ class MainWindow(QMainWindow):
         if isinstance(widget, TaxonomyCatalogLoaderWidget) and isValid(widget):
             widget.set_package_observations(self._package_monitor.observations)
 
+    def _show_package_history(self) -> None:
+        directory = managed_zip_dir() / HISTORY_DIR
+        files = sorted(directory.glob("*.json"), reverse=True)
+        if not files:
+            QMessageBox.information(self, "Historial de paquetes del BdE", "Todavía no hay actualizaciones registradas.")
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Historial de paquetes del BdE")
+        dialog.resize(780, 560)
+        layout = QVBoxLayout(dialog)
+        revisions = QComboBox(dialog)
+        for file in files:
+            date, _, rest = file.stem.partition("--")
+            title = f"{date[:4]}-{date[4:6]}-{date[6:8]} {date[9:11]}:{date[11:13]} UTC · {rest.partition('--')[0]}"
+            revisions.addItem(title, file)
+        layout.addWidget(revisions)
+        summary = QPlainTextEdit(dialog)
+        summary.setReadOnly(True)
+        summary.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        layout.addWidget(summary, 1)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+        save_button = buttons.addButton("Guardar informe JSON…", QDialogButtonBox.ButtonRole.ActionRole)
+        layout.addWidget(buttons)
+
+        def show_revision() -> None:
+            try:
+                raw = revisions.currentData().read_text(encoding="utf-8")
+                summary.setPlainText(format_history(json.loads(raw)))
+                save_button.setEnabled(True)
+            except (OSError, ValueError, KeyError, TypeError):
+                summary.setPlainText("No se pudo leer este informe.")
+                save_button.setEnabled(False)
+
+        def save_revision() -> None:
+            selected = revisions.currentData()
+            path, _ = QFileDialog.getSaveFileName(dialog, "Guardar informe", selected.name, "JSON (*.json)")
+            if not path:
+                return
+            try:
+                contents = selected.read_bytes()
+                Path(path).write_bytes(contents)
+            except OSError as exc:
+                QMessageBox.warning(dialog, "No se pudo guardar el informe", str(exc))
+
+        revisions.currentIndexChanged.connect(show_revision)
+        save_button.clicked.connect(save_revision)
+        buttons.rejected.connect(dialog.reject)
+        show_revision()
+        dialog.exec()
+
     def _confirm_package_updates(self) -> None:
         if not self._settings.check_bde_packages_on_startup or self._package_install_thread is not None:
             return
@@ -780,6 +841,7 @@ class MainWindow(QMainWindow):
         thread.deleteLater()
         if result.installed:
             self._cache.clear()
+            self._package_changes_button.show()
         self._refresh_package_updates()
         if not selected and self._settings.cache_mode != "zip":
             return

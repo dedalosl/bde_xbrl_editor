@@ -392,6 +392,15 @@ completo y la descarga de paquetes al arrancar: solo consulta las cabeceras de
 los paquetes oficiales ZIP/7z en segundo plano. **Comprobar** sigue disponible
 para revisar el catálogo completo manualmente.
 
+Tras instalar un paquete, **Ver qué ha cambiado…** abre el informe de archivos
+añadidos, modificados y eliminados, agrupados por carpeta. También puedes abrirlo
+más tarde desde **Settings → Historial de paquetes del BdE…**. Cada instalación
+deja un informe JSON fechado en `package-history/` dentro de la carpeta ZIP / 7z.
+La comparación usa el tamaño descomprimido y el CRC de cada archivo, no los
+metadatos del contenedor. No conserva otra copia del paquete ni modifica la caché
+descomprimida. Si el paquete anterior no está disponible o no se puede comparar,
+el informe lo indica en vez de presentar la primera instalación como cambios.
+
 En **Global resources** se muestra la fecha comunicada por el BdE, o la última
 comprobación si el servidor no da una fecha. **Actualizar paquetes del BdE…**
 indica que hay paquetes pendientes y pide confirmación antes de descargarlos.

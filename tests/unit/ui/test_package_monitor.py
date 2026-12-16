@@ -157,3 +157,33 @@ def test_startup_setting_and_explicit_download_confirmation(qtbot, tmp_path, mon
     qtbot.waitUntil(lambda: window._package_install_thread is None)
     assert (tmp_path / "es-bde.zip").read_bytes() == b"updated"
     assert window._package_updates_button.isHidden()
+
+
+def test_open_history_from_settings(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QDialog, QPlainTextEdit
+
+    from bde_xbrl_editor.taxonomy_catalog.package_history import prepare_history
+
+    monkeypatch.setattr(settings_ui, "_SETTINGS_FILE", tmp_path / "settings.json")
+    monkeypatch.setenv("BDE_XBRL_ZIP_CACHE_DIR", str(tmp_path))
+    name = "www.bde.es/es/fr/xbrl/fws/mod/tax.xsd"
+    temporary, final = prepare_history(
+        tmp_path, "es-bde.zip", {name: (1, 100)}, {name: (1, 101)},
+        baseline_status="available", url="https://www.bde.es/", etag=None, last_modified=None,
+    )
+    temporary.replace(final)
+    rendered = []
+
+    def inspect(dialog):
+        rendered.append(dialog.findChild(QPlainTextEdit).toPlainText())
+        return int(QDialog.DialogCode.Rejected)
+
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    window = main_window.MainWindow()
+    qtbot.addWidget(window)
+    [settings] = [a.menu() for a in window.menuBar().actions() if a.text() == "&Settings"]
+    [history] = [a for a in settings.actions() if a.text().startswith("Historial")]
+    history.trigger()
+    assert len(rendered) == 1
+    assert "1 modificados" in rendered[0]
+    assert "~ tax.xsd" in rendered[0]
