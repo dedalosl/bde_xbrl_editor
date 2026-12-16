@@ -1116,6 +1116,38 @@ def test_xbrl_table_view_prioritises_instance_z_values_and_rerenders_on_change(q
 
 
 @pytest.mark.qt
+@pytest.mark.parametrize("with_instance", [False, True])
+def test_numbered_rows_with_repeated_dimensions_are_not_open(qtbot, with_instance) -> None:
+    base = _open_row_table()
+    group = base.y_breakdown.children[0]
+    # Covers both row-code conventions and repeated groups using the same dimension.
+    numbered = replace(group, children=[
+        replace(group.children[0], rc_code="270"),
+        replace(group.children[1], fin_code="28"),
+    ])
+    table = replace(base, y_breakdown=replace(base.y_breakdown, children=[
+        numbered,
+        replace(numbered, children=[
+            replace(numbered.children[0], rc_code="350"),
+            replace(numbered.children[1], fin_code="36"),
+        ]),
+    ]))
+    taxonomy, _, member_c = _taxonomy_with_open_row_dimension(table)
+    instance = _instance_with_open_row_fact(member_c) if with_instance else None
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    view.set_table(table, taxonomy, instance)
+
+    assert view._layout is not None
+    assert view._layout.column_header.leaf_count == 1
+    assert len(view._layout.body) == 6
+    assert not view._open_row_candidates
+    assert all(row[0].rc_code != "999" for row in view._layout.row_header.levels)
+    if instance is not None:
+        assert len(instance.facts) == 1
+
+
+@pytest.mark.qt
 def test_taxonomy_view_shows_dummy_open_row_for_open_breakdown_table(qtbot) -> None:
     table = _open_row_table()
     taxonomy, _, _ = _taxonomy_with_open_row_dimension(table)
