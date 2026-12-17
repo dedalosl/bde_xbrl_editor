@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pytest
 
@@ -147,6 +147,34 @@ def test_discover_custom_function_linkbases_includes_function_only_files(
         [assertion_linkbase, function_linkbase],
         [assertion_linkbase],
     ) == [function_linkbase]
+
+
+@pytest.mark.parametrize("path_type", [PureWindowsPath, PurePosixPath])
+def test_large_dts_finds_function_only_linkbase_on_both_path_flavors(
+    path_type, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    margin = path_type("cache", "www.eurofiling.info", "eu", "fr", "xbrl", "func", "custom-margin.xml")
+    unrelated = path_type("cache", "tab", "table.xml")
+    monkeypatch.setattr(loader_module, "_LARGE_LINKBASE_SEQUENTIAL_THRESHOLD", 1)
+    monkeypatch.setattr(loader_module, "linkbase_contains_custom_functions", lambda p: p == margin)
+
+    assert _discover_custom_function_linkbases([unrelated, margin]) == [margin]
+
+
+@pytest.mark.parametrize("path_type", [PureWindowsPath, PurePosixPath])
+def test_large_dts_keeps_validation_directory_linkbases_on_both_path_flavors(
+    path_type, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assertion_set = path_type("cache", "val", "aset-main.xml")
+    unrelated = path_type("cache", "tab", "table-pre.xml")
+    monkeypatch.setattr(loader_module, "_LARGE_LINKBASE_SEQUENTIAL_THRESHOLD", 1)
+    monkeypatch.setattr(loader_module, "linkbase_contains_formula_assertions", lambda p: False)
+    monkeypatch.setattr(
+        loader_module, "_include_formula_locator_targets",
+        lambda paths, candidates, catalog: paths,
+    )
+
+    assert loader_module._discover_formula_linkbases([unrelated, assertion_set]) == [assertion_set]
 
 
 def test_loader_skips_eager_formula_parse_for_large_formula_sets(

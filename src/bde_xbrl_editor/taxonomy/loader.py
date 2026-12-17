@@ -1486,10 +1486,10 @@ def _discover_formula_linkbases(
     uncertain: list[Path] = []
     for path in candidates:
         name = path.name.lower()
-        path_text = str(path).lower()
+        directories = {part.lower() for part in path.parent.parts}
         if (
             name.startswith("vr-")
-            or "/val/" in path_text
+            or "val" in directories
             or "assertion" in name
             or "formula" in name
         ):
@@ -1581,9 +1581,9 @@ def _discover_custom_function_linkbases(
         function_paths = []
         for path in candidates:
             name = path.name.lower()
-            path_text = str(path).lower()
+            directories = {part.lower() for part in path.parent.parts}
             if (
-                "/func/" in path_text or "function" in name or "arith" in name
+                "func" in directories or "function" in name or "arith" in name
             ) and linkbase_contains_custom_functions(path):
                 function_paths.append(path)
 
