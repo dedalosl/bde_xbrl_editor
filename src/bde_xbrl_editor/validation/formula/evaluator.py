@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
-from functools import cache, lru_cache
+from functools import cache, cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
@@ -74,6 +74,38 @@ class _VariableBinding:
     general_values: dict[str, Any] = field(default_factory=dict)
     uses_fallback: bool = False
     error: Exception | None = None
+
+
+class _ImplicitAspectKeys:
+    """Reuse context XML and unit equality keys within one assertion only."""
+
+    _DIMENSION_TAGS = {
+        f"{{{XBRLDI_NS}}}explicitMember",
+        f"{{{XBRLDI_NS}}}typedMember",
+    }
+
+    def __init__(self, instance: XbrlInstance, taxonomy: TaxonomyStructure) -> None:
+        self.instance = instance
+        self.element_defaults = dict(taxonomy.element_defaults)
+        self._containers: dict[str, tuple[tuple, tuple, tuple, tuple]] = {}
+
+    def containers(self, ref: str) -> tuple[tuple, tuple, tuple, tuple]:
+        cached = self._containers.get(ref)
+        if cached is None:
+            key = context_s_equal_key(self.instance.contexts[ref], self.element_defaults)
+            scenario, segment = key[4:6]
+            cached = (
+                segment,
+                scenario,
+                tuple(child for child in segment if child[0] not in self._DIMENSION_TAGS),
+                tuple(child for child in scenario if child[0] not in self._DIMENSION_TAGS),
+            )
+            self._containers[ref] = cached
+        return cached
+
+    @cached_property
+    def units(self) -> dict[str, str]:
+        return canonical_unit_refs_by_structure(self.instance)
 
 
 @dataclass(frozen=True)
@@ -2742,6 +2774,7 @@ class FormulaEvaluator:
         """Apply Formula implicit filtering to raw Cartesian variable bindings."""
         definitions = {variable.variable_name: variable for variable in formula.variables}
         filtered_bindings: list[_VariableBinding] = []
+        aspect_keys = _ImplicitAspectKeys(instance, self._taxonomy)
         for resolved in bindings:
             if resolved.error is not None or not formula.implicit_filtering:
                 filtered_bindings.append(resolved)
@@ -2762,6 +2795,7 @@ class FormulaEvaluator:
                         definitions[right_name],
                         instance,
                         aspect_model=formula.aspect_model,
+                        aspect_keys=aspect_keys,
                         equality_tests=getattr(formula, "typed_dimension_equality_tests", ()),
                     ):
                         compatible = False
@@ -2797,6 +2831,7 @@ class FormulaEvaluator:
                             definition,
                             instance,
                             aspect_model=formula.aspect_model,
+                            aspect_keys=aspect_keys,
                             equality_tests=getattr(formula, "typed_dimension_equality_tests", ()),
                         )
                     ]
@@ -3054,6 +3089,7 @@ class FormulaEvaluator:
         instance: XbrlInstance,
         *,
         aspect_model: str | None,
+        aspect_keys: _ImplicitAspectKeys,
         equality_tests: tuple[str, ...] = (),
     ) -> bool:
         left_covered, left_dimensions = self._covered_formula_aspects(left_variable)
@@ -3078,21 +3114,14 @@ class FormulaEvaluator:
             return False
         if left.context_ref != right.context_ref:
             covered = left_covered | right_covered
-            if "segment" not in covered and "remainder" not in covered:
-                segment_matches = (
-                    _facts_have_matching_complete_segment
-                    if aspect_model == "non-dimensional"
-                    else _facts_have_matching_non_xdt_segment
-                )
-                if not segment_matches(left, right, instance, self._taxonomy):
+            if "remainder" not in covered and not {"segment", "scenario"} <= covered:
+                left_keys = aspect_keys.containers(left.context_ref)
+                right_keys = aspect_keys.containers(right.context_ref)
+                segment_idx = 0 if aspect_model == "non-dimensional" else 2
+                scenario_idx = segment_idx + 1
+                if "segment" not in covered and left_keys[segment_idx] != right_keys[segment_idx]:
                     return False
-            if "scenario" not in covered and "remainder" not in covered:
-                scenario_matches = (
-                    _facts_have_matching_complete_scenario
-                    if aspect_model == "non-dimensional"
-                    else _facts_have_matching_non_xdt_scenario
-                )
-                if not scenario_matches(left, right, instance, self._taxonomy):
+                if "scenario" not in covered and left_keys[scenario_idx] != right_keys[scenario_idx]:
                     return False
         dimensions = (
             set(left_context.dimensions)
@@ -3111,7 +3140,7 @@ class FormulaEvaluator:
             ):
                 return False
         if "unit" not in left_covered | right_covered:
-            canonical_units = canonical_unit_refs_by_structure(instance)
+            canonical_units = aspect_keys.units
             if canonical_units.get(left.unit_ref or "", left.unit_ref or "") != canonical_units.get(
                 right.unit_ref or "", right.unit_ref or ""
             ):
