@@ -1828,3 +1828,88 @@ def test_typed_z_axis_keeps_entity_facts_in_their_own_views(qtbot):
     empty_selector = view._z_selector.findChild(QComboBox, "typedZAxisSelector")
     assert not empty_selector.isEnabled()
     view.shutdown_background_tasks()
+
+
+@pytest.mark.qt
+@pytest.mark.parametrize("coded", [False, True])
+def test_z_selects_first_populated_cut_and_only_bolds_table_matches(qtbot, coded):
+    market, currency, scope = (QName("urn:dim", n) for n in ("Market", "Currency", "Scope"))
+    a, b, usd, eur, local, other_scope = (
+        QName("urn:mem", n) for n in ("A", "B", "USD", "EUR", "Local", "Other")
+    )
+    concept, elsewhere = (QName("urn:metric", n) for n in ("Balance", "OtherTable"))
+    choices = [(a, eur), (a, usd), (b, eur), (b, usd)]
+    branches = [
+        BreakdownNode(
+            node_type="rule", label=f"View {i}", rc_code=f"{i:03d}" if coded else None,
+            aspect_constraints={"explicitDimension": {
+                str(market): str(m), str(currency): str(c),
+            }},
+        ) for i, (m, c) in enumerate(choices, start=1)
+    ]
+    table = replace(
+        _table("financial", "Balances"),
+        x_breakdown=BreakdownNode(node_type="rule", label="Balance",
+                                  aspect_constraints={"concept": str(concept)}),
+        y_breakdown=BreakdownNode(node_type="rule", label="Local", aspect_constraints={
+            "explicitDimension": {str(scope): str(local)},
+        }),
+        z_breakdowns=(BreakdownNode(node_type="rule", is_abstract=True, children=branches),),
+    )
+    tax = _taxonomy_with_tables(table)
+    entity = ReportingEntity(identifier="Test", scheme="urn:test")
+    period = ReportingPeriod(period_type="instant", instant_date=date(2026, 3, 31))
+    records = [
+        # First two choices share a context or concept with the instance, but
+        # neither can display a fact on this report.
+        (elsewhere, a, eur, local, "99"),
+        (concept, a, usd, other_scope, "70"),
+        # Zero is data. The nil in another allowed cut is not.
+        (concept, b, eur, local, "0"),
+        (concept, b, usd, local, ""),
+    ]
+    contexts = [
+        build_dimensional_context(entity, period, {market: m, currency: c, scope: s})
+        for _, m, c, s, _ in records
+    ]
+    instance = XbrlInstance(
+        Path("tax.xsd"), "tax.xsd", entity, period,
+        contexts={ctx.context_id: ctx for ctx in contexts},
+        facts=[
+            Fact(metric, ctx.context_id, None, v, is_nil=not v)
+            for (metric, _, _, _, v), ctx in zip(records, contexts, strict=True)
+        ],
+    )
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    with qtbot.waitSignal(view.layout_ready):
+        view.request_table(table, tax, instance)
+    assert view.active_z_constraints == {market: b, currency: eur}
+    assert view._layout.body[0][0].fact_value == "0"
+    assert not instance.dimensional_configs  # Selecting automatically never modifies the document.
+
+    def is_bold(combo, index):
+        font = combo.itemData(index, Qt.ItemDataRole.FontRole)
+        return bool(font and font.bold())
+
+    def item_index(combo, member):
+        return next(i for i in range(combo.count()) if combo.itemData(i) == member)
+
+    if coded:
+        [combo] = view._z_selector.findChildren(QComboBox)
+        assert [is_bold(combo, i) for i in range(combo.count())] == [False, False, True, False]
+        with qtbot.waitSignal(view.layout_ready):
+            combo.setCurrentIndex(0)
+    else:
+        market_combo = view._z_selector._combo_by_dimension[market]
+        money_combo = view._z_selector._combo_by_dimension[currency]
+        assert is_bold(market_combo, item_index(market_combo, b))
+        assert not is_bold(market_combo, item_index(market_combo, a))
+        assert is_bold(money_combo, item_index(money_combo, eur))
+        assert not is_bold(money_combo, item_index(money_combo, usd))
+        with qtbot.waitSignal(view.layout_ready):
+            market_combo.setCurrentIndex(item_index(market_combo, a))
+        money_combo = view._z_selector._combo_by_dimension[currency]
+        assert not any(is_bold(money_combo, i) for i in range(money_combo.count()))
+    assert view.active_z_constraints[market] == a  # Manual empty selections remain available.
+    assert view._layout.body[0][0].fact_value is None

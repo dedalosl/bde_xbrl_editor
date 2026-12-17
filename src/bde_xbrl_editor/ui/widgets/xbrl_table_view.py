@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -1710,6 +1711,125 @@ def _derive_initial_z_constraints(
     return selected
 
 
+def _find_populated_z_slices(
+    engine, table, taxonomy, instance, layout, language, cancelled, *, select_first,
+):
+    """Match only plausible Z cuts against actual rendered facts, not all contexts."""
+    from concurrent.futures import CancelledError
+
+    if not table.z_breakdowns or instance is None:
+        return layout, set(), []
+    concepts = {
+        cell.coordinate.concept for row in layout.body for cell in row
+        if cell.coordinate.concept is not None
+    }
+    contexts = {}
+    for fact in instance.facts:
+        if cancelled():
+            raise CancelledError
+        if (fact.concept in concepts and not getattr(fact, "is_nil", False)
+                and fact.value is not None and str(fact.value).strip()
+                and (context := instance.contexts.get(fact.context_ref)) is not None):
+            contexts[fact.context_ref] = context
+    if not contexts:
+        return layout, set(), []
+
+    defaults = {dim: model.default_member for dim, model in taxonomy.dimensions.items()
+                if model.default_member is not None}
+    projections = {}
+
+    def shape(explicit, typed):
+        return tuple(sorted(explicit, key=_qname_to_clark)), tuple(sorted(typed, key=_qname_to_clark))
+
+    def projection(context, axes):
+        dims = context.dimensions or {}
+        typed = getattr(context, "typed_dimensions", {}) or {}
+        keys, typed_keys = axes
+        return (tuple(dims.get(k, defaults.get(k)) for k in keys),
+                tuple(typed.get(k, "").strip() for k in typed_keys))
+
+    def index_for(axes):
+        if axes not in projections:
+            projections[axes] = {projection(c, axes) for c in contexts.values()}
+        return projections[axes]
+
+    finite = len(layout.z_members) > 1 or any(
+        o.dimension_constraints or o.typed_values for o in layout.z_members
+    )
+    if finite:
+        candidates = [
+            (o.index, o.dimension_constraints, o.typed_values)
+            for o in layout.z_members
+            if not layout.typed_z_dimensions or o.typed_values
+        ]
+    else:
+        filtered = _collect_filtered_z_members(table, taxonomy)
+        options = {
+            dim: members
+            for dim in _collect_z_dimension_candidates(table, taxonomy, layout)
+            if (members := _allowed_members_for_dimension(
+                dim, table=table, taxonomy=taxonomy, layout=layout, filtered_members=filtered,
+            ))
+        }
+        if not options or layout.typed_z_dimensions:
+            return layout, set(), []
+        rank = {key: {member: i for i, member in enumerate(values)} for key, values in options.items()}
+        keys = tuple(options)
+        values = {projection(c, (keys, ()))[0] for c in contexts.values()}
+        present = [v for v in values if all(m in rank[k] for k, m in zip(keys, v, strict=True))]
+        present.sort(key=lambda v: tuple(rank[k][m] for k, m in zip(keys, v, strict=True)))
+        candidates = [(None, dict(zip(keys, v, strict=True)), {}) for v in present]
+
+    indices, combinations = set(), []
+    first = None
+    for z_index, dimensions, typed in candidates:
+        if cancelled():
+            raise CancelledError
+        axes = shape(dimensions, typed)
+        key = (tuple(dimensions[k] for k in axes[0]), tuple(typed[k] for k in axes[1]))
+        if key not in index_for(axes):
+            continue
+        if (layout.active_z_constraints == dimensions
+                and (z_index is None or layout.active_z_index == z_index)):
+            candidate = layout
+        else:
+            try:
+                candidate = engine.compute(
+                    table, instance=instance, z_index=z_index or 0,
+                    z_constraints=dimensions if z_index is None else None,
+                    language_preference=language, cancelled=cancelled,
+                )
+            except (TableLayoutError, ZIndexOutOfRangeError):
+                continue
+        checked, _ = materialize_open_rows(candidate, table=table, taxonomy=taxonomy, instance=instance)
+        matched = False
+        for row in checked.body:
+            if cancelled():
+                raise CancelledError
+            for cell in row:
+                if cell.cell_kind != "fact" or not cell.is_applicable or cell.is_excluded:
+                    continue
+                fact_index = cell.displayed_fact_index
+                if fact_index is None:
+                    continue
+                fact = instance.facts[fact_index]
+                context = contexts.get(fact.context_ref)
+                if (context is not None and not getattr(fact, "is_nil", False)
+                        and fact.value is not None and str(fact.value).strip()
+                        and projection(context, axes) == key):
+                    matched = True
+                    break
+            if matched:
+                break
+        if matched:
+            if z_index is not None:
+                indices.add(z_index)
+            combinations.append(dict(dimensions))
+            if select_first and first is None:
+                first = candidate
+    return first if first is not None else layout, indices, combinations
+
+
 def _legacy_z_selector_state(
     layout: ComputedTableLayout,
     codes: tuple[str, ...] = (),
@@ -1967,6 +2087,8 @@ class XbrlTableView(QFrame):
         self._table_load_worker: TableLayoutLoadWorker | None = None
         self._table_load_cancelled = False
         self._legacy_z_index_map: dict[QName, int] = {}
+        self._z_presence: tuple[set[int], list[dict[QName, QName]]] | None = None
+        self._choose_first_populated_z = False
         self._cell_selection_connected = False
 
         # Layout
@@ -2274,6 +2396,7 @@ class XbrlTableView(QFrame):
         self._language_preference = pref or ["es", "en"]
         if self._table is None or self._taxonomy is None:
             return
+        self._choose_first_populated_z = False
         self._pending_table_request = (
             self._table,
             self._taxonomy,
@@ -2310,6 +2433,7 @@ class XbrlTableView(QFrame):
         self._taxonomy = taxonomy
         self._table = table
         self._instance = instance
+        self._z_presence = None
         self._active_z_index = 0
         self._active_z_constraints = _derive_initial_z_constraints(table, taxonomy, instance)
 
@@ -2341,6 +2465,12 @@ class XbrlTableView(QFrame):
         except ZIndexOutOfRangeError:
             return
 
+        if instance is not None and table.z_breakdowns:
+            layout, indices, combinations = _find_populated_z_slices(
+                engine, table, taxonomy, instance, layout, self._language_preference,
+                lambda: False, select_first=True,
+            )
+            self._z_presence = (indices, combinations)
         self._install_layout(layout)
 
     def request_table(
@@ -2352,6 +2482,8 @@ class XbrlTableView(QFrame):
     ) -> None:
         """Queue a table render for the next UI turn so the shell can paint first."""
         self._navigation_order = navigation_order
+        self._z_presence = None
+        self._choose_first_populated_z = audit_target is None
         z_index = audit_target.z_index if audit_target else 0
         z_constraints = audit_target.z_constraints if audit_target else _derive_initial_z_constraints(
             table, taxonomy, instance,
@@ -2377,6 +2509,7 @@ class XbrlTableView(QFrame):
             return
         if self._layout is not None and self._layout.active_z_index == z_index:
             return
+        self._choose_first_populated_z = False
         self._pending_table_request = (self._table, self._taxonomy, self._instance, z_index, None)
         self._show_loading_state(
             self._table,
@@ -2398,6 +2531,7 @@ class XbrlTableView(QFrame):
             return
 
         self._persist_instance_z_constraints(normalised_constraints)
+        self._choose_first_populated_z = False
         self._pending_table_request = (
             self._table,
             self._taxonomy,
@@ -2430,6 +2564,19 @@ class XbrlTableView(QFrame):
             self._pending_table_request = (table, taxonomy, instance, z_index, z_constraints)
         if self._table is None or self._taxonomy is None:
             return
+        typed_z = bool(self._layout and self._layout.typed_z_dimensions)
+        if instance is not None and self._table.z_breakdowns and not typed_z:
+            self._z_presence = None
+            self._choose_first_populated_z = False
+            table, taxonomy = self._table, self._taxonomy
+            z_index, z_constraints = self._active_z_index, self._active_z_constraints or None
+            self._pending_table_request = (table, taxonomy, instance, z_index, z_constraints)
+            self._show_loading_state(
+                table, taxonomy, instance, z_index=z_index, z_constraints=z_constraints,
+                loading_label="Refreshing view…",
+            )
+            self._table_request_timer.start(0)
+            return
         engine = TableLayoutEngine(self._taxonomy)
         if (
             not report_changed
@@ -2456,6 +2603,12 @@ class XbrlTableView(QFrame):
                 return
             except TableLayoutError:
                 return
+        if instance is not None and typed_z:
+            layout, indices, combinations = _find_populated_z_slices(
+                engine, self._table, self._taxonomy, instance, layout, self._language_preference,
+                lambda: False, select_first=False,
+            )
+            self._z_presence = (indices, combinations)
         self._install_layout(layout)
 
     def clear(self) -> None:
@@ -2465,6 +2618,7 @@ class XbrlTableView(QFrame):
         self._cancel_async_table_load()
         self._table_request_timer.stop()
         self._pending_table_request = None
+        self._z_presence = None
         self._table = None
         self._taxonomy = None
         self._instance = None
@@ -2522,7 +2676,10 @@ class XbrlTableView(QFrame):
         self._prefetched = {
             id(t): self._prefetched[id(t)] for t in nearby if id(t) in self._prefetched
         }
-        self._prefetch_queue = [t for t in nearby if id(t) not in self._prefetched]
+        self._prefetch_queue = [
+            t for t in nearby if id(t) not in self._prefetched
+            and not (self._instance is not None and t.z_breakdowns)
+        ]
         if self._prefetch_queue:
             self._prefetch_timer.start(150)
 
@@ -2543,6 +2700,17 @@ class XbrlTableView(QFrame):
         self, table, taxonomy, instance, z_index, z_constraints, budget: int | None = None,
     ) -> None:
         self._prefetch_target = table if budget is not None else None
+        find_data = budget is None and instance is not None and table.z_breakdowns and self._z_presence is None
+        choose_first = self._choose_first_populated_z
+        language = list(self._language_preference)
+
+        def refine(engine, layout, cancelled):
+            selected, indices, combinations = _find_populated_z_slices(
+                engine, table, taxonomy, instance, layout, language, cancelled,
+                select_first=choose_first,
+            )
+            return selected, (indices, combinations)
+
         worker = TableLayoutLoadWorker(
             table=table,
             taxonomy=taxonomy,
@@ -2552,6 +2720,7 @@ class XbrlTableView(QFrame):
             language_preference=self._language_preference,
             initial_constraints=_derive_initial_z_constraints if budget is not None else None,
             max_cells=budget,
+            refine_layout=refine if find_data else None,
             parent=QApplication.instance(),
         )
         self.destroyed.connect(worker.cancel)
@@ -2615,6 +2784,8 @@ class XbrlTableView(QFrame):
             self._meta_label.setText("Layout failed")
             return
         layout, warning = args
+        if (presence := getattr(worker, "z_presence", None)) is not None:
+            self._z_presence = presence
         if warning:
             self._error_banner.setText(f"⚠ Table layout warning: {warning}")
             self._error_banner.show()
@@ -2731,7 +2902,18 @@ class XbrlTableView(QFrame):
             )
             self._legacy_z_index_map = legacy_map
             if selector_dimensions:
-                selector = ZAxisSelector(selector_dimensions, valid_combinations, parent=self)
+                indices, populated = self._z_presence or (set(), [])
+                if legacy_map and self._instance is not None:
+                    selector_dimensions = [
+                        replace(dimension, options=tuple(
+                            replace(option, is_used=legacy_map.get(option.member_qname) in indices)
+                            for option in dimension.options
+                        )) for dimension in selector_dimensions
+                    ]
+                selector = ZAxisSelector(
+                    selector_dimensions, valid_combinations, parent=self,
+                    populated_combinations=(populated if self._instance is not None and not legacy_map else None),
+                )
                 selector.z_selection_changed.connect(self._on_z_selector_changed)
                 self._z_selector = selector
         if self._z_selector is not None:
@@ -2803,6 +2985,10 @@ class XbrlTableView(QFrame):
             if not option.typed_values:
                 continue
             combo.addItem(option.label, option.index)
+            if option.index in (self._z_presence[0] if self._z_presence else ()):
+                font = combo.font()
+                font.setBold(True)
+                combo.setItemData(combo.count() - 1, font, Qt.ItemDataRole.FontRole)
             option_tip = "\n".join(
                 f"{_qname_to_clark(dim)} = {value}"
                 for dim, value in option.typed_values.items()
@@ -2810,6 +2996,8 @@ class XbrlTableView(QFrame):
             combo.setItemData(combo.count() - 1, option_tip, Qt.ItemDataRole.ToolTipRole)
         if combo.count():
             combo.setCurrentIndex(combo.findData(layout.active_z_index))
+            if (font := combo.currentData(Qt.ItemDataRole.FontRole)) is not None:
+                combo.setFont(font)
 
             def change(_index: int) -> None:
                 index = combo.currentData()

@@ -55,6 +55,8 @@ class ZAxisSelector(QWidget):
         dimensions: list[ZAxisDimension],
         valid_combinations: list[dict[QName, QName]] | None = None,
         parent: QWidget | None = None,
+        *,
+        populated_combinations: list[dict[QName, QName]] | None = None,
     ) -> None:
         super().__init__(parent)
         self._dimensions = dimensions
@@ -62,6 +64,7 @@ class ZAxisSelector(QWidget):
         self._combo_by_dimension: dict[QName, QComboBox] = {}
         self._label_by_dimension: dict[QName, CompactLabel] = {}
         self._selected: dict[QName, QName] = {}
+        self._populated_combinations = populated_combinations
         self._syncing = False
 
         layout = QFormLayout(self)
@@ -133,6 +136,7 @@ class ZAxisSelector(QWidget):
         # Narrow the available slices in order. A dependent choice can never
         # disable its parent: switching the parent repairs the suffix first.
         compatible = self._valid_combinations
+        populated = self._populated_combinations
         constrained = {key for combination in compatible for key in combination}
         self._syncing = True
         try:
@@ -164,15 +168,29 @@ class ZAxisSelector(QWidget):
                         ]
 
                 combo = self._combo_by_dimension[qname]
+                populated_members = None if populated is None else {
+                    combination[qname] for combination in populated if qname in combination
+                }
+                if populated is not None:
+                    populated = [c for c in populated if c.get(qname) == selection]
                 previous_block = combo.blockSignals(True)
                 try:
                     combo.clear()
+                    base_font = combo.font()
+                    base_font.setBold(False)
+                    combo.setFont(base_font)
                     for option in options:
                         combo.addItem(option.label, option.member_qname)
                         index = combo.count() - 1
+                        has_data = (option.is_used if populated_members is None
+                                    else option.member_qname in populated_members)
+                        if has_data:
+                            font = combo.font()
+                            font.setBold(True)
+                            combo.setItemData(index, font, Qt.ItemDataRole.FontRole)
                         combo.setItemData(
                             index,
-                            _USED_OPTION_COLOR if option.is_used else _MUTED_OPTION_COLOR,
+                            _USED_OPTION_COLOR if has_data else _MUTED_OPTION_COLOR,
                             Qt.ItemDataRole.ForegroundRole,
                         )
                         option_tooltip = option.tooltip or (
@@ -181,7 +199,11 @@ class ZAxisSelector(QWidget):
                         if option_tooltip:
                             combo.setItemData(index, option_tooltip, Qt.ItemDataRole.ToolTipRole)
                     if selection is not None:
-                        combo.setCurrentIndex(combo.findData(selection))
+                        combo.setCurrentIndex(next(
+                            i for i, option in enumerate(options) if option.member_qname == selection
+                        ))
+                        if (font := combo.currentData(Qt.ItemDataRole.FontRole)) is not None:
+                            combo.setFont(font)
                     tooltip = dimension.label
                     if qname.namespace:
                         tooltip += "\n" + _qname_tooltip(qname)
