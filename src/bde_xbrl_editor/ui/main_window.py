@@ -2023,7 +2023,7 @@ class MainWindow(QMainWindow):
         stack.setCurrentIndex(1 if expanded else 0)
         if expanded:
             dock.setMinimumHeight(220)
-            dock.setMaximumHeight(420)
+            dock.setMaximumHeight(16777215)  # Qt's unconstrained widget size.
         else:
             dock.setMinimumHeight(44)
             dock.setMaximumHeight(44)

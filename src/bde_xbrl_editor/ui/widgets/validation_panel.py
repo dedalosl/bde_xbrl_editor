@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QSplitter,
     QTextEdit,
     QToolButton,
     QTreeView,
@@ -243,20 +244,24 @@ class ValidationPanel(QWidget):
         self._tree.setSelectionBehavior(QTreeView.SelectionBehavior.SelectRows)
         self._tree.header().setStretchLastSection(True)
         self._tree.selectionModel().currentRowChanged.connect(self._on_row_selected)
-        layout.addWidget(self._tree, stretch=1)
 
-        # Collapsible detail panel — toggle button acts as section header
+        # Keep the toggle above both panes even when details are hidden.
         self._detail_toggle_btn = QToolButton()
         self._detail_toggle_btn.setCheckable(True)
         self._detail_toggle_btn.setChecked(False)
-        self._detail_toggle_btn.setText(" Details")
+        self._detail_toggle_btn.setText("Details")
+        self._detail_toggle_btn.setToolTip("Show or hide details for the selected result")
         self._detail_toggle_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._detail_toggle_btn.setArrowType(Qt.ArrowType.RightArrow)
-        self._detail_toggle_btn.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        toolbar_card_layout.insertWidget(
+            toolbar_card_layout.indexOf(self._export_btn), self._detail_toggle_btn
         )
         self._detail_toggle_btn.toggled.connect(self._on_detail_toggled)
-        layout.addWidget(self._detail_toggle_btn)
+
+        self._results_splitter = QSplitter(Qt.Orientation.Horizontal)
+        self._results_splitter.setChildrenCollapsible(False)
+        self._results_splitter.addWidget(self._tree)
+        self._details_auto_opened = False
 
         self._detail_container = QWidget()
         detail_inner = QVBoxLayout(self._detail_container)
@@ -265,22 +270,31 @@ class ValidationPanel(QWidget):
 
         self._detail_text = QTextEdit()
         self._detail_text.setReadOnly(True)
-        self._detail_text.setFixedHeight(130)
-        detail_inner.addWidget(self._detail_text)
+        detail_inner.addWidget(self._detail_text, stretch=1)
 
         self._goto_btn = QPushButton("Go to Cell")
         self._goto_btn.setEnabled(False)
         self._goto_btn.clicked.connect(self._on_goto_cell)
-        detail_inner.addWidget(self._goto_btn)
+        detail_inner.addWidget(self._goto_btn, alignment=Qt.AlignmentFlag.AlignRight)
 
-        self._detail_container.setVisible(False)
-        layout.addWidget(self._detail_container)
+        self._results_splitter.addWidget(self._detail_container)
+        self._detail_sizes = [300, 700]
+        self._detail_container.hide()
+        layout.addWidget(self._results_splitter, stretch=1)
 
     @Slot(bool)
     def _on_detail_toggled(self, checked: bool) -> None:
-        self._detail_container.setVisible(checked)
+        self._details_auto_opened = True
+        if checked:
+            self._detail_container.show()
+            self._results_splitter.setSizes(self._detail_sizes)
+        else:
+            sizes = self._results_splitter.sizes()
+            if all(sizes):
+                self._detail_sizes = sizes
+            self._detail_container.hide()
         self._detail_toggle_btn.setArrowType(
-            Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow
+            Qt.ArrowType.LeftArrow if checked else Qt.ArrowType.RightArrow
         )
 
     # ------------------------------------------------------------------
@@ -481,8 +495,9 @@ class ValidationPanel(QWidget):
         self._goto_btn.setEnabled(bool(finding.context_ref))
         self._goto_btn.setProperty("_finding", finding)
 
-        # Auto-expand detail panel on first selection
-        if not self._detail_toggle_btn.isChecked():
+        # Open once on selection; respect an explicit collapse on later selections.
+        if not self._details_auto_opened:
+            self._details_auto_opened = True
             self._detail_toggle_btn.setChecked(True)
 
     @Slot()
@@ -492,7 +507,11 @@ class ValidationPanel(QWidget):
             self.navigate_to_cell.emit(finding.context_ref, finding)
 
     def _update_summary(self) -> None:
-        findings = self._current_report.findings if self._current_report is not None else tuple(self._current_findings)
+        findings = (
+            self._current_report.findings
+            if self._current_report is not None
+            else tuple(self._current_findings)
+        )
         if not findings:
             self._summary_label.setText("No results")
             return
@@ -519,9 +538,7 @@ class ValidationPanel(QWidget):
         findings: tuple[ValidationFinding, ...],
     ) -> None:
         current_table_filter = self._table_combo.currentData()
-        table_ids: list[str] = sorted({
-            f.table_id for f in findings if f.table_id
-        })
+        table_ids: list[str] = sorted({f.table_id for f in findings if f.table_id})
         self._table_combo.blockSignals(True)
         self._table_combo.clear()
         self._table_combo.addItem("All", None)
