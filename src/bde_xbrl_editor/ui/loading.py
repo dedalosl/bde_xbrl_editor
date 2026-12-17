@@ -456,6 +456,7 @@ class TableLayoutLoadWorker(QThread):
         language_preference: object = None,
         initial_constraints: Callable | None = None,
         max_cells: int | None = None,
+        refine_layout: Callable | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -466,6 +467,8 @@ class TableLayoutLoadWorker(QThread):
         self.z_constraints = z_constraints
         self._initial_constraints = initial_constraints
         self._max_cells = max_cells
+        self._refine_layout = refine_layout
+        self.z_presence = None
         self._language_preference = tuple(language_preference or ())
         self._cancel_event = threading.Event()
         self.outcome: tuple | None = None
@@ -498,7 +501,10 @@ class TableLayoutLoadWorker(QThread):
                 ) or None
             engine = TableLayoutEngine(self._taxonomy)
             try:
-                self.outcome = ("finished", compute(self._instance), "")
+                layout = compute(self._instance)
+                if self._refine_layout is not None:
+                    layout, self.z_presence = self._refine_layout(engine, layout, self._cancel_event.is_set)
+                self.outcome = ("finished", layout, "")
             except TableLayoutError as exc:
                 if self._max_cells is not None or self._cancel_event.is_set():
                     return
