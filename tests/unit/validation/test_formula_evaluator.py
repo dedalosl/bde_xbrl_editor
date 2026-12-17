@@ -1016,3 +1016,36 @@ class TestMultipleAssertions:
         statuses = {f.rule_id: f.status for f in findings}
         assert statuses["PASS"] == ValidationStatus.PASS
         assert statuses["FAIL"] == ValidationStatus.FAIL
+
+
+def test_implicit_context_keys_cache_xml_only_within_one_assertion(monkeypatch):
+    from bde_xbrl_editor.validation.formula import evaluator
+
+    context = _ctx("ctx1")
+    context.dimensions[_qn("Axis")] = _qn("Member")
+    context.scenario_xml = (
+        b'<xbrli:scenario xmlns:xbrli="http://www.xbrl.org/2003/instance">'
+        b"<marker>first</marker></xbrli:scenario>"
+    )
+    instance = _instance([], {"ctx1": context})
+    taxonomy = _taxonomy(FormulaAssertionSet(assertions=()))
+    real_key = evaluator.context_s_equal_key
+    calls = []
+
+    def record_key(ctx, defaults):
+        calls.append(ctx.context_id)
+        return real_key(ctx, defaults)
+
+    monkeypatch.setattr(evaluator, "context_s_equal_key", record_key)
+    keys = evaluator._ImplicitAspectKeys(instance, taxonomy)
+    _, scenario, _, non_xdt_scenario = keys.containers("ctx1")
+    assert len(scenario) == 2  # The marker and explicit dimension member.
+    assert len(non_xdt_scenario) == 1
+    assert non_xdt_scenario[0][0] == "marker"
+    assert keys.containers("ctx1")[1] == scenario
+    assert calls == ["ctx1"]
+
+    context.scenario_xml = context.scenario_xml.replace(b"first", b"edited")
+    fresh = evaluator._ImplicitAspectKeys(instance, taxonomy)
+    assert fresh.containers("ctx1")[3] != non_xdt_scenario
+    assert calls == ["ctx1", "ctx1"]

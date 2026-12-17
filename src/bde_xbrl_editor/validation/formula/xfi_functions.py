@@ -1722,6 +1722,10 @@ def _make_custom_function_callback(
     definitions: list[CustomFunctionDefinition],
     available_definitions: tuple[CustomFunctionDefinition, ...] | None = None,
 ):
+    # Callback lifetime follows the outer XPath parser/token, not the process.
+    # Cache syntax per overload; evaluation variables and context stay per call.
+    compiled: dict[int, tuple[Any, dict[int, Any]]] = {}
+
     def callback(*args: Any) -> Any:
         definition = next(
             (candidate for candidate in definitions if len(candidate.input_names) == len(args)),
@@ -1731,6 +1735,7 @@ def _make_custom_function_callback(
             definition,
             args,
             custom_functions=available_definitions,
+            compiled=compiled,
         )
 
     return callback
@@ -1741,6 +1746,7 @@ def _evaluate_custom_function(
     args: tuple[Any, ...],
     *,
     custom_functions: tuple[CustomFunctionDefinition, ...] | None = None,
+    compiled: dict[int, tuple[Any, dict[int, Any]]],
 ) -> Any:
     import elementpath
 
@@ -1780,13 +1786,22 @@ def _evaluate_custom_function(
             context_item = value
             break
 
-    parser = build_formula_parser(
-        namespaces=definition.namespaces,
-        custom_functions=custom_functions if custom_functions is not None else _custom_functions(),
-        expression_hints=(step.expression for step in definition.steps),
-    )
-    for step in definition.steps:
-        token = parser.parse(_normalize_custom_function_expression(step.expression))
+    key = id(definition)
+    if key not in compiled:
+        parser = build_formula_parser(
+            namespaces=definition.namespaces,
+            custom_functions=(
+                custom_functions if custom_functions is not None else _custom_functions()
+            ),
+            expression_hints=(step.expression for step in definition.steps),
+        )
+        compiled[key] = (parser, {})
+    parser, tokens = compiled[key]
+    for index, step in enumerate(definition.steps):
+        token = tokens.get(index)
+        if token is None:
+            token = parser.parse(_normalize_custom_function_expression(step.expression))
+            tokens[index] = token
         ctx = elementpath.XPathContext(
             root=None,
             item=context_item,
