@@ -224,3 +224,51 @@ def test_source_context_creation_and_noop_notifications(document_window):
     assert changed.call_count == 1
     _ensure_context_ref_for_dimensions(instance, **kwargs)
     assert changed.call_count == 1
+
+
+def test_results_details_share_width_and_stay_collapsed(qtbot):
+    panel = ValidationPanel()
+    qtbot.addWidget(panel)
+    panel.resize(1100, 360)
+    panel.show()
+    panel.show_report(report("First result"))
+    panel.append_findings(
+        (ValidationFinding("R2", ValidationSeverity.ERROR, "Second result", "structural"),)
+    )
+    tree = panel._tree
+    details = panel._detail_container
+    splitter = panel._results_splitter
+    assert details.isHidden()
+    full_width = tree.width()
+    full_height = tree.height()
+
+    tree.setCurrentIndex(panel._proxy.index(0, 0))
+    qtbot.waitUntil(details.isVisible)
+    left, right = splitter.sizes()
+    assert left / (left + right) == pytest.approx(0.3, abs=0.03)
+    assert tree.height() == full_height
+    assert "First result" in panel._detail_text.toPlainText()
+
+    splitter.setSizes([450, 650])
+    split_widths = splitter.sizes()
+    qtbot.mouseClick(panel._detail_toggle_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(details.isHidden)
+    qtbot.waitUntil(lambda: tree.width() == full_width)
+
+    tree.setCurrentIndex(panel._proxy.index(1, 0))
+    assert details.isHidden()
+    qtbot.mouseClick(panel._detail_toggle_btn, Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(details.isVisible)
+    assert splitter.sizes() == split_widths
+    assert "Second result" in panel._detail_text.toPlainText()
+
+
+def test_expanded_validation_dock_can_grow(document_window):
+    window = document_window
+    window._ensure_validation_panel()
+    dock = window._find_validation_dock()
+    assert dock.maximumHeight() == 44
+    window._set_validation_panel_expanded(True)
+    assert dock.maximumHeight() > 420
+    window._set_validation_panel_expanded(False)
+    assert dock.maximumHeight() == 44
