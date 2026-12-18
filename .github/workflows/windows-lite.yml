@@ -2,6 +2,13 @@ name: Windows x64 Lite package
 
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-lite.yml'
+      - 'installer/pyinstaller/BDE XBRL Editor Lite.spec'
+      - 'scripts/build_lite_package_windows.py'
+      - 'scripts/build_offline_package.py'
+      - 'src/bde_xbrl_editor/taxonomy_catalog/scraper.py'
   push:
     branches:
       - 'codex/release-windows-lite-*'
