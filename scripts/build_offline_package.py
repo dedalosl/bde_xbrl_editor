@@ -78,6 +78,11 @@ def _copy_node_runtime(target: Path) -> None:
     shutil.copy2(source, destination)
     if not destination.is_file():
         raise RuntimeError(f"Could not copy Node executable from {source}")
+    for directory in (source.parent, source.parent.parent):
+        license_path = directory / "LICENSE"
+        if license_path.is_file():
+            shutil.copy2(license_path, target / "LICENSE")
+            break
 
 
 def prepare_offline_scraper_runtime(build_root: Path) -> Path:
@@ -89,8 +94,15 @@ def prepare_offline_scraper_runtime(build_root: Path) -> Path:
     env["npm_config_production"] = "false"
     env["PLAYWRIGHT_BROWSERS_PATH"] = str(scraper_target / "playwright-browsers")
 
-    _run(["npm", "ci"], cwd=scraper_target, env=env)
-    _run(["npx", "playwright", "install", "chromium"], cwd=scraper_target, env=env)
+    npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
+    if npm is None:
+        raise RuntimeError("npm was not found in PATH; install Node.js with npm before building")
+    _run([npm, "ci"], cwd=scraper_target, env=env)
+    _run(
+        [str(_node_executable_source()), "node_modules/playwright/cli.js", "install", "chromium"],
+        cwd=scraper_target,
+        env=env,
+    )
     _copy_node_runtime(scraper_target / "node")
     return scraper_target
 

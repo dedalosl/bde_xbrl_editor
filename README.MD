@@ -257,14 +257,20 @@ En Windows tambien puede generarse un paquete ligero:
 python scripts/build_lite_package_windows.py
 ```
 
-El resultado se guarda en `dist/lite/windows-amd64/` y no incluye Node.js,
-`node_modules` ni Chromium. La aplicacion y el catalogo incluido funcionan sin
-ellos, pero para actualizar el catalogo mediante el scraper la maquina destino
-debe tener Node.js 20 o superior, npm y acceso a Internet. La primera
-actualizacion instala las dependencias del scraper en el perfil del usuario y
-descarga Chromium si no esta disponible. En Windows, el navegador se guarda en
-`%USERPROFILE%\\.bde_xbrl_editor\\playwright-browsers`, una ruta persistente que
-no depende de la caché temporal de Windows.
+El resultado se guarda en `dist/lite/windows-amd64/`. Esta compilación incluye
+Node.js, las dependencias del rastreador y Chromium de Playwright en
+`offline-runtime/`, pero no incluye la caché de taxonomías. Hay que extraer
+todo el ZIP, no solo el ejecutable. La comprobación de la web del BdE necesita
+Internet, pero no instala Node.js, npm ni Chromium en el equipo de destino.
+
+Si falla, abre **Ver error → Copiar detalles** junto a **Comprobar** en la
+pantalla de bienvenida. El diagnóstico indica en qué fase falló y, si un
+proceso externo devolvió un error, su código de salida y sus últimas líneas.
+
+En paquetes Lite anteriores que no incluyan `offline-runtime/` (por ejemplo,
+Windows 0.1.19), instala Node.js LTS con npm y vuelve a abrir la aplicación.
+El primer rastreo instalará las dependencias y descargará Chromium en
+`%USERPROFILE%\.bde_xbrl_editor\playwright-browsers`.
 
 Por defecto no copia el directorio local `cache/`, porque puede ser muy grande. Si se necesita un paquete tambien offline para taxonomias ya cacheadas, usar:
 

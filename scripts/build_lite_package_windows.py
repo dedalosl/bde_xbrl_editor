@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Build the Windows lite package without an offline Node/Chromium runtime."""
+"""Build the Windows Lite package with a self-contained catalog scraper."""
 
 from __future__ import annotations
 
 import argparse
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ _SPEC.loader.exec_module(_base)
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build a Windows package without bundled Node.js or Chromium.",
+        description="Build a Windows package with the scraper runtime but no taxonomy cache.",
     )
     parser.add_argument(
         "--dist-dir",
@@ -38,6 +39,35 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Do not create the final zip archive.",
     )
     return parser.parse_args(argv)
+
+
+def _check_packaged_scraper(runtime: Path) -> None:
+    env = os.environ.copy()
+    env["PLAYWRIGHT_BROWSERS_PATH"] = str(runtime / "playwright-browsers")
+    # Prove this runtime does not need the runner's installed Node or npm.
+    env["PATH"] = ""
+    launcher = "ts-node.cmd" if os.name == "nt" else "ts-node"
+    if not (runtime / "node_modules" / ".bin" / launcher).is_file():
+        raise RuntimeError("The packaged ts-node launcher is missing")
+    script = """
+require('ts-node/register');
+require('./src/crawler.ts');
+const { chromium } = require('playwright');
+const fs = require('node:fs');
+(async () => {
+    if (!fs.existsSync(chromium.executablePath())) throw new Error('Chromium missing');
+    const browser = await chromium.launch({ headless: true });
+    try {
+        const page = await browser.newPage();
+        await page.setContent('<title>BDE scraper runtime</title>');
+        if (await page.title() !== 'BDE scraper runtime') throw new Error('Smoke test failed');
+    } finally {
+        await browser.close();
+    }
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    node = runtime / "node" / ("node.exe" if os.name == "nt" else "bin/node")
+    _base._run([str(node), "-e", script], cwd=runtime, env=env)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -62,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
             ],
             cwd=PROJECT_ROOT,
         )
+        # Keep the writable installation-independent catalog output separate from
+        # the dependency tree, and omit the multi-gigabyte taxonomy cache.
+        runtime = _base.prepare_offline_scraper_runtime(
+            dist_dir / _base.APP_NAME / "offline-runtime"
+        )
+        _check_packaged_scraper(runtime)
         if not args.no_zip:
             archive = dist_dir.parent / "bde-xbrl-editor-windows-amd64-lite.zip"
             _base._zip_dir(dist_dir, archive)
