@@ -239,6 +239,102 @@ export class BDECrawler {
     }
   }
 
+  private async collectCategoryTaxonomyLinks(categoryUrl: string): Promise<LinkResult[]> {
+    if (!this.page) return [];
+
+    const taxonomyLinks = new Map<string, LinkResult>();
+    const pending = new Set([1]);
+    const visited = new Set<number>();
+
+    while (pending.size) {
+      const pageNumber = pending.values().next().value!;
+      pending.delete(pageNumber);
+      visited.add(pageNumber);
+      const listingUrl = new URL(categoryUrl);
+      if (pageNumber > 1) listingUrl.searchParams.set('page', String(pageNumber));
+
+      try {
+        const response = await this.page.goto(listingUrl.href, {
+          waitUntil: PAGE_GOTO_WAIT_UNTIL,
+          timeout: PAGE_GOTO_TIMEOUT_MS,
+        });
+        if (response && !response.ok()) throw new Error(`HTTP ${response.status()}`);
+        await this.page.waitForTimeout(300);
+
+        const { detailLinks, pageLinks } = await this.page.evaluate((listingUrl) => {
+          const detailLinks: { href: string; text: string }[] = [];
+          const pageLinks: string[] = [];
+          const listing = new URL(listingUrl);
+          const allLinks = document.querySelectorAll('a');
+
+          allLinks.forEach((link) => {
+            const href = link.getAttribute('href') || '';
+            const text = link.textContent?.trim() || '';
+            if (!href) return;
+
+            let destination: URL;
+            try {
+              destination = new URL(href, listing);
+            } catch {
+              return;
+            }
+            if (destination.origin !== listing.origin) return;
+
+            // BdE uses same-directory ?page=N links, including Siguiente/Volver.
+            const pageNumber = destination.searchParams.get('page');
+            if (destination.pathname === listing.pathname &&
+                pageNumber && /^[1-9]\d*$/.test(pageNumber)) {
+              pageLinks.push(pageNumber);
+              return;
+            }
+
+            // Get actual taxonomy detail pages (with .html)
+            // They have: punto-informacion, taxonomia, .html, and don't have 'descarga' or 'archivo'
+            const isTaxonomyPage =
+              href.includes('/punto-informacion/') &&
+              href.includes('/taxonomias/') &&
+              href.includes('.html') &&
+              !href.includes('descarga') &&
+              !href.includes('archivo') &&
+              !href.includes('manual') &&
+              !href.includes('pdf') &&
+              !href.includes('zip');
+
+            const isValidText = text &&
+              text.length > 3 &&
+              !text.includes('Volver') &&
+              !text.includes('Ir a') &&
+              !text.includes('Inicio') &&
+              !text.includes('Ampliar') &&
+              !text.includes('Archivo') &&
+              !text.includes('Siguiente') &&
+              !text.includes('Anterior');
+
+            if (isTaxonomyPage && isValidText) {
+              detailLinks.push({
+                href: destination.href,
+                text
+              });
+            }
+          });
+
+          return { detailLinks, pageLinks };
+        }, listingUrl.href);
+
+        for (const link of detailLinks) {
+          if (!taxonomyLinks.has(link.href)) taxonomyLinks.set(link.href, link);
+        }
+        for (const next of pageLinks.map(Number)) {
+          if (Number.isSafeInteger(next) && !visited.has(next)) pending.add(next);
+        }
+      } catch (error) {
+        console.error(`Error fetching taxonomy listing ${listingUrl.href}:`, error);
+      }
+    }
+
+    return [...taxonomyLinks.values()];
+  }
+
   private async scrapeSection(
     status: 'vigente' | 'no-vigente',
     _history: FileMetadataHistory,
@@ -294,58 +390,7 @@ export class BDECrawler {
         );
 
         try {
-          await this.page.goto(categoryUrl, {
-            waitUntil: PAGE_GOTO_WAIT_UNTIL,
-            timeout: PAGE_GOTO_TIMEOUT_MS,
-          });
-
-          await this.page.waitForTimeout(300);
-
-          const links: LinkResult[] = await this.page.evaluate((baseUrl) => {
-            const results: { href: string; text: string }[] = [];
-            const allLinks = document.querySelectorAll('a');
-
-            allLinks.forEach((link) => {
-              const href = link.getAttribute('href') || '';
-              const text = link.textContent?.trim() || '';
-
-              // Get actual taxonomy detail pages (with .html)
-              // They have: punto-informacion, taxonomia, .html, and don't have 'descarga' or 'archivo'
-              const isTaxonomyPage =
-                href.includes('/punto-informacion/') &&
-                href.includes('/taxonomias/') &&
-                href.includes('.html') &&
-                !href.includes('descarga') &&
-                !href.includes('archivo') &&
-                !href.includes('manual') &&
-                !href.includes('pdf') &&
-                !href.includes('zip');
-
-              const isValidText = text &&
-                text.length > 3 &&
-                !text.includes('Volver') &&
-                !text.includes('Ir a') &&
-                !text.includes('Inicio') &&
-                !text.includes('Ampliar') &&
-                !text.includes('Archivo') &&
-                !text.includes('Siguiente') &&
-                !text.includes('Anterior');
-
-              if (isTaxonomyPage && isValidText) {
-                results.push({
-                  href: href.startsWith('http') ? href : baseUrl + href,
-                  text
-                });
-              }
-            });
-
-            return results;
-          }, BDE_BASE_URL);
-
-          // Remove duplicates
-          const uniqueLinks = links.filter((link, index, self) =>
-            index === self.findIndex((l) => l.href === link.href)
-          );
+          const uniqueLinks = await this.collectCategoryTaxonomyLinks(categoryUrl);
 
           console.log(`  Found ${uniqueLinks.length} taxonomies on ${new URL(categoryUrl).pathname}`);
 
