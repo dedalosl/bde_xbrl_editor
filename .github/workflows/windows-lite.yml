@@ -55,6 +55,25 @@ jobs:
           if ($exe.VersionInfo.ProductVersion -ne $version) {
             throw "Unexpected Windows executable version: $($exe.VersionInfo.ProductVersion)"
           }
+      - name: Launch the editor from a fresh ZIP extraction
+        shell: pwsh
+        run: |
+          $archive = "dist/lite/bde-xbrl-editor-windows-amd64-lite.zip"
+          $check = Join-Path $env:RUNNER_TEMP "bde-win-020-test"
+          Expand-Archive -LiteralPath $archive -DestinationPath $check
+          $exe = Get-Item "$check/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          $runtime = Join-Path $exe.DirectoryName "offline-runtime/bde_taxonomies_scraper"
+          if (!(Test-Path "$runtime/node/node.exe") -or !(Test-Path "$runtime/playwright-browsers")) {
+            throw "The ZIP did not preserve the scraper runtime beside the executable."
+          }
+          $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            if ($process.WaitForExit(12000)) {
+              throw "The extracted editor exited during startup (code $($process.ExitCode))."
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: bde-xbrl-editor-windows-amd64-lite
