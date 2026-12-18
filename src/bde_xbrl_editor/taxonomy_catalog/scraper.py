@@ -219,7 +219,7 @@ def _ensure_playwright_chromium(
         env=env,
         timeout_seconds=30,
         should_cancel=should_cancel,
-        action="BDE Playwright Chromium check",
+        action="Comprobación de Chromium (Playwright)",
     )
     executable = Path(stdout.strip())
     if executable.is_file():
@@ -242,7 +242,7 @@ def _ensure_playwright_chromium(
         env=env,
         timeout_seconds=timeout_seconds,
         should_cancel=should_cancel,
-        action="BDE Playwright Chromium installation",
+        action="Instalación de Chromium (Playwright)",
     )
     if not executable.is_file():
         raise TaxonomyCatalogScrapeError(
@@ -267,6 +267,28 @@ def _scrape_command(scraper_root: Path) -> list[str]:
     return [_npm_executable(), "run", "scrape"]
 
 
+def _process_diagnostics(stdout: str | bytes | None, stderr: str | bytes | None) -> str:
+    sections = []
+    for label, output in (("stderr", stderr), ("stdout", stdout)):
+        if isinstance(output, bytes):
+            output = output.decode("utf-8", errors="replace")
+        output = (output or "").strip()
+        if len(output) > 4000:
+            output = "… (inicio omitido)\n" + output[-4000:]
+        if output:
+            sections.append(f"{label}:\n{output}")
+    return ("\n\n" + "\n\n".join(sections)) if sections else ""
+
+
+def _stop_process(process: subprocess.Popen[str]) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
 def _run_process(
     args: list[str],
     *,
@@ -276,8 +298,10 @@ def _run_process(
     should_cancel: Callable[[], bool] | None,
     action: str,
 ) -> tuple[str, str]:
+    program = Path(args[0]).name
+    context = f"Ejecutable: {program}\nDirectorio del rastreador: {cwd}"
+    started_at = time.monotonic()
     try:
-        started_at = time.monotonic()
         process = subprocess.Popen(
             args,
             cwd=cwd,
@@ -285,41 +309,44 @@ def _run_process(
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
-        stdout = ""
-        stderr = ""
-        while True:
-            if should_cancel is not None and should_cancel():
-                process.terminate()
-                try:
-                    process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                raise TaxonomyCatalogScrapeError(f"{action} was cancelled")
-            try:
-                stdout, stderr = process.communicate(timeout=0.25)
-                break
-            except subprocess.TimeoutExpired:
-                if time.monotonic() - started_at > timeout_seconds:
-                    process.terminate()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.wait()
-                    raise TaxonomyCatalogScrapeError(f"{action} timed out") from None
     except FileNotFoundError as exc:
-        program = Path(args[0]).name
-        raise TaxonomyCatalogScrapeError(f"{program} was not found; cannot run {action}") from exc
+        hint = ""
+        if program.lower() in {"node", "node.exe", "npm", "npm.cmd"}:
+            hint = (
+                "\nSi el paquete no incluye el rastreador completo, instala Node.js LTS con npm "
+                "y vuelve a abrir la aplicación. Si lo incluye, extrae de nuevo todo el ZIP."
+            )
+        raise TaxonomyCatalogScrapeError(
+            f"{action}: no se encontró {program}.\n{context}{hint}\n{exc}"
+        ) from exc
+    except OSError as exc:
+        raise TaxonomyCatalogScrapeError(
+            f"{action}: no se pudo iniciar el proceso.\n{context}\n{type(exc).__name__}: {exc}"
+        ) from exc
+
+    while True:
+        if should_cancel is not None and should_cancel():
+            _stop_process(process)
+            raise TaxonomyCatalogScrapeError(f"{action} was cancelled")
+        try:
+            stdout, stderr = process.communicate(timeout=0.25)
+            break
+        except subprocess.TimeoutExpired as exc:
+            if time.monotonic() - started_at > timeout_seconds:
+                _stop_process(process)
+                raise TaxonomyCatalogScrapeError(
+                    f"{action}: tiempo de espera agotado ({timeout_seconds} s).\n{context}"
+                    + _process_diagnostics(exc.stdout, exc.stderr)
+                ) from None
 
     if process.returncode != 0:
-        details = (stderr or stdout or "").strip()
-        if len(details) > 1200:
-            details = f"{details[:1200]}..."
         raise TaxonomyCatalogScrapeError(
-            f"{action} failed"
-            + (f":\n{details}" if details else f" with exit code {process.returncode}")
+            f"{action}: error (código de salida {process.returncode}).\n{context}"
+            + _process_diagnostics(stdout, stderr)
         )
     return stdout, stderr
 
@@ -347,7 +374,7 @@ def _ensure_node_dependencies(
         env=install_env,
         timeout_seconds=timeout_seconds,
         should_cancel=should_cancel,
-        action="BDE scraper dependency installation",
+        action="Instalación de dependencias del rastreador (npm)",
     )
 
 
@@ -411,7 +438,7 @@ def _refresh_reporting_content(
         env=env,
         timeout_seconds=30,
         should_cancel=should_cancel,
-        action="BDE reporting document matching",
+        action="Asociación de documentos del BdE",
     )
 
 
@@ -456,7 +483,7 @@ def run_catalog_scrape(
         env=env,
         timeout_seconds=timeout_seconds,
         should_cancel=should_cancel,
-        action="BDE scraper",
+        action="Rastreo de la web del BdE",
     )
 
     if not catalog_output_path.is_file():

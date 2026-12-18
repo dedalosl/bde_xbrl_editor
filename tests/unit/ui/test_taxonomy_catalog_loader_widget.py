@@ -501,3 +501,33 @@ def test_corep_content_evidence_survives_loading_and_shows_both_sources(qtbot):
     buttons = {button.text() for button in card.findChildren(QPushButton)}
     assert {"solv_iii.xsd", "solv_iii.xsd (2)"} <= buttons
     assert any("C_15.00" in label.toolTip() for label in card.findChildren(QLabel))
+
+
+def test_catalog_failure_has_copyable_visible_details(qtbot, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QApplication, QDialog, QPlainTextEdit
+
+    from bde_xbrl_editor.ui.widgets import taxonomy_catalog_loader_widget as catalog_widget
+
+    monkeypatch.setattr(catalog_widget, "save_catalog_web_check", lambda *_args: None)
+    catalog_path = tmp_path / "taxonomies.json"
+    _write_empty_catalog(catalog_path)
+    widget = TaxonomyCatalogLoaderWidget(catalog_path=catalog_path)
+    qtbot.addWidget(widget)
+    assert widget._catalog_error_btn.isHidden()
+
+    message = "Instalación de dependencias: npm.cmd no encontrado"
+    widget._on_catalog_check_error(message, "2026-12-18T16:00:00+00:00")
+    assert not widget._catalog_error_btn.isHidden()
+    assert not widget._catalog_check_now_btn.isHidden()
+    assert "No se pudo comprobar" in widget._catalog_check_label.text()
+
+    def inspect_dialog(dialog):
+        details = dialog.findChild(QPlainTextEdit)
+        assert details.isReadOnly()
+        assert details.toPlainText() == message
+        next(button for button in dialog.findChildren(QPushButton)
+             if button.text() == "Copiar detalles").click()
+        assert QApplication.clipboard().text() == message
+
+    monkeypatch.setattr(QDialog, "exec", inspect_dialog)
+    widget._catalog_error_btn.click()

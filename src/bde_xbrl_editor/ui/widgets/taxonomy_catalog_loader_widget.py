@@ -12,13 +12,16 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import QCoreApplication, QObject, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -488,10 +491,14 @@ class _CatalogCheckWorker(QObject):
 
     def run(self) -> None:
         checked_at = datetime.now(UTC).isoformat()
+        stage = "Rastreo del catálogo"
         try:
             catalog_path = run_catalog_scrape(should_cancel=lambda: self._cancelled)
+            stage = "Lectura del catálogo generado"
             data = load_catalog(catalog_path)
+            stage = "Comparación de cambios"
             report = detect_catalog_delta(self._previous_data, data)
+            stage = "Actualización de los paquetes del BdE"
             package_result = sync_changed_packages(
                 self._previous_data, data, should_cancel=lambda: self._cancelled,
                 report=self.package_progress.emit,
@@ -499,7 +506,7 @@ class _CatalogCheckWorker(QObject):
         except Exception as exc:  # noqa: BLE001
             if self._cancelled:
                 return
-            self.error.emit(str(exc), checked_at)
+            self.error.emit(f"{stage}\n{type(exc).__name__}: {exc}", checked_at)
             return
         if not self._cancelled:
             self.finished.emit(data, report, str(catalog_path), checked_at, package_result)
@@ -614,6 +621,11 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         )
         self._catalog_check_now_btn.setStyleSheet(self._link_btn_style())
         check_layout.addWidget(self._catalog_check_now_btn)
+        self._catalog_error_btn = QPushButton("Ver error")
+        self._catalog_error_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._catalog_error_btn.clicked.connect(self._show_catalog_check_error)
+        self._catalog_error_btn.setStyleSheet(self._link_btn_style())
+        check_layout.addWidget(self._catalog_error_btn)
         self._catalog_view_updates_btn = QPushButton("Ver cambios")
         self._catalog_view_updates_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._catalog_view_updates_btn.clicked.connect(self._show_pending_catalog_updates)
@@ -1400,6 +1412,36 @@ class TaxonomyCatalogLoaderWidget(QWidget):
                     taxonomy_names.add(ref.taxonomy_name)
         return len(taxonomy_names), entry_points, files
 
+    def _show_catalog_check_error(self) -> None:
+        errors = [self._catalog_check_error] if self._catalog_check_error else []
+        if self._package_result.failed:
+            errors.append("Actualización de paquetes:\n" + "\n".join(self._package_result.failed))
+        if not errors:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Detalles de la comprobación del BdE")
+        dialog.resize(700, 420)
+        layout = QVBoxLayout(dialog)
+        description = QLabel("Puedes copiar los detalles para revisar qué falló.")
+        description.setWordWrap(True)
+        layout.addWidget(description)
+
+        details = QPlainTextEdit(dialog)
+        details.setReadOnly(True)
+        details.setPlainText("\n\n".join(errors))
+        layout.addWidget(details, stretch=1)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.button(QDialogButtonBox.StandardButton.Close).setText("Cerrar")
+        buttons.rejected.connect(dialog.reject)
+        copy = buttons.addButton("Copiar detalles", QDialogButtonBox.ButtonRole.ActionRole)
+        copy.clicked.connect(
+            lambda: QApplication.clipboard().setText(details.toPlainText())
+        )
+        layout.addWidget(buttons)
+        dialog.exec()
+
     def _update_catalog_check_ui(self) -> None:
         pending_count = (
             len(self._pending_catalog_report.updated_files)
@@ -1409,12 +1451,12 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         if self._catalog_check_running:
             label = self._catalog_package_progress or "Comprobando cambios en BDE..."
             panel_style = self._catalog_check_panel_style("checking")
-        elif pending_count:
-            label = f"{pending_count} cambio(s) disponibles"
-            panel_style = self._catalog_check_panel_style("updates")
         elif self._catalog_check_error:
             label = "No se pudo comprobar BDE"
             panel_style = self._catalog_check_panel_style("error")
+        elif pending_count:
+            label = f"{pending_count} cambio(s) disponibles"
+            panel_style = self._catalog_check_panel_style("updates")
         else:
             label = f"Comprobado: {self._format_check_timestamp(self._last_catalog_check_at)}"
             panel_style = self._catalog_check_panel_style("idle")
@@ -1433,8 +1475,14 @@ class TaxonomyCatalogLoaderWidget(QWidget):
         self._catalog_check_label.setText(label)
         tooltip = self._catalog_check_error or self._catalog_header_update_tooltip()
         self._catalog_check_label.setToolTip("\n".join(filter(None, [tooltip, *package_notes])))
-        self._catalog_check_now_btn.setVisible(not pending_count or bool(self._package_result.failed))
+        self._catalog_check_now_btn.setVisible(
+            not pending_count or bool(self._catalog_check_error or self._package_result.failed)
+        )
         self._catalog_check_now_btn.setEnabled(not self._catalog_check_running)
+        self._catalog_error_btn.setVisible(
+            bool(self._catalog_check_error or self._package_result.failed)
+            and not self._catalog_check_running
+        )
         self._catalog_view_updates_btn.setVisible(bool(pending_count))
         self._catalog_apply_updates_btn.setVisible(bool(pending_count))
         self._emit_catalog_status()

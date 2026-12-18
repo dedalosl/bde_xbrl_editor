@@ -12,7 +12,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-2022
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       QT_QPA_PLATFORM: offscreen
     steps:
@@ -28,10 +28,13 @@ jobs:
           python-version: '3.13'
           architecture: x64
           cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Install build and test dependencies
         run: python -m pip install -e ".[build,dev]"
       - name: Test the included catalog
-        run: python -m pytest tests/unit/taxonomy_catalog/test_loader.py
+        run: python -m pytest tests/unit/taxonomy_catalog/test_loader.py tests/unit/taxonomy_catalog/test_scraper.py
       - name: Build Windows x64 Lite
         run: python scripts/build_lite_package_windows.py
       - name: Check archive and executable version

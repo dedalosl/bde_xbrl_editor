@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from bde_xbrl_editor.taxonomy_catalog import scraper
 
 
@@ -322,3 +324,45 @@ def test_default_scraper_root_prefers_adjacent_offline_runtime(
     monkeypatch.setattr(scraper.sys, "executable", str(executable))
 
     assert scraper.default_scraper_root() == scraper_root
+
+
+def test_missing_npm_explains_lite_runtime_requirements(monkeypatch, tmp_path: Path) -> None:
+    def missing(*_args, **_kwargs):
+        raise FileNotFoundError("system could not find the file")
+
+    monkeypatch.setattr(scraper.subprocess, "Popen", missing)
+    with pytest.raises(scraper.TaxonomyCatalogScrapeError) as raised:
+        scraper._run_process(
+            ["npm.cmd", "ci"], cwd=tmp_path, env={}, timeout_seconds=5,
+            should_cancel=None, action="Instalación de dependencias",
+        )
+
+    message = str(raised.value)
+    assert "Instalación de dependencias" in message
+    assert "npm.cmd" in message and "Node.js LTS" in message
+    assert str(tmp_path) in message
+
+
+def test_process_failure_keeps_exit_code_and_tail_of_both_streams(monkeypatch, tmp_path: Path):
+    class FailedProcess:
+        returncode = 23
+
+        def __init__(self, _args, **kwargs):
+            assert kwargs["encoding"] == "utf-8"
+            assert kwargs["errors"] == "replace"
+
+        def communicate(self, timeout):
+            return "consultando catálogo", "x" * 8000 + "\nERR_CONNECTION_RESET"
+
+    monkeypatch.setattr(scraper.subprocess, "Popen", FailedProcess)
+    with pytest.raises(scraper.TaxonomyCatalogScrapeError) as raised:
+        scraper._run_process(
+            ["node"], cwd=tmp_path, env={}, timeout_seconds=5,
+            should_cancel=None, action="Rastreo",
+        )
+
+    message = str(raised.value)
+    assert "código de salida 23" in message
+    assert "stdout:\nconsultando catálogo" in message
+    assert "ERR_CONNECTION_RESET" in message
+    assert len(message) < 4500
