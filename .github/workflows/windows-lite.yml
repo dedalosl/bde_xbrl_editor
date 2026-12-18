@@ -33,8 +33,16 @@ jobs:
           node-version: '24'
       - name: Install build and test dependencies
         run: python -m pip install -e ".[build,dev]"
-      - name: Test the included catalog
-        run: python -m pytest tests/unit/taxonomy_catalog/test_loader.py tests/unit/taxonomy_catalog/test_scraper.py
+      - name: Test the catalog scraper and its error dialog
+        run: >-
+          python -m pytest tests/unit/taxonomy_catalog
+          tests/unit/ui/test_taxonomy_catalog_loader_widget.py
+      - name: Test paginated BdE listings
+        working-directory: src/bde_xbrl_editor/taxonomy_catalog/bde_taxonomies_scraper
+        run: |
+          npm ci
+          npm test
+          npx tsc --noEmit
       - name: Build Windows x64 Lite
         run: python scripts/build_lite_package_windows.py
       - name: Check archive and executable version
@@ -47,6 +55,18 @@ jobs:
           $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
           if ($exe.VersionInfo.ProductVersion -ne $version) {
             throw "Unexpected Windows executable version: $($exe.VersionInfo.ProductVersion)"
+          }
+      - name: Check packaged application startup
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/lite/windows-amd64/BDE XBRL Editor/BDE XBRL Editor.exe"
+          $process = Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          try {
+            if ($process.WaitForExit(12000)) {
+              throw "The packaged editor exited during startup (code $($process.ExitCode))."
+            }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id }
           }
       - uses: actions/upload-artifact@v4
         with:
