@@ -73,6 +73,10 @@ class FormulaOutputInstanceEvaluator:
         self._evaluator = FormulaEvaluator(taxonomy, external_parameters=external_parameters)
 
     def evaluate(self, source_instance: XbrlInstance) -> OutputInstanceEvaluation:
+        with self._evaluator._evaluation_scope(source_instance):
+            return self._evaluate_formulas(source_instance)
+
+    def _evaluate_formulas(self, source_instance: XbrlInstance) -> OutputInstanceEvaluation:
         output = XbrlInstance(
             taxonomy_entry_point=source_instance.taxonomy_entry_point,
             schema_ref_href=source_instance.schema_ref_href,

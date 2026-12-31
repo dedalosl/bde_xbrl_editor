@@ -13,6 +13,7 @@ from lxml import etree
 
 from bde_xbrl_editor.instance.constants import XBRLI_NS
 from bde_xbrl_editor.instance.models import Fact, XbrlInstance
+from bde_xbrl_editor.instance.serializer import detached_fact_element
 from bde_xbrl_editor.taxonomy.models import (
     BooleanFilterDefinition,
     CustomFunctionDefinition,
@@ -23,6 +24,7 @@ from bde_xbrl_editor.taxonomy.models import (
     XPathFilterDefinition,
 )
 from bde_xbrl_editor.taxonomy.type_traits import concept_type_category
+from bde_xbrl_editor.validation.formula.fact_view import FactView
 
 _PERIOD_FILTER_NS = "http://xbrl.org/2008/filter/period"
 _ENTITY_FILTER_NS = "http://xbrl.org/2008/filter/entity"
@@ -38,6 +40,7 @@ def apply_filters(
     xpath_variables: dict[str, Any] | None = None,
     dimension_defaults: Mapping[Any, Any] | None = None,
     concepts: Mapping[Any, Any] | None = None,
+    fact_view: FactView | None = None,
 ) -> list[Fact]:
     """Return the subset of facts that satisfy all filters in variable_def.
 
@@ -151,6 +154,9 @@ def apply_filters(
                 filtered.append(fact)
         result = filtered
 
+    if fact_view is None and (variable_def.boolean_filters or variable_def.xpath_filters):
+        fact_view = FactView(instance)
+
     # Boolean filters (bf:andFilter / bf:orFilter)
     for bf in variable_def.boolean_filters:
         result = [
@@ -165,6 +171,7 @@ def apply_filters(
                 xpath_variables=xpath_variables,
                 dimension_defaults=dimension_defaults,
                 concepts=concepts,
+                fact_view=fact_view,
             )
         ]
 
@@ -183,6 +190,7 @@ def apply_filters(
             xpath_token_cache=xpath_token_cache,
             xpath_variables=xpath_variables,
             concepts=concepts or {},
+            fact_view=fact_view,
         )
 
     return result
@@ -892,6 +900,7 @@ def _passes_boolean_filter(
     xpath_variables: dict[str, Any] | None = None,
     dimension_defaults: Mapping[Any, Any] | None = None,
     concepts: Mapping[Any, Any] | None = None,
+    fact_view: FactView | None = None,
 ) -> bool:
     """Return True if *fact* satisfies the boolean filter tree rooted at *bf*."""
     child_results: list[bool] = []
@@ -911,6 +920,7 @@ def _passes_boolean_filter(
                     xpath_variables=xpath_variables,
                     dimension_defaults=dimension_defaults,
                     concepts=concepts,
+                    fact_view=fact_view,
                 )
             )
         elif isinstance(child, XPathFilterDefinition):
@@ -921,6 +931,8 @@ def _passes_boolean_filter(
                 custom_functions=custom_functions,
                 xpath_token_cache=xpath_token_cache,
                 xpath_variables=xpath_variables,
+                concepts=concepts,
+                fact_view=fact_view,
             )  # type: ignore[arg-type]
             child_results.append(bool(passed_list))
         elif isinstance(child, FormulaFilterResource):
@@ -940,6 +952,7 @@ def _passes_boolean_filter(
                         xpath_variables=xpath_variables,
                         dimension_defaults=dimension_defaults,
                         concepts=concepts,
+                        fact_view=fact_view,
                     )
                 )
             )
@@ -962,6 +975,7 @@ def _apply_xpath_filters(
     xpath_token_cache: dict[tuple[tuple[tuple[str, str], ...], str], Any] | None = None,
     xpath_variables: dict[str, Any] | None = None,
     concepts: Mapping[Any, Any] | None = None,
+    fact_view: FactView | None = None,
 ) -> list[Fact]:
     """Apply each XPath filter expression to every candidate fact.
 
@@ -1009,6 +1023,7 @@ def _apply_xpath_filters(
                         fact,
                         xf.xpath_expr,
                         concepts or {},
+                        fact_view,
                     )
                     filter_root = None
                     if xf.filter_type in {"segment", "scenario"}:
@@ -1059,19 +1074,20 @@ def _general_filter_context_item(
     fact: Fact,
     xpath_expr: str,
     concepts: Mapping[Any, Any],
+    fact_view: FactView | None = None,
 ) -> object:
     """Return the XDM context item required by a general-filter expression."""
-    if fact.source_element_xml is not None and (
-        re.search(r"(?:^|[^\w])@", xpath_expr) or re.search(r"\btext\s*\(", xpath_expr)
-    ):
-        return etree.fromstring(fact.source_element_xml)
+    if re.search(r"(?:^|[^\w])@", xpath_expr) or re.search(r"\btext\s*\(", xpath_expr):
+        return fact_view.node(fact) if fact_view is not None else detached_fact_element(fact)
 
     concept = concepts.get(fact.concept)
     category = concept_type_category(concept)
     if category == "qname" and ":" in fact.value:
         prefix, _local_name = fact.value.split(":", 1)
         namespace = ""
-        if fact.source_element_xml is not None:
+        if fact_view is not None:
+            namespace = fact_view.element(fact).nsmap.get(prefix, "")
+        elif fact.source_element_xml is not None:
             namespace = etree.fromstring(fact.source_element_xml).nsmap.get(prefix, "")
         if namespace:
             try:
