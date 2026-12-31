@@ -184,10 +184,10 @@ class ZAxisSelector(QWidget):
                         index = combo.count() - 1
                         has_data = (option.is_used if populated_members is None
                                     else option.member_qname in populated_members)
-                        if has_data:
-                            font = combo.font()
-                            font.setBold(True)
-                            combo.setItemData(index, font, Qt.ItemDataRole.FontRole)
+                        # The popup can inherit the selected slice's bold font.
+                        font = combo.font()
+                        font.setBold(has_data)
+                        combo.setItemData(index, font, Qt.ItemDataRole.FontRole)
                         combo.setItemData(
                             index,
                             _USED_OPTION_COLOR if has_data else _MUTED_OPTION_COLOR,

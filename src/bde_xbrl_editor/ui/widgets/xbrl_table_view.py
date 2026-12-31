@@ -2981,14 +2981,14 @@ class XbrlTableView(QFrame):
                             for name, dim in zip(labels, layout.typed_z_dimensions, strict=True))
         label.setToolTip(tooltip)
         combo.setToolTip(tooltip)
+        populated_indices = self._z_presence[0] if self._z_presence else set()
         for option in layout.z_members:
             if not option.typed_values:
                 continue
             combo.addItem(option.label, option.index)
-            if option.index in (self._z_presence[0] if self._z_presence else ()):
-                font = combo.font()
-                font.setBold(True)
-                combo.setItemData(combo.count() - 1, font, Qt.ItemDataRole.FontRole)
+            font = combo.font()
+            font.setBold(option.index in populated_indices)
+            combo.setItemData(combo.count() - 1, font, Qt.ItemDataRole.FontRole)
             option_tip = "\n".join(
                 f"{_qname_to_clark(dim)} = {value}"
                 for dim, value in option.typed_values.items()
