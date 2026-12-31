@@ -45,6 +45,7 @@ from bde_xbrl_editor.taxonomy.models import (
 from bde_xbrl_editor.taxonomy.type_traits import concept_is_numeric, concept_type_category
 from bde_xbrl_editor.validation.errors import ValidationEngineError
 from bde_xbrl_editor.validation.formula.details import build_formula_display_details
+from bde_xbrl_editor.validation.formula.fact_view import FactView
 from bde_xbrl_editor.validation.formula.filters import apply_filters
 from bde_xbrl_editor.validation.formula.xfi_functions import (
     build_formula_parser,
@@ -176,6 +177,7 @@ class FormulaEvaluator:
         self._xpath_token_cache: dict[tuple[tuple[tuple[str, str], ...], str, str | None], Any] = {}
         self._xpath_filter_token_cache: dict[tuple[tuple[tuple[str, str], ...], str], Any] = {}
         self._variable_match_cache: dict[tuple[Any, ...], list[Fact]] = {}
+        self._fact_view: FactView | None = None
         (
             self._schema_element_types,
             self._schema_attribute_types,
@@ -187,6 +189,17 @@ class FormulaEvaluator:
     # Public API
     # ------------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def _evaluation_scope(self, instance: XbrlInstance) -> Iterator[None]:
+        """A mutable instance may have changed even if it has just been saved."""
+        self._variable_match_cache.clear()
+        self._fact_view = FactView(instance)
+        try:
+            yield
+        finally:
+            self._fact_view = None
+            self._variable_match_cache.clear()
+
     def evaluate(self, instance: XbrlInstance) -> list[ValidationFinding]:
         """Evaluate all non-abstract assertions against instance.
 
@@ -194,6 +207,10 @@ class FormulaEvaluator:
         Abstract assertions are silently skipped.
         If taxonomy has no formula linkbase, returns [].
         """
+        with self._evaluation_scope(instance):
+            return self._evaluate_assertions(instance)
+
+    def _evaluate_assertions(self, instance: XbrlInstance) -> list[ValidationFinding]:
         assertion_set: FormulaAssertionSet = self._taxonomy.formula_assertion_set
         if not assertion_set.assertions:
             return []
@@ -203,7 +220,6 @@ class FormulaEvaluator:
         total = len(non_abstract)
         last_progress_at = 0.0
         facts_by_concept = self._facts_by_concept(instance)
-        self._variable_match_cache.clear()
 
         for idx, assertion in enumerate(non_abstract):
             if self._cancel_event and self._cancel_event.is_set():
@@ -966,6 +982,7 @@ class FormulaEvaluator:
                     xpath_token_cache=self._xpath_filter_token_cache,
                     xpath_variables=dependent_xpath_variables,
                     concepts=self._taxonomy.concepts,
+                    fact_view=self._fact_view,
                 )
                 if len(matched_candidates) != len(candidates):
                     return False
@@ -2068,6 +2085,7 @@ class FormulaEvaluator:
             custom_functions=self._taxonomy.custom_functions,
             facts_by_concept=facts_by_concept,
             xpath_token_cache=self._xpath_filter_token_cache,
+            fact_view=self._fact_view,
             xpath_variables=xpath_variables,
             dimension_defaults={
                 qname: dimension.default_member
@@ -3746,7 +3764,9 @@ class FormulaEvaluator:
             return None
         if first_fact is None and select_xpath.strip() == ".":
             return None
-        xpath_root = _instance_xpath_root(instance) if "/" in select_xpath else None
+        xpath_root = None
+        if "/" in select_xpath:
+            xpath_root = (self._fact_view or FactView(instance)).xpath_root
         ctx_obj = None
         unit_obj = None
         if first_fact is not None:
@@ -3878,18 +3898,7 @@ def _atomic_value_with_fact_identity(value: Any, fact: Fact) -> Any:
 
 def _instance_xpath_root(instance: XbrlInstance) -> etree._Element:
     """Build the instance element view used by path-based general variables."""
-    root = etree.Element("formula-instance")
-    top_level_facts = [
-        fact
-        for fact in (*instance.facts, *instance.tuple_facts)
-        if not fact.tuple_path and fact.source_element_xml is not None
-    ]
-    for fact in sorted(top_level_facts, key=lambda item: item.position_path):
-        try:
-            root.append(etree.fromstring(fact.source_element_xml))
-        except (etree.XMLSyntaxError, ValueError, TypeError):
-            continue
-    return root
+    return FactView(instance).tree[0]
 
 
 def _xpath_literal_documents(

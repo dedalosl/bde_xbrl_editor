@@ -361,6 +361,8 @@ def _write_instance_facts(
     instance: XbrlInstance,
     ns_to_prefix: dict[str, str],
     source: InstanceSource | None = None,
+    *,
+    elements: dict[int, etree._Element] | None = None,
 ) -> None:
     """Apply current items, tuples and orphaned facts at their document positions."""
     tuples = {fact.position_path: fact for fact in instance.tuple_facts if fact.position_path}
@@ -390,6 +392,8 @@ def _write_instance_facts(
             if position not in original_positions:
                 continue
             fact = pending.pop(position, None)
+            if elements is not None and isinstance(fact, Fact):
+                elements[id(fact)] = element
             if fact is None:
                 if element.getnext() is None and element.getprevious() is not None:
                     element.getprevious().tail = element.tail
@@ -418,12 +422,48 @@ def _write_instance_facts(
                 element = _append_fact(
                     parent, fact, ns_to_prefix=ns_to_prefix, tuple_shell=id(fact) in tuple_ids
                 )
+                if elements is not None:
+                    elements[id(fact)] = element
                 if id(fact) in tuple_ids and position:
                     write_children(element, position)
             if source is not None:
                 _indent_appended_child(parent, element)
 
     write_children(root, ())
+
+
+def build_fact_tree(
+    instance: XbrlInstance,
+) -> tuple[etree._Element, dict[int, etree._Element]]:
+    """Project current facts onto a private tree, indexed by model identity.
+
+    Apply edits before pruning non-fact siblings: position paths address the
+    original document. Retain the namespace scope, including QName text aliases.
+    """
+    source = instance._source
+    root = parse_xml_bytes(source.xml).getroot() if source else etree.Element("facts")
+    prefixes = {uri: prefix for prefix, uri in root.nsmap.items() if prefix}
+    for fact in (*instance.facts, *instance.tuple_facts):
+        if fact.concept.prefix:
+            prefixes.setdefault(fact.concept.namespace, fact.concept.prefix)
+    elements: dict[int, etree._Element] = {}
+    _write_instance_facts(root, instance, prefixes, source, elements=elements)
+    known = set(elements.values())
+    for child in list(root):
+        if child not in known:
+            root.remove(child)
+    return root, elements
+
+
+def detached_fact_element(fact: Fact) -> etree._Element:
+    """Return a fresh item node for callers without an instance document."""
+    prefix = fact.concept.prefix
+    return _append_fact(
+        etree.Element("facts"),
+        fact,
+        ns_to_prefix={fact.concept.namespace: prefix} if prefix else {},
+        tuple_shell=fact.is_tuple,
+    )
 
 
 def _build_bde_preambulo_els(preambulo: BdePreambulo, root: etree._Element) -> None:
