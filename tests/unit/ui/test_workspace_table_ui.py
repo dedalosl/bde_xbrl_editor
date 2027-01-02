@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6", reason="PySide6 not available - UI tests skipped")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QTableView
+from PySide6.QtWidgets import QComboBox, QStyledItemDelegate, QStyleOptionViewItem, QTableView
 
 from bde_xbrl_editor.instance.constants import BDE_DIM_NS
 from bde_xbrl_editor.instance.context_builder import build_dimensional_context
@@ -1777,6 +1777,18 @@ def test_navigation_cancels_running_prefetch_without_displaying_it(qtbot, monkey
         release.set()
         view.shutdown_background_tasks()
 
+
+def _popup_bold(combo: QComboBox, row: int) -> bool:
+    """Exercise styles where popup items inherit the selected combo font."""
+    popup = combo.view()
+    option = QStyleOptionViewItem()
+    option.initFrom(popup)
+    option.font = combo.font()
+    index = popup.model().index(row, combo.modelColumn())
+    QStyledItemDelegate().initStyleOption(option, index)
+    return option.font.bold()
+
+
 @pytest.mark.qt
 def test_typed_z_axis_keeps_entity_facts_in_their_own_views(qtbot):
     from bde_xbrl_editor.ui.instance_audit import audit_fact_placement
@@ -1831,9 +1843,100 @@ def test_typed_z_axis_keeps_entity_facts_in_their_own_views(qtbot):
     assert not instance.has_unsaved_changes
     audit = audit_fact_placement(instance, tax, lambda: False, lambda _: None)
     assert [row.actual for row in audit.rows] == ["333"]
+    # A nil fact supplies a selectable typed value, but no displayed data.
+    nil = replace(instance.facts[1], value="", is_nil=True)
+    view.set_table(table, tax, replace(instance, facts=[instance.facts[0], nil]))
+    combo = view._z_selector.findChild(QComboBox, "typedZAxisSelector")
+    assert combo.currentText() == "0001" and combo.font().bold()
+    assert [_popup_bold(combo, i) for i in range(combo.count())] == [True, False]
+
     view.set_table(table, tax, replace(instance, facts=[instance.facts[-1]]))
     assert view._layout.body[0][0].is_excluded
     assert view._layout.body[0][0].fact_value is None
     empty_selector = view._z_selector.findChild(QComboBox, "typedZAxisSelector")
     assert not empty_selector.isEnabled()
     view.shutdown_background_tasks()
+
+
+@pytest.mark.qt
+@pytest.mark.parametrize("coded", [False, True])
+def test_z_selects_first_populated_cut_and_only_bolds_table_matches(qtbot, coded):
+    market, currency, scope = (QName("urn:dim", n) for n in ("Market", "Currency", "Scope"))
+    a, b, usd, eur, local, other_scope = (
+        QName("urn:mem", n) for n in ("A", "B", "USD", "EUR", "Local", "Other")
+    )
+    concept, elsewhere = (QName("urn:metric", n) for n in ("Balance", "OtherTable"))
+    choices = [(a, eur), (a, usd), (b, eur), (b, usd)]
+    branches = [
+        BreakdownNode(
+            node_type="rule", label=f"View {i}", rc_code=f"{i:03d}" if coded else None,
+            aspect_constraints={"explicitDimension": {
+                str(market): str(m), str(currency): str(c),
+            }},
+        ) for i, (m, c) in enumerate(choices, start=1)
+    ]
+    table = replace(
+        _table("financial", "Balances"),
+        x_breakdown=BreakdownNode(node_type="rule", label="Balance",
+                                  aspect_constraints={"concept": str(concept)}),
+        y_breakdown=BreakdownNode(node_type="rule", label="Local", aspect_constraints={
+            "explicitDimension": {str(scope): str(local)},
+        }),
+        z_breakdowns=(BreakdownNode(node_type="rule", is_abstract=True, children=branches),),
+    )
+    tax = _taxonomy_with_tables(table)
+    entity = ReportingEntity(identifier="Test", scheme="urn:test")
+    period = ReportingPeriod(period_type="instant", instant_date=date(2026, 3, 31))
+    records = [
+        # First two choices share a context or concept with the instance, but
+        # neither can display a fact on this report.
+        (elsewhere, a, eur, local, "99"),
+        (concept, a, usd, other_scope, "70"),
+        # Zero is data. The nil in another allowed cut is not.
+        (concept, b, eur, local, "0"),
+        (concept, b, usd, local, ""),
+    ]
+    contexts = [
+        build_dimensional_context(entity, period, {market: m, currency: c, scope: s})
+        for _, m, c, s, _ in records
+    ]
+    instance = XbrlInstance(
+        Path("tax.xsd"), "tax.xsd", entity, period,
+        contexts={ctx.context_id: ctx for ctx in contexts},
+        facts=[
+            Fact(metric, ctx.context_id, None, v, is_nil=not v)
+            for (metric, _, _, _, v), ctx in zip(records, contexts, strict=True)
+        ],
+    )
+    view = XbrlTableView()
+    qtbot.addWidget(view)
+    with qtbot.waitSignal(view.layout_ready):
+        view.request_table(table, tax, instance)
+    assert view.active_z_constraints == {market: b, currency: eur}
+    assert view._layout.body[0][0].fact_value == "0"
+    assert not instance.dimensional_configs  # Selecting automatically never modifies the document.
+
+    def item_index(combo, member):
+        return next(i for i in range(combo.count()) if combo.itemData(i) == member)
+
+    if coded:
+        [combo] = view._z_selector.findChildren(QComboBox)
+        assert combo.font().bold()
+        assert [_popup_bold(combo, i) for i in range(combo.count())] == [False, False, True, False]
+        with qtbot.waitSignal(view.layout_ready):
+            combo.setCurrentIndex(0)
+    else:
+        market_combo = view._z_selector._combo_by_dimension[market]
+        money_combo = view._z_selector._combo_by_dimension[currency]
+        assert market_combo.font().bold() and money_combo.font().bold()
+        assert _popup_bold(market_combo, item_index(market_combo, b))
+        assert not _popup_bold(market_combo, item_index(market_combo, a))
+        assert _popup_bold(money_combo, item_index(money_combo, eur))
+        assert not _popup_bold(money_combo, item_index(money_combo, usd))
+        with qtbot.waitSignal(view.layout_ready):
+            market_combo.setCurrentIndex(item_index(market_combo, a))
+        money_combo = view._z_selector._combo_by_dimension[currency]
+        assert not any(_popup_bold(money_combo, i) for i in range(money_combo.count()))
+    assert not any(c.font().bold() for c in view._z_selector.findChildren(QComboBox))
+    assert view.active_z_constraints[market] == a  # Manual empty selections remain available.
+    assert view._layout.body[0][0].fact_value is None
